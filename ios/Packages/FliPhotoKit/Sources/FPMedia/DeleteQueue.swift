@@ -155,6 +155,13 @@ public final class DeleteQueue {
         set(pending.filter { !ids.contains($0.id) })
     }
 
+    @discardableResult
+    func retainInScope(_ ids: Set<String>, accessibleIDs: Set<String>) -> Int {
+        let excluded = pendingIDs.subtracting(ids.intersection(accessibleIDs))
+        removeAll(excluded)
+        return excluded.count
+    }
+
     /// Everything that happens after the system confirmed the move to Recently Deleted, as a plain
     /// function (testable with fakes). [submitted] is the snapshot sent to the system; items marked
     /// while the dialog was open stay queued.
@@ -200,21 +207,45 @@ public final class DeleteCommitter {
         self.store = store
     }
 
+    @discardableResult
+    public func restoreOutOfScopeMarks(_ ids: Set<String>) -> Int {
+        let candidates = queue.pendingIDs.intersection(ids)
+        var accessible = Set<String>()
+        if !candidates.isEmpty, library.source.currentAccess().canRead {
+            accessible = library.reloadCount == 0 ? candidates : candidates.filter { library.photo(id: $0) != nil }
+            #if canImport(UIKit) && canImport(Photos)
+            if let source = library.source as? PhotoKitSource {
+                accessible = source.accessibleIDs(accessible)
+            }
+            #endif
+        }
+        return queue.retainInScope(ids, accessibleIDs: accessible)
+    }
+
     /// Passing IDs submits only those queued photos. Other marks stay available for a later commit.
     /// The legacy month key is accepted for callers that still pass one. History uses capture dates.
     /// - Returns: the result, or nil if there was nothing to do, a commit is already running, or the
     ///   user cancelled the system dialog.
     @discardableResult
     public func commit(monthKey _: String? = nil, limitingTo ids: Set<String>? = nil,
-                       session: DeleteSession = .standalone) async throws -> DeleteResult? {
-        guard session == queue.session else { return nil }
+                       session: DeleteSession = .standalone,
+                       scopeIDs: (() -> Set<String>)? = nil,
+                       onRestored: (Int) -> Void = { _ in }) async throws -> DeleteResult? {
+        guard session == queue.session, !queue.isEmpty, !isCommitting else { return nil }
+        func restoreOutsideScope() {
+            guard let scopeIDs else { return }
+            let count = restoreOutOfScopeMarks(scopeIDs())
+            if count > 0 { onRestored(count) }
+        }
+        restoreOutsideScope()
         let queued = ids.map { ids in queue.pending.filter { ids.contains($0.id) } } ?? queue.pending
-        guard !queued.isEmpty, !isCommitting else { return nil }
+        guard !queued.isEmpty else { return nil }
         let generation = queue.sessionGeneration
         isCommitting = true
         defer { isCommitting = false }
         await queue.sizes.resolveAll(queued.map(\.id))
         guard !Task.isCancelled, generation == queue.sessionGeneration else { return nil }
+        restoreOutsideScope()
         let stillPending = queued.filter { queue.contains($0.id) }
         let snapshot = library.reloadCount == 0 ? stillPending : stillPending.compactMap { library.photo(id: $0.id) }
         let submittedIDs = Set(snapshot.map(\.id))

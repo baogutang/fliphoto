@@ -42,8 +42,8 @@
     <string name="cleanup_trash_access_failed">Couldn’t access the selected items. Your marks were kept.</string>
     <string name="cleanup_trash_launch_failed">Couldn’t open the system confirmation. Your marks were kept.</string>
     <plurals name="cleanup_marks_restored">
-        <item quantity="one">Put back %d item from the canceled cleanup</item>
-        <item quantity="other">Put back %d items from the canceled cleanup</item>
+        <item quantity="one">Put back %d item</item>
+        <item quantity="other">Put back %d items</item>
     </plurals>
     <string name="cleanup_trash_title">Recently Deleted</string>
     <string name="cleanup_trash_link">Learn how to restore photos</string>

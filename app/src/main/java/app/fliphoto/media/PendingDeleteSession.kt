@@ -10,4 +10,12 @@ internal data class PendingDeleteSession<T>(
 
     fun pendingFor(key: String?): List<T> =
         if (this.key == key) items else emptyList()
+
+    fun retainInScope(scopeIds: Set<Long>, accessibleIds: Set<Long>, idOf: (T) -> Long): PendingDeleteSession<T> {
+        val retained = items.filter {
+            val id = idOf(it)
+            id in scopeIds && id in accessibleIds
+        }
+        return if (retained.size == items.size) this else copy(items = retained)
+    }
 }

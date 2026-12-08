@@ -149,7 +149,6 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
     val accessibleIds = library.accessibleIds
     LaunchedEffect(loaded, accessibleIds) {
         if (loaded) {
-            deleteQueue.retainAccessible(accessibleIds)
             app.timelineQueue.retainAccessible(accessibleIds)
         }
     }

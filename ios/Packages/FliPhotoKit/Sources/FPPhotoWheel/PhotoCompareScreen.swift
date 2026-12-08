@@ -77,7 +77,6 @@ public struct PhotoCompareScreen: View {
     private func pane(_ photo: Photo, other: Photo, leading: Bool) -> some View {
         let size = media.sizes.size(of: photo.id)
         let isPending = media.deleteQueue.contains(photo.id)
-        let otherIsPending = media.deleteQueue.contains(other.id)
         let larger = size.flatMap { bytes in media.sizes.size(of: other.id).map { bytes > $0 } } == true
         let clearer = group.sharpnessByID[photo.id].flatMap { sharpness in
             group.sharpnessByID[other.id].map { sharpness > $0 }
@@ -111,18 +110,11 @@ public struct PhotoCompareScreen: View {
             .stageScaledText(StageType.body(size: 13), color: Stage.night.ink, maximumScale: 2)
             .accessibilityElement(children: .combine)
             StagePill(Text("留这张", bundle: .module), systemImage: "checkmark") {
-                if otherIsPending {
-                    media.deleteQueue.unmark(other.id)
-                } else {
-                    media.deleteQueue.unmark(photo.id)
-                    onKeep(photo)
-                }
+                onKeep(photo)
             }
                 .accessibilityIdentifier(leading ? "compare.keep.first" : "compare.keep.second")
                 .accessibilityLabel(Text("留这张，\(label)", bundle: .module))
-                .accessibilityHint(otherIsPending
-                    ? Text("撤销", bundle: .module)
-                    : Text("另一张加入待删，可撤销", bundle: .module))
+                .accessibilityHint(Text("另一张加入待删，可撤销", bundle: .module))
                 .disabled(media.deleter.isCommitting)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

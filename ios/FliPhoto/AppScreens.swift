@@ -40,6 +40,14 @@ enum Route {
         }
     }
 
+    @MainActor func deleteScopeIDs(in model: AppModel) -> Set<String> {
+        switch self {
+        case .photoWheel(let request, _): Set(currentWheelRequest(request, in: model).items.map(\.id))
+        case .detail(let id): [id]
+        default: []
+        }
+    }
+
     @MainActor func isAvailable(in model: AppModel) -> Bool {
         switch self {
         case .book(let id), .coverPicker(let id):
@@ -51,6 +59,39 @@ enum Route {
         }
     }
 
+}
+
+@MainActor
+private func currentWheelRequest(_ request: PhotoWheelRequest, in model: AppModel) -> PhotoWheelRequest {
+    let library = model.media.library
+    guard library.reloadCount > 0 else { return request }
+    var current = request
+    switch request.deleteSession {
+    case .book(let id):
+        current.items = model.books.first { $0.id == id }?.photos ?? []
+    case .bookMonth(let id, let month, _):
+        // Opening a day positions the wheel within the entire month.
+        current.items = model.books.first { $0.id == id }?.months.first { $0.monthKey == month }?.photos ?? []
+    default:
+        let calendar = PhotoCalendar.current
+        current.items = request.items.compactMap { original in
+            guard let photo = library.photo(id: original.id) else { return nil }
+            switch request.deleteSession {
+            case .cleanupCategory(let category):
+                // The Similar entry supplies the results of its scan as the request's items.
+                guard category.matches(photo, byteSize: model.media.sizes.size(of: photo.id),
+                                       isSimilar: category == .similar) else { return nil }
+            case .cleanupStats(let month):
+                guard CleaningMonth(photo.date, calendar: calendar).key == month else { return nil }
+            case .widgetDay(let year, let month, _):
+                let date = calendar.ymd(photo.date)
+                guard date.year == year, date.month == month else { return nil }
+            default: break
+            }
+            return photo
+        }
+    }
+    return current
 }
 
 struct CurtainCopy {
@@ -115,9 +156,10 @@ struct AppScreen: View {
                            onInteraction: { host?.bookTouched(id) })
             } else { unavailable }
         case .photoWheel(let request, _):
-            PhotoWheelScreen(request: request, store: model.store, media: model.media, sensory: model.sensory,
+            PhotoWheelScreen(request: currentWheelRequest(request, in: model),
+                             store: model.store, media: model.media, sensory: model.sensory,
                              similar: model.similar, onBack: back,
-                             onCommitDeletes: { model.commitDeletes(session: request.deleteSession) },
+                             onCommitDeletes: { model.commitDeletes(in: route) },
                              navigation: wheelNavigation)
         case .timeline:
             TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails, onBack: back,
@@ -134,7 +176,7 @@ struct AppScreen: View {
                                       if model.media.deleteQueue.contains(id) { model.media.deleteQueue.unmark(id) }
                                       else {
                                           model.media.deleteQueue.mark(photo)
-                                          model.commitDeletes(limitingTo: [id], session: .timelineDetail)
+                                          model.commitDeletes(in: route)
                                       }
                                   }, commitsDeletion: true)
             } else { unavailable }

@@ -313,6 +313,10 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
         return total > 0 ? total : nil
     }
 
+    func accessibleIDs(_ ids: Set<String>) -> Set<String> {
+        WidgetPhotoKitFallback.accessibleIDs(Array(ids))
+    }
+
     public func delete(_ ids: [String]) async throws -> Bool {
         guard !ids.isEmpty else { return true }
         guard currentAccess().canRead else { throw MediaError.notAuthorized }

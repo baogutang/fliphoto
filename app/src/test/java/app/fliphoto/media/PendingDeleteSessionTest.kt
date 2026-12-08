@@ -37,4 +37,16 @@ class PendingDeleteSessionTest {
         assertEquals(listOf(2L), anotherDay.pendingFor("book~2026~8~31"))
         assertEquals(emptyList<Long>(), anotherDay.pendingFor("book~2026~8~30"))
     }
+
+    @Test
+    fun submissionDropsMarksOutsideTheCurrentScopeOrNoLongerAccessible() {
+        val key = "favorites"
+        val marked = PendingDeleteSession(key, listOf(1L, 2L, 3L))
+        val reopened = marked.enter(key).retainInScope(setOf(2L, 3L), setOf(1L, 2L, 3L)) { it }
+        assertEquals(1, marked.items.size - reopened.items.size)
+
+        val batch = reopened.retainInScope(setOf(2L, 3L), setOf(1L, 3L)) { it }
+        assertEquals(1, reopened.items.size - batch.items.size)
+        assertEquals(listOf(3L), batch.pendingFor(key))
+    }
 }

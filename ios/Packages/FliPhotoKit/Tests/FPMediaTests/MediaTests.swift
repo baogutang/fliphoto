@@ -394,6 +394,37 @@ struct DeleteTests {
         #expect(try await commit.value == DeleteResult(count: 1, bytes: 200))
         #expect(media.library.items == [undone])
     }
+
+    @Test func scopedCommitRestoresMarksThatLeaveTheScopeOrLoseAccess() async throws {
+        let unfavorited = p("unfavorited", fav: true)
+        let inaccessible = p("inaccessible", fav: true)
+        let stillInScope = p("still-in-scope", fav: true)
+        let source = ControlledSource(
+            read: { [unfavorited, inaccessible, stillInScope] },
+            delete: { $0 == [stillInScope.id] }
+        )
+        let media = MediaServices(source: source, store: .inMemory())
+        await media.library.reload()
+        let session = DeleteSession.book(BookID.favorites)
+        let queue = media.deleteQueue
+        queue.enter(session)
+        for photo in media.library.items { queue.mark(photo) }
+        #expect(try await media.deleter.commit(session: session, scopeIDs: { queue.pendingIDs }) == nil)
+
+        media.library.apply(.init(items: [unfavorited.withFavorite(false), stillInScope],
+                                  removed: [inaccessible.id], changed: [unfavorited.id]))
+        var restored = 0
+        let result = try await media.deleter.commit(
+            session: session,
+            scopeIDs: { [inaccessible.id, stillInScope.id] },
+            onRestored: { restored += $0 }
+        )
+
+        #expect(restored == 2)
+        #expect(result?.count == 1)
+        #expect(media.library.items.map(\.id) == [unfavorited.id])
+        #expect(queue.isEmpty)
+    }
 }
 
 @Suite("Similar clustering")
