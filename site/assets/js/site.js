@@ -85,8 +85,8 @@
   /* ------------------------------------------------------------------ dates */
   const NOW = new Date();
   const TODAY = { y: NOW.getFullYear(), m: NOW.getMonth() + 1, d: NOW.getDate() };
-  const DEMO_YEAR = TODAY.m >= 3 ? TODAY.y : TODAY.y - 1;
-  const START_PAGE = DEMO_YEAR === TODAY.y ? clamp(TODAY.m - 1, 1, 11) : 10;
+  const DEMO_YEAR = TODAY.y;
+  const START_PAGE = clamp(TODAY.m, 1, 12);
   const isFuture = (y, m, d) => y > TODAY.y || (y === TODAY.y && (m > TODAY.m || (m === TODAY.m && d > TODAY.d)));
 
   function mulberry32(a) {
@@ -1210,6 +1210,7 @@
     function openBook(i) {
       const b = books[i];
       if (!heroBook || b.text) {
+        if (reduced()) return;
         // a small bump: the "on this day" book has no calendar to open here
         vis.v -= 1.2;
         idle = true;
@@ -1557,8 +1558,10 @@
         it.lab.remove();
         it.sw.x = 0;
         deleted.push({ item: it, index: idx });
-        for (let j = idx; j < items.length; j++) {
-          items[j].off.x += 1;
+        if (!reduced()) {
+          for (let j = idx; j < items.length; j++) {
+            items[j].off.x += 1;
+          }
         }
         if (idx >= items.length) {
           goal = Math.max(0, items.length - 1);
@@ -1583,8 +1586,12 @@
       pw.appendChild(it.lab);
       const idx = Math.min(d.index, items.length);
       items.splice(idx, 0, it);
-      for (let j = idx + 1; j < items.length; j++) items[j].off.x -= 1;
-      it.sw.x = W * 0.7;
+      if (!reduced()) {
+        for (let j = idx + 1; j < items.length; j++) items[j].off.x -= 1;
+        it.sw.x = W * 0.7;
+      } else {
+        it.sw.x = 0;
+      }
       it.sw.v = 0;
       it.off.x = 0;
       emptyEl.hidden = true;
