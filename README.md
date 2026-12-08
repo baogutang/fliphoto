@@ -1,102 +1,196 @@
-# FliPhoto
+<p align="center">
+  <img src="branding/icon/fliphoto-icon-512.png" alt="FliPhoto icon" width="96">
+</p>
 
-FliPhoto 是一个只在手机本地运行的 Android 相册。它把每一年的照片做成一本可以翻的月历书：首页用转轮挑书，书里一页一个月，点某一天就进入那天的照片转盘，在转盘里看照片、往右拖一张标记删除。
+<h1 align="center">FliPhoto</h1>
 
-版本 0.9.0。官网：https://fliphoto.baogutang.top/
+<p align="center">
+  Turn your camera roll into paper-bound yearbooks you can flip through — and tidy up along the way. Completely offline.
+</p>
 
-<!-- 截图：待补 -->
+<p align="center">
+  English · <a href="README.zh-CN.md">简体中文</a> · <a href="https://fliphoto.baogutang.top/">Website</a>
+</p>
 
-## 能做什么
+<p align="center">
+  <a href="https://github.com/baogutang/fliphoto/releases"><img src="https://img.shields.io/github/v/release/baogutang/fliphoto" alt="GitHub Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/baogutang/fliphoto" alt="License: GPL-3.0"></a>
+  <a href="https://github.com/baogutang/fliphoto/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/baogutang/fliphoto/ci.yml?branch=main&label=CI" alt="CI Status"></a>
+  <a href="#download-and-install"><img src="https://img.shields.io/badge/Android-11%2B-34A853" alt="Android 11+"></a>
+  <a href="#download-and-install"><img src="https://img.shields.io/badge/iOS-18%2B-111111" alt="iOS 18+"></a>
+</p>
 
-- **首页书架**：每一年一本书，加上收藏和自建的书，排在一个可以甩动的转轮上。可以换封面照片和书脊颜色。
-- **月历书**：真实翻页，一页一个月，每天的格子里是那天的照片。打开当年的书会自动翻到本月。
-- **照片转盘**：一天、一个月或全部照片排成一圈，甩着看；往右拖一张标记删除，可以撤销；离开时统一交给系统确认，照片进系统回收站。
-- **照片详情**：放大看图、播放视频。
-- **时间轴**：按月列出全部照片。
-- **清理**：首页和书里都能按范围（全部、某个月）进入转盘清理。转盘会标出几张相似的照片，并给其中最清楚的一张加星。
-- **年历海报和视频**：把一本书做成海报或一段视频，存进相册。
+<p align="center">
+  <img src="docs/media/hero.png" alt="FliPhoto calendar book and photo wheel overview" width="900">
+</p>
 
-## 隐私
+Most photo galleries are endless grids of thumbnails you only open when you need to dig up a receipt. FliPhoto binds each year of your library into a hardcover monthly calendar book on a quiet, sunlit paper stage. When you step into a day to look closely—or clear out duplicates and clutter—the room drops to pure black so the photographs carry the frame. No accounts, no feeds, no network connection: just your photos, tactile gestures, and room to let go of what you no longer need.
 
-- 应用**没有任何网络权限**（见 `app/src/main/AndroidManifest.xml`；连依赖库带进来的 `ACCESS_NETWORK_STATE` 也去掉了），不联网、不上传，没有账号、广告和统计。
-- 相似照片在手机上直接比较（缩略图的明暗布局和颜色），不用模型。
-- 只申请读取照片和视频的权限；Android 14 上只授权部分照片也可以用。
-- 删除照片一定经过系统的确认框，照片进系统回收站，不会被直接抹掉。
-- 应用自己存在手机上的只有：设置、封面选择和自建的书（SharedPreferences），相似照片的特征缓存（应用私有目录），导出视频时的临时文件。导出的海报、视频存在相册的 `Pictures/FliPhoto`、`Movies/FliPhoto` 里。
+<table>
+  <tr>
+    <td align="center">
+      <img src="docs/media/home.png" alt="Home wheel showing yearly hardcover photo books" width="200"><br>
+      <sub>Home wheel</sub>
+    </td>
+    <td align="center">
+      <img src="docs/media/book.png" alt="Monthly calendar book spread with daily photos" width="200"><br>
+      <sub>Calendar book</sub>
+    </td>
+    <td align="center">
+      <img src="docs/media/wheel.png" alt="Darkroom photo wheel with drag-to-delete" width="200"><br>
+      <sub>Photo wheel</sub>
+    </td>
+    <td align="center">
+      <img src="docs/media/cleanup.png" alt="Cleanup categories for similar photos, screenshots, and large files" width="200"><br>
+      <sub>Cleanup</sub>
+    </td>
+  </tr>
+</table>
 
-## 构建
+<details>
+  <summary>More screens — detail view, cleanup history, and timeline</summary>
+  <br>
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/media/detail.png" alt="Photo detail view with zoom and capture metadata" width="200"><br>
+        <sub>Detail view</sub>
+      </td>
+      <td align="center">
+        <img src="docs/media/stats.png" alt="Cleanup history heatmap by year and month" width="200"><br>
+        <sub>Cleanup history</sub>
+      </td>
+      <td align="center">
+        <img src="docs/media/timeline.png" alt="Fast-scrolling full-library timeline" width="200"><br>
+        <sub>Timeline</sub>
+      </td>
+    </tr>
+  </table>
+</details>
 
-需要：
+## From shelf to photograph
 
-- JDK 17 或更高
-- Android SDK，compileSdk 35（用 `ANDROID_HOME` 环境变量，或在 `local.properties` 里写 `sdk.dir=...`）
+### The shelf
+
+Every year in your library becomes a hardcover volume arranged along a weighted orbital wheel. Flick through the years with natural momentum, damping, and tactile detents. The first book on the shelf is always **On This Day**, followed by your yearly volumes, favorites, and any custom theme books you put together. Each book can take its own cover photo and one of eight jewel-toned spine colors, finished with subtle cloth grain.
+
+### The calendar book
+
+Tap a book and it lifts off the wheel to the center of the stage, opening straight to the current month. Turning a page follows your finger 1:1—you can hold a leaf in mid-air, change your mind and let it settle back, catch a moving page, or flick through several months in a row, with paper sound and haptics that can be muted anytime. Each day's cell holds a photograph from that date, and auto-play turns the pages at a calm pace on its own.
+
+<p align="center">
+  <img src="docs/media/flip.gif" alt="Real-time paper page-turning animation in FliPhoto" width="260">
+</p>
+
+### The photo wheel and cleanup
+
+Tap a day, a month, or your whole library to enter a pure-black photo wheel built for fast browsing and calm decluttering:
+
+- **Drag right to remove.** Pull any photo to the right to queue it for removal, undo mistakes on the spot, and watch the live tally of how much storage you will reclaim before anything is touched.
+- **Sort with intent.** Switch between recommended order, date, and file size.
+- **Compare similar shots.** Near-duplicate photos are grouped on-device so you can inspect them side by side and keep the sharpest one in a single tap.
+- **Focused cleanup buckets.** Jump straight into similar photos, screenshots, long videos, large files, or bursts, and review your progress on a year-by-month cleanup heatmap with total space freed.
+
+### Detail, timeline, keepsakes, and widget
+
+- **Detail view.** Pinch to zoom, play videos inline, and inspect capture metadata.
+- **Timeline.** A fast-scrolling grid of your entire library when you just want to jump across months.
+- **Annual keepsakes (Android).** Export a year's book into a poster or video saved directly to your device gallery (`Pictures/FliPhoto` and `Movies/FliPhoto`).
+- **Home screen widget (Android).** An **On This Day** widget that brings past years quietly onto your home screen.
+- **Landscape-aware.** Turn your phone sideways and the book and photo wheel rotate upright automatically.
+
+## Privacy and safe deletion
+
+FliPhoto treats your library as strictly private property.
+
+- **Zero network permissions on Android.** The Android package declares neither `INTERNET` nor `ACCESS_NETWORK_STATE`—even transitive network permissions from libraries are stripped in [`app/src/main/AndroidManifest.xml`](app/src/main/AndroidManifest.xml).
+- **Offline by design on iOS and iPadOS.** FliPhoto writes no networking code of its own. Thumbnails and browsing never touch the network; if you store photos in iCloud, full-resolution originals are fetched on demand by the system only when you zoom into a photo in Detail view, and you can turn that off in Settings.
+- **Nothing leaves your phone.** No accounts, no ads, no analytics, no paywalls. Similar-photo grouping runs locally on your device, and partial photo access (Android 14+ selected photos and iOS Limited Library) is supported.
+- **No permanent deletion inside the app.** Queued items stay undoable until you confirm. When you commit a cleanup, FliPhoto hands the request to the operating system's own confirmation dialog and moves photos to system **Trash / Recently Deleted**, where they remain recoverable for 30 days.
+
+To report a security issue privately, see [`SECURITY.md`](SECURITY.md).
+
+## Built for 120 Hz
+
+Paper feels convincing only when motion never stutters. FliPhoto is built around an 8.3 ms frame budget:
+
+- **Measured on 1440×3168 @ 120 Hz (Android):** janky frames **≤ 5%** and **p95 frame time ≤ 11 ms** across wheel flings, page flips, and screen transitions.
+- **Small footprint:** the release Android APK is about **17 MB**.
+- **Native frame engine on iOS / iPadOS:** wheel motion, page-turning, and zoom transitions run on a UIKit / Core Animation engine driven by `CADisplayLink` at up to 120 Hz inside a SwiftUI shell, avoiding unnecessary view recomputation while things move.
+
+## Download and install
+
+Official builds are produced by GitHub Actions on each version tag and published to [GitHub Releases](https://github.com/baogutang/fliphoto/releases) alongside `SHA256SUMS.txt` (current version: `0.9.0`).
+
+- **Android (11 / API 30+, ready to use)**  
+  Download `FliPhoto-<version>-android.apk` (an `.aab` bundle is also attached) and install it on your phone. Verify integrity with:
+  ```bash
+  shasum -a 256 -c SHA256SUMS.txt   # macOS
+  sha256sum -c SHA256SUMS.txt       # Linux
+  ```
+- **iOS / iPadOS (18+, iPhone & iPad Pro, in development)**  
+  Releases include an **unsigned IPA** (`FliPhoto-<version>-ios-unsigned.ipa`) because the project does not hold an Apple Developer account. To install on a device, sign it with your own Apple ID via Xcode or a re-signing tool. Step-by-step instructions are in [`docs/RELEASING.md`](docs/RELEASING.md) (in Chinese).
+
+## Build from source
+
+### Android
+
+Requires **JDK 17+** and an **Android SDK** (`compileSdk 35`, via `ANDROID_HOME` or `sdk.dir` in `local.properties`). The Gradle Wrapper (`8.11.1`) is included.
 
 ```bash
-./gradlew :app:assembleDebug
+./gradlew assembleDebug
 ```
 
-产物在 `app/build/outputs/apk/debug/app-debug.apk`。Gradle 由 Wrapper 自动下载（8.11.1），本机不需要另装。
-
-发布包用 `./gradlew :app:assembleRelease`（APK）或 `:app:bundleRelease`（AAB）：R8 压缩混淆、去掉没用到的资源；工程里没有发布签名，产物是未签名的，需要自己配签名。`perf` 构建类型是同样的发布代码、用本机 debug 签名，可以直接装到手机上量性能（`./gradlew :app:assemblePerf`，或 `FP_VARIANT=perf scripts/dev/fp ...`）。
-
-## 安装
-
-手机打开 USB 调试或无线调试后：
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Install to a connected device with:
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-需要 Android 11（API 30）或更高版本。第一次打开时会请求读取照片和视频的权限。
+### iOS / iPadOS
 
-## iOS / iPadOS
-
-需要 iOS 或 iPadOS 18 及以上。用带有 iOS Simulator SDK 的 Xcode 构建模拟器版，无需签名。
+Requires **macOS** with **Xcode 16+** (Swift 6, iOS 18 SDK).
 
 ```bash
-xcodebuild -project ios/FliPhoto.xcodeproj -scheme FliPhoto -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+# Build for iOS Simulator without signing
+xcodebuild -project ios/FliPhoto.xcodeproj -scheme FliPhoto -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO build
+
+# Run pure-logic package tests on macOS
+cd ios/Packages/FliPhotoKit && swift test
 ```
 
-`ios/scripts/sim.sh run -demo 1` 会构建、安装并打开演示相册。可加 `-screen book -page 8 -orient left` 直接查看指定页。纯逻辑测试用 `ios/scripts/sim.sh test`。
+To try the built-in demo library on Simulator, run `ios/scripts/sim.sh run -demo 1`. To produce an unsigned release IPA, run `ios/scripts/ipa.sh`.
 
-装到 iPhone 或 iPad 时，在 Xcode 打开 `ios/FliPhoto.xcodeproj`，选自己的签名团队和设备，再运行 FliPhoto。也可以用 `ios/scripts/ipa.sh` 生成 `ios/build/FliPhoto-0.9.0-unsigned.ipa`，用自己的 Apple ID 重签后安装。
+## Project structure
 
-## 目录结构
-
-```
-app/src/main/java/app/fliphoto/
-  app/          应用入口、路由和返回、三段转场（首页→书、月历→转盘、页面推入）
-  home/         首页书架转轮
-  wheel/        转轮引擎（首页和照片转盘共用）
-  book/         月历书和翻页引擎
-  cover/        合着的书：封面、书脊、阴影
-  photowheel/   照片转盘、右拖删除
-  detail/       照片详情、视频播放
-  timeline/     时间轴
-  picker/       封面和书脊颜色选择、选照片网格
-  settings/     设置、新建书
-  onboarding/   权限说明页
-  studio/       年历海报和视频
-  media/        相册读取、删除队列、相似照片索引
-  data/         数据模型、设置存储、图片加载
-  export/       视频编码、存入相册
-  sensory/      翻页声音和触感
-  stage/        视觉规范（颜色、字体、背景、纹理）
-app/src/debug/java/app/fliphoto/lab/   调试用的单页入口（只在 debug 包里）
-app/src/main/res/                      字体、声音、图标、纹理
-branding/icon/                         图标原件（Android、iOS、macOS）
-scripts/dev/                           开发脚本：构建和真机调试（fp）、音效生成
-scripts/assets/                        素材生成脚本（背景音乐 make_bgm.py）
-DESIGN.md                              设计规范
-THIRD_PARTY.md                         第三方字体、声音和依赖的许可证，自有素材的来历
+```text
+fliphoto/
+├── app/        Android app (Kotlin + Jetpack Compose)
+├── ios/        iOS & iPadOS app (Swift 6 + SwiftUI shell + UIKit / Core Animation engine)
+├── site/       Project website (fliphoto.baogutang.top)
+├── branding/   App icon sources
+├── docs/       Documentation and media assets
+└── .github/    CI and automated release workflows
 ```
 
-## 开发脚本
+## Roadmap
 
-`scripts/dev/fp` 用来构建和在真机上跑调试会话，用法见 `scripts/dev/fp help`。它从环境变量读 `JAVA_HOME`、`ANDROID_HOME`、`GRADLE`（默认用工程里的 `./gradlew`），工程根目录按脚本所在位置推出。
+- **1.0.0** — Polishing the Android app toward the first stable release (currently `0.9.0`).
+- **iOS / iPadOS** — Completing the native iPhone and iPad Pro app for everyday use.
+- **macOS** — Planned.
 
-## 许可证
+## Contributing
 
-FliPhoto 以 GNU General Public License v3.0（GPL-3.0）发布，全文见 [LICENSE](LICENSE)。
+Bug reports, ideas, and pull requests are welcome. One rule is non-negotiable: **FliPhoto stays offline**—changes that introduce network permissions, telemetry, or accounts will not be accepted.
 
-字体、音效、贴图和依赖库的来源与许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request.
+
+## Acknowledgements
+
+FliPhoto bundles open-licensed typography (**Playfair Display**, **Instrument Serif**, and **JetBrains Mono** under SIL OFL 1.1), page-turning audio adapted from **Kenney's RPG Audio** (CC0 1.0), and open-source Android dependencies under Apache 2.0, alongside project-synthesized audio and paper/cloth textures.
+
+Full provenance and license details are documented in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+## License
+
+FliPhoto is free software licensed under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE) for the full text.

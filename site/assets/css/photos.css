@@ -1,0 +1,56 @@
+/* Demo photos (Unsplash License, see THIRD_PARTY.md). Generated: keep keys in sync with POOLS in site.js. */
+/* Small copies everywhere; larger copies once a section is near the viewport (site.js adds .near). */
+.s-sunset-0{background-image:url("../photos/sunset-0-s.webp")}
+.s-sunset-1{background-image:url("../photos/sunset-1-s.webp")}
+.s-mountains-0{background-image:url("../photos/mountains-0-s.webp")}
+.s-mountains-1{background-image:url("../photos/mountains-1-s.webp")}
+.s-mountains-2{background-image:url("../photos/mountains-2-s.webp")}
+.s-forest-0{background-image:url("../photos/forest-0-s.webp")}
+.s-forest-1{background-image:url("../photos/forest-1-s.webp")}
+.s-snow-0{background-image:url("../photos/snow-0-s.webp")}
+.s-snow-1{background-image:url("../photos/snow-1-s.webp")}
+.s-citynight-0{background-image:url("../photos/citynight-0-s.webp")}
+.s-citynight-1{background-image:url("../photos/citynight-1-s.webp")}
+.s-blossom-0{background-image:url("../photos/blossom-0-s.webp")}
+.s-blossom-1{background-image:url("../photos/blossom-1-s.webp")}
+.s-beach-0{background-image:url("../photos/beach-0-s.webp")}
+.s-beach-1{background-image:url("../photos/beach-1-s.webp")}
+.s-field-0{background-image:url("../photos/field-0-s.webp")}
+.s-field-1{background-image:url("../photos/field-1-s.webp")}
+.s-autumn-0{background-image:url("../photos/autumn-0-s.webp")}
+.s-autumn-1{background-image:url("../photos/autumn-1-s.webp")}
+.s-food-0{background-image:url("../photos/food-0-s.webp")}
+.s-food-1{background-image:url("../photos/food-1-s.webp")}
+.s-cake-0{background-image:url("../photos/cake-0-s.webp")}
+.s-cake-1{background-image:url("../photos/cake-1-s.webp")}
+.s-window-0{background-image:url("../photos/window-0-s.webp")}
+.s-window-1{background-image:url("../photos/window-1-s.webp")}
+.s-cat-0{background-image:url("../photos/cat-0-s.webp")}
+.s-cat-1{background-image:url("../photos/cat-1-s.webp")}
+.s-nightsky-0{background-image:url("../photos/nightsky-0-s.webp")}
+.s-lake-0{background-image:url("../photos/lake-0-s.webp")}
+.s-lake-1{background-image:url("../photos/lake-1-s.webp")}
+.s-flower-0{background-image:url("../photos/flower-0-s.webp")}
+.s-flower-1{background-image:url("../photos/flower-1-s.webp")}
+.s-coffee-0{background-image:url("../photos/coffee-0-s.webp")}
+.s-coffee-1{background-image:url("../photos/coffee-1-s.webp")}
+.s-fireworks-0{background-image:url("../photos/fireworks-0-s.webp")}
+.s-rain-0{background-image:url("../photos/rain-0-s.webp")}
+.s-dunes-0{background-image:url("../photos/dunes-0-s.webp")}
+.s-sea-0{background-image:url("../photos/sea-0-s.webp")}
+.s-balloon-0{background-image:url("../photos/balloon-0-s.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-sunset-0{background-image:url("../photos/sunset-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-sunset-1{background-image:url("../photos/sunset-1-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-snow-0{background-image:url("../photos/snow-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-field-0{background-image:url("../photos/field-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-autumn-0{background-image:url("../photos/autumn-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-citynight-0{background-image:url("../photos/citynight-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-beach-0{background-image:url("../photos/beach-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-blossom-0{background-image:url("../photos/blossom-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-mountains-1{background-image:url("../photos/mountains-1-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-cat-1{background-image:url("../photos/cat-1-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-sea-0{background-image:url("../photos/sea-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-food-1{background-image:url("../photos/food-1-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-lake-0{background-image:url("../photos/lake-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-balloon-0{background-image:url("../photos/balloon-0-m.webp")}
+.near :is(.pc,.wb-cover,.m-photo).s-forest-0{background-image:url("../photos/forest-0-m.webp")}
