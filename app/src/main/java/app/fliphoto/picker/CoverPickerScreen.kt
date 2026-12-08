@@ -39,9 +39,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.cover.CoverFace
 import app.fliphoto.cover.CoverShape
 import app.fliphoto.cover.coverPhoto
@@ -98,7 +100,7 @@ fun CoverPickerScreen(
         pickCoverCandidates(book, favorites.toSet(), pinned, shown, OtherCandidates, seed = batch)
             .also { list -> list.forEach { shown += it.id } }
     }
-    val title = remember(book.id, startConfig.customTitle) { book.coverTitle(startConfig) }
+    val title = remember(book, startConfig.customTitle) { book.coverTitle(startConfig) }
 
     fun confirm() {
         val photoId = if (selected.id == book.defaultCover.id) null else selected.id
@@ -119,10 +121,10 @@ fun CoverPickerScreen(
                         Modifier.fillMaxWidth().padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        StageIconButton(Icons.Rounded.ChevronLeft, "返回", onClick = onDone)
+                        StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), onClick = onDone)
                         Spacer(Modifier.weight(1f))
                         StageIconButton(
-                            Icons.Rounded.Refresh, "换一批",
+                            Icons.Rounded.Refresh, stringResource(R.string.cover_refresh),
                             onClick = {
                                 haptics.tapClick()
                                 pinned = selected
@@ -130,10 +132,10 @@ fun CoverPickerScreen(
                             },
                         )
                         Spacer(Modifier.size(8.dp))
-                        StageIconButton(Icons.Rounded.Check, "确认", onClick = ::confirm)
+                        StageIconButton(Icons.Rounded.Check, stringResource(R.string.confirm), onClick = ::confirm)
                     }
                     Text(
-                        text = "选择封面",
+                        text = stringResource(R.string.cover_choose),
                         style = Stage.title(18.sp, Stage.Paper.inkSoft),
                         modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 12.dp),
                     )
@@ -283,7 +285,7 @@ private fun CustomCell(picked: Boolean, modifier: Modifier, onClick: () -> Unit)
                 .background(Color(0xFF1B1B1C))
                 .padding(horizontal = 14.dp, vertical = 7.dp),
         ) {
-            Text(if (picked) "已自定义" else "自定义", style = Stage.title(13.sp, Color(0xFFEDEDED)))
+            Text(if (picked) stringResource(R.string.cover_custom_selected) else stringResource(R.string.cover_custom), style = Stage.title(13.sp, Color(0xFFEDEDED)))
         }
     }
 }
@@ -307,9 +309,9 @@ private fun AllPhotosPage(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StageIconButton(Icons.Rounded.ChevronLeft, "返回", onClick = onBack)
+                    StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), onClick = onBack)
                     Spacer(Modifier.size(12.dp))
-                    Text("选一张作封面", style = Stage.title(20.sp, Stage.Paper.ink))
+                    Text(stringResource(R.string.cover_pick_photo), style = Stage.title(20.sp, Stage.Paper.ink))
                 }
                 Spacer(Modifier.height(10.dp))
                 PhotoPickGrid(

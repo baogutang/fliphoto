@@ -60,10 +60,13 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.data.BookCollection
 import app.fliphoto.data.decodeOrientedBitmap
 import app.fliphoto.data.YearbookTemplate
@@ -76,6 +79,7 @@ import app.fliphoto.stage.PlayfairDisplay
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
+import app.fliphoto.stage.rememberLocalizedFormats
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
@@ -96,6 +100,8 @@ fun YearbookStudioScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val formats = rememberLocalizedFormats()
+    val shareTitle = stringResource(R.string.yearbook_share)
 
     BackHandler { onBack() }
 
@@ -105,6 +111,8 @@ fun YearbookStudioScreen(
     var exportProgress by remember { mutableFloatStateOf(0f) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var exportedUri by remember { mutableStateOf<Uri?>(null) }
+
+    val progressLabel = if (exporting) formats.percent((exportProgress * 100).toInt() / 100.0) else ""
 
     val curated = remember(book.id, book.photos) {
         val clean = book.photos.filterNot { it.isScreenshot }.ifEmpty { book.photos }
@@ -138,17 +146,18 @@ fun YearbookStudioScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StageIconButton(Icons.Rounded.ArrowBackIosNew, "返回", onClick = onBack)
+            StageIconButton(Icons.Rounded.ArrowBackIosNew, stringResource(R.string.cleanup_back), onClick = onBack)
             Spacer(Modifier.width(14.dp))
             Text(
-                text = "${book.title} 年度影集",
+                text = stringResource(R.string.yearbook_title, book.title),
                 style = Stage.title(20.sp, Stage.Paper.ink),
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             StageIconButton(
                 icon = if (includeMusic) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff,
-                contentDescription = if (includeMusic) "关掉背景音乐" else "打开背景音乐",
+                contentDescription = if (includeMusic) stringResource(R.string.music_off) else stringResource(R.string.music_on),
                 fill = if (includeMusic) Stage.Paper.ink else Stage.Paper.chromeFill,
                 tint = if (includeMusic) Color.White else Stage.Paper.chromeInk,
                 onClick = {
@@ -195,7 +204,9 @@ fun YearbookStudioScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = if (book.title.length <= 4) 76.sp else 44.sp,
                         color = Color(0xFFFCFBF8),
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp, start = 12.dp, end = 12.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 } else {
                     Column(
@@ -203,9 +214,17 @@ fun YearbookStudioScreen(
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(book.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = template.accentColor)
-                            Spacer(Modifier.weight(1f))
-                            Text("${displayIndex + 1} / ${curated.size}", fontSize = 11.sp, color = template.inkColor.copy(alpha = 0.55f))
+                            Text(
+                                book.title,
+                                modifier = Modifier.weight(1f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = template.accentColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.yearbook_photo_index, displayIndex + 1, curated.size), fontSize = 11.sp, color = template.inkColor.copy(alpha = 0.55f))
                         }
                         Spacer(Modifier.height(10.dp))
                         Box(
@@ -225,6 +244,8 @@ fun YearbookStudioScreen(
                             fontStyle = FontStyle.Italic,
                             fontSize = 20.sp,
                             color = template.inkColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -242,7 +263,7 @@ fun YearbookStudioScreen(
                     trackColor = Stage.PageGridLine,
                     modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
                 )
-                Text("正在生成 1080p 视频 ${(exportProgress * 100).toInt()}%", style = Stage.body(13.sp, Stage.Paper.inkSoft))
+                Text(stringResource(R.string.yearbook_generating_video, progressLabel), style = Stage.body(13.sp, Stage.Paper.inkSoft))
             }
         } else if (statusText != null) {
             Row(
@@ -256,12 +277,12 @@ fun YearbookStudioScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(Icons.Rounded.CheckCircle, null, tint = Stage.Selected, modifier = Modifier.size(15.dp))
-                Text(statusText!!, style = Stage.body(13.sp, Stage.Paper.ink))
+                Text(statusText!!, modifier = Modifier.weight(1f, fill = false), style = Stage.body(13.sp, Stage.Paper.ink))
                 exportedUri?.let { uri ->
                     Spacer(Modifier.width(6.dp))
                     Icon(
                         Icons.Rounded.Share,
-                        contentDescription = "分享视频",
+                        contentDescription = stringResource(R.string.share_video),
                         tint = Stage.Paper.ink,
                         modifier = Modifier.size(17.dp).clickable {
                             runCatching {
@@ -270,7 +291,7 @@ fun YearbookStudioScreen(
                                     putExtra(Intent.EXTRA_STREAM, uri)
                                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                                context.startActivity(Intent.createChooser(intent, "分享年度影集"))
+                                context.startActivity(Intent.createChooser(intent, shareTitle))
                             }
                         },
                     )
@@ -297,13 +318,14 @@ fun YearbookStudioScreen(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        text = tpl.label,
+                        text = stringResource(tpl.label),
                         style = Stage.title(14.sp, if (active) Color.White else Stage.Paper.ink),
                     )
                     Text(
-                        text = tpl.tagline,
+                        text = stringResource(tpl.tagline),
                         style = Stage.body(12.sp, if (active) Color.White.copy(alpha = 0.7f) else Stage.Paper.inkSoft),
-                        maxLines = 1,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -314,13 +336,14 @@ fun YearbookStudioScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         ) {
             StagePill(
-                text = "存为海报",
+                text = stringResource(R.string.yearbook_save_poster),
+                modifier = Modifier.weight(1f, fill = false),
                 icon = Icons.Rounded.Image,
                 onClick = {
                     if (exporting) return@StagePill
                     haptics.tapClick()
                     scope.launch {
-                        statusText = "正在生成海报"
+                        statusText = context.getString(R.string.yearbook_creating_poster)
                         val saved = withContext(Dispatchers.IO) {
                             val hero = decodeOrientedBitmap(context, curated.first().uri, 1280)
                                 ?: return@withContext null
@@ -337,12 +360,14 @@ fun YearbookStudioScreen(
                             uri
                         }
                         haptics.celebrate()
-                        statusText = if (saved != null) "海报已存到相册 Pictures/${MediaStoreSaver.FOLDER}" else "海报保存失败"
+                        statusText = if (saved != null) context.getString(R.string.yearbook_poster_saved, "Pictures/${MediaStoreSaver.FOLDER}")
+                        else context.getString(R.string.yearbook_poster_failed)
                     }
                 },
             )
             StagePill(
-                text = if (exporting) "导出中 ${(exportProgress * 100).toInt()}%" else "导出 1080p 视频",
+                text = if (exporting) stringResource(R.string.yearbook_exporting, progressLabel) else stringResource(R.string.yearbook_export_video),
+                modifier = Modifier.weight(1.4f, fill = false),
                 icon = Icons.Rounded.MovieCreation,
                 fill = Stage.Keep,
                 ink = Color.White,
@@ -375,9 +400,9 @@ fun YearbookStudioScreen(
                         if (savedUri != null) {
                             haptics.celebrate()
                             exportedUri = savedUri
-                            statusText = "视频已存到相册 Movies/${MediaStoreSaver.FOLDER}"
+                            statusText = context.getString(R.string.yearbook_video_saved, "Movies/${MediaStoreSaver.FOLDER}")
                         } else {
-                            statusText = "视频导出失败"
+                            statusText = context.getString(R.string.yearbook_video_failed)
                         }
                     }
                 },

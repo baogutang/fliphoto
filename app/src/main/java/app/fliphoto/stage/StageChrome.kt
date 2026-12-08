@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -141,7 +143,14 @@ fun StagePill(
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
             }
-            Text(text = text, style = Stage.title(15.sp, ink), maxLines = 1)
+            Text(
+                text = text,
+                style = Stage.title(15.sp, ink),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
         }
     }
 }

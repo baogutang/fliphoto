@@ -1,8 +1,10 @@
 package app.fliphoto.data
 
 import android.net.Uri
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import app.fliphoto.R
 import java.util.Calendar
 
 @Immutable
@@ -61,22 +63,22 @@ data class ExifMeta(
  * Curated jewel-toned hardcover back-board & spine edge palette.
  * Vivid, unmistakable against pure OLED black and pure white paper edges.
  */
-enum class BookSpineColor(val label: String, val color: Color, val deepColor: Color) {
-    SAFFRON("暖黄", Color(0xFFF2C94C), Color(0xFFC99D24)),
-    VERMILION("朱红", Color(0xFFE85D4A), Color(0xFFB83B2B)),
-    MEADOW("森绿", Color(0xFF5EC46D), Color(0xFF399446)),
-    COBALT("钴蓝", Color(0xFF4D8DF5), Color(0xFF2C61BA)),
-    IRIS("鸢尾", Color(0xFF9373F5), Color(0xFF684AC4)),
-    TANGERINE("橘橙", Color(0xFFF08A4B), Color(0xFFC26227)),
-    ROSE("绯红", Color(0xFFE86B8B), Color(0xFFB84564)),
-    OBSIDIAN("曜黑", Color(0xFF34353C), Color(0xFF1D1E22)),
+enum class BookSpineColor(@StringRes val label: Int, val color: Color, val deepColor: Color) {
+    SAFFRON(R.string.spine_saffron, Color(0xFFF2C94C), Color(0xFFC99D24)),
+    VERMILION(R.string.spine_vermilion, Color(0xFFE85D4A), Color(0xFFB83B2B)),
+    MEADOW(R.string.spine_meadow, Color(0xFF5EC46D), Color(0xFF399446)),
+    COBALT(R.string.spine_cobalt, Color(0xFF4D8DF5), Color(0xFF2C61BA)),
+    IRIS(R.string.spine_iris, Color(0xFF9373F5), Color(0xFF684AC4)),
+    TANGERINE(R.string.spine_tangerine, Color(0xFFF08A4B), Color(0xFFC26227)),
+    ROSE(R.string.spine_rose, Color(0xFFE86B8B), Color(0xFFB84564)),
+    OBSIDIAN(R.string.spine_obsidian, Color(0xFF34353C), Color(0xFF1D1E22)),
 }
 
-enum class BookCoverLayout(val label: String) {
-    DEPTH_MAGAZINE("景深封面"),
-    POLAROID_STACK("拍立得"),
-    QUARTET_GRID("四格拼图"),
-    MOSAIC_NINE("九宫格"),
+enum class BookCoverLayout(@StringRes val label: Int) {
+    DEPTH_MAGAZINE(R.string.cover_depth_magazine),
+    POLAROID_STACK(R.string.cover_polaroid_stack),
+    QUARTET_GRID(R.string.cover_quartet_grid),
+    MOSAIC_NINE(R.string.cover_mosaic_nine),
 }
 
 @Immutable
@@ -108,9 +110,6 @@ enum class BookKind {
 data class MonthSpread(
     val year: Int,
     val month: Int, // 1..12
-    val labelCn: String,
-    val labelEn: String,
-    val shortEn: String,
     val photos: List<Photo>,
     val days: Map<Int, List<Photo>>,
     val daysInMonth: Int,
@@ -134,36 +133,36 @@ data class BookCollection(
 }
 
 enum class YearbookTemplate(
-    val label: String,
-    val tagline: String,
+    @StringRes val label: Int,
+    @StringRes val tagline: Int,
     val paperColor: Color,
     val inkColor: Color,
     val accentColor: Color,
 ) {
     EDITORIAL(
-        label = "画报封面",
-        tagline = "杂志大片",
+        label = R.string.template_editorial,
+        tagline = R.string.tagline_editorial,
         paperColor = Color(0xFFFCFBF9),
         inkColor = Color(0xFF141416),
         accentColor = Color(0xFFE85D4A),
     ),
     FILM_POETRY(
-        label = "暗房胶片",
-        tagline = "胶片质感",
+        label = R.string.template_film_poetry,
+        tagline = R.string.tagline_film_poetry,
         paperColor = Color(0xFF111114),
         inkColor = Color(0xFFF7F6F3),
         accentColor = Color(0xFFF2C94C),
     ),
     CALENDAR_365(
-        label = "时光日历",
-        tagline = "按月记录",
+        label = R.string.template_calendar_365,
+        tagline = R.string.tagline_calendar_365,
         paperColor = Color(0xFFFCFBF9),
         inkColor = Color(0xFF141416),
         accentColor = Color(0xFF5EC46D),
     ),
     POLAROID_DIARY(
-        label = "相纸手账",
-        tagline = "拍立得手账",
+        label = R.string.template_polaroid_diary,
+        tagline = R.string.tagline_polaroid_diary,
         paperColor = Color(0xFFF3F1EC),
         inkColor = Color(0xFF1C1B19),
         accentColor = Color(0xFF4D8DF5),

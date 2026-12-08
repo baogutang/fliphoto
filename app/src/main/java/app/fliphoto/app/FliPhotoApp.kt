@@ -35,6 +35,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import app.fliphoto.stage.LocalizedFormats
+import app.fliphoto.stage.rememberLocalizedFormats
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -45,9 +47,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import app.fliphoto.R
 import app.fliphoto.data.AtelierStore
-import app.fliphoto.data.MemoryBookLabels
 import app.fliphoto.data.PhotoRepository
 import app.fliphoto.home.rememberHomeWheelState
 import app.fliphoto.media.DeleteQueue
@@ -102,7 +102,8 @@ fun FliPhotoApp(forcedOrientation: StageOrientation? = null, memoryLaunch: Memor
             onPauseOrDispose { }
         }
 
-        LaunchedEffect(access) { MemoriesWidget.refreshInstalled(context) }
+        val formats = rememberLocalizedFormats()
+        LaunchedEffect(access, formats) { MemoriesWidget.refreshInstalled(context) }
 
         if (!access) {
             SystemBarIcons(night = false)
@@ -142,25 +143,19 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
     var savedMemoryDay by rememberSaveable { mutableStateOf<Long?>(null) }
     var savedMemoryFallback by rememberSaveable { mutableStateOf(false) }
     var handledMemory by remember { mutableStateOf<MemoryLaunch?>(null) }
+    val formats = rememberLocalizedFormats()
     val pendingMemory = memoryLaunch?.takeUnless { it === handledMemory }
     val widgetBookOpen = nav.stack.any { it is Route.Book && it.initialPage > 0 } ||
         (nav.transit?.over as? Route.Book)?.initialPage?.let { it > 0 } == true
     val memoryDay = pendingMemory?.date?.toEpochDay() ?: savedMemoryDay.takeIf { widgetBookOpen }
     val memoryFallback = pendingMemory?.monthFallback ?: (widgetBookOpen && savedMemoryFallback)
-    LaunchedEffect(loaded, items, favorites, custom, memoryDay, memoryFallback, memoryLaunch) {
+    LaunchedEffect(loaded, items, favorites, custom, memoryDay, memoryFallback, memoryLaunch, formats) {
         if (!loaded) return@LaunchedEffect
         val memoryDate = memoryDay?.let(LocalDate::ofEpochDay)
         val now = memoryDate?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
             ?: System.currentTimeMillis()
-        val labels = memoryDate?.let {
-            MemoryBookLabels(
-                context.getString(R.string.widget_memories_title),
-                context.getString(R.string.widget_memories_short),
-                context.getString(R.string.widget_memories_subtitle, it.monthValue, it.dayOfMonth),
-            )
-        }
         val next = withContext(Dispatchers.Default) {
-            PhotoRepository.buildBookShelf(items, favorites, custom, now, memoryFallback, labels)
+            PhotoRepository.buildBookShelf(context, items, favorites, custom, now, memoryFallback)
         }
         app.shelf = next
         if (pendingMemory != null) {
@@ -188,7 +183,7 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
     app.committer = rememberDeleteCommitter(deleteQueue, library, store)
     app.timelineCommitter = rememberDeleteCommitter(app.timelineQueue, library, store)
 
-    nav.runner = remember(app) { { t -> runTransit(app, t) } }
+    nav.runner = remember(app, formats) { { t -> runTransit(app, t, formats) } }
 
     // A warm video player, built in the background once the shelf is up, so opening a video in
     // the detail view does not build one on the frame the card lands.
@@ -209,7 +204,7 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
 
 // ---------------------------------------------------------------------- transitions
 
-private suspend fun runTransit(app: AppState, t: Transit) {
+private suspend fun runTransit(app: AppState, t: Transit, formats: LocalizedFormats) {
     when (t.motion) {
         Motion.Push -> if (t.opening) {
             t.push.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 300f))
@@ -218,9 +213,9 @@ private suspend fun runTransit(app: AppState, t: Transit) {
         }
         Motion.Curtain -> if (t.opening) {
             val route = t.over as Route.Wheel
-            app.curtain.text = wheelData(app, route.scope)?.text
+            app.curtain.text = wheelData(app, route.scope, formats)?.text
             app.curtain.open {
-                val data = wheelData(app, route.scope) ?: return@open
+                val data = wheelData(app, route.scope, formats) ?: return@open
                 prefetchWheelStart(app.context, data.items, data.startId)
             }
         } else {

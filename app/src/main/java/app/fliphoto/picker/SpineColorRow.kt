@@ -15,10 +15,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.fliphoto.R
 import app.fliphoto.data.BookSpineColor
 import app.fliphoto.stage.Stage
 
@@ -32,11 +34,15 @@ fun SpineColorRow(
     Row(modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
         for (c in BookSpineColor.entries) {
             val on = c == selected
+            val description = stringResource(
+                if (on) R.string.spine_color_selected else R.string.spine_color,
+                stringResource(c.label),
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp)
-                    .semantics { contentDescription = "书脊色 ${c.label}" + if (on) "，已选" else "" }
+                    .semantics { contentDescription = description }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,

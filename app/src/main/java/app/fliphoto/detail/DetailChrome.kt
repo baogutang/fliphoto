@@ -40,16 +40,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.data.ExifMeta
 import app.fliphoto.data.Photo
 import app.fliphoto.data.PhotoRepository
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
+import app.fliphoto.stage.rememberLocalizedFormats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -71,20 +75,20 @@ fun DetailTopInfo(
     onInfoClick: () -> Unit = {},
     rotation: () -> Float = { 0f },
 ) {
-    val month = PhotoRepository.monthOf(photo.dateMillis)
-    val day = PhotoRepository.dayOf(photo.dateMillis)
-    val sizeText = buildString {
-        if (photo.isVideo && photo.durationMs > 0L) append(formatClock(photo.durationMs / 1000L)).append("  ")
-        append(PhotoRepository.humanBytes(photo.sizeBytes))
-    }
+    val formats = rememberLocalizedFormats()
+    val date = remember(formats, photo.dateMillis) { formats.monthDay(formats.dateOf(photo.dateMillis)) }
+    val size = remember(formats, photo.sizeBytes) { formats.size(photo.sizeBytes) }
+    val sizeText = if (photo.isVideo && photo.durationMs > 0L) {
+        stringResource(R.string.detail_file_info, formats.duration(photo.durationMs / 1000L, showHours = false), size)
+    } else size
     Column(
         modifier = modifier.graphicsLayer { rotationZ = rotation() },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("${month}月${day}日", style = Stage.title(24.sp, Night.ink).copy(fontWeight = FontWeight.Black), maxLines = 1)
+            Text(date, modifier = Modifier.weight(1f, fill = false), style = Stage.title(24.sp, Night.ink).copy(fontWeight = FontWeight.Black), maxLines = 1, overflow = TextOverflow.Ellipsis)
             StagePill(
-                text = "封面",
+                text = stringResource(R.string.cover_badge),
                 onClick = onToggleCover,
                 atmosphere = Night,
                 icon = Icons.Outlined.Book,
@@ -105,7 +109,7 @@ fun DetailTopInfo(
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(sizeText, style = Stage.body(13.sp, Night.inkSoft), maxLines = 1)
+            Text(sizeText, style = Stage.body(13.sp, Night.inkSoft), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -133,7 +137,7 @@ fun DetailActionBar(
     ) {
         StageIconButton(
             icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-            contentDescription = if (isFavorite) "取消收藏" else "收藏",
+            contentDescription = if (isFavorite) stringResource(R.string.unfavorite) else stringResource(R.string.favorite),
             onClick = onFavorite,
             atmosphere = Night,
             size = BarHeight,
@@ -142,14 +146,14 @@ fun DetailActionBar(
         )
         StageIconButton(
             icon = Icons.Outlined.IosShare,
-            contentDescription = "分享",
+            contentDescription = stringResource(R.string.share),
             onClick = onShare,
             atmosphere = Night,
             size = BarHeight,
             iconRotation = rotation,
         )
         BarPill(
-            text = "留着",
+            text = stringResource(R.string.keep),
             icon = Icons.Outlined.Check,
             fill = Stage.Keep,
             onClick = onKeep,
@@ -157,7 +161,7 @@ fun DetailActionBar(
             modifier = Modifier.weight(1f),
         )
         BarPill(
-            text = if (markedForDelete) "撤销删除" else "删除",
+            text = if (markedForDelete) stringResource(R.string.undo_delete) else stringResource(R.string.delete),
             icon = if (markedForDelete) Icons.AutoMirrored.Outlined.Undo else Icons.Outlined.Delete,
             fill = if (markedForDelete) Night.chromeFill else Stage.Delete,
             onClick = onDelete,
@@ -201,7 +205,7 @@ private fun BarPill(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(icon, contentDescription = null, tint = Night.ink, modifier = Modifier.size(20.dp))
-            Text(text, style = Stage.title(16.sp, Night.ink), maxLines = 1)
+            Text(text, style = Stage.title(16.sp, Night.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -210,7 +214,8 @@ private fun BarPill(
 @Composable
 fun DetailInfoCard(photo: Photo, modifier: Modifier = Modifier, rotation: () -> Float = { 0f }) {
     val context = LocalContext.current
-    val meta by produceState<ExifMeta?>(null, photo.id) {
+    val formats = rememberLocalizedFormats()
+    val meta by produceState<ExifMeta?>(null, photo.id, formats) {
         value = withContext(Dispatchers.IO) { PhotoRepository.readExif(context, photo) }
     }
     val m = meta
@@ -223,14 +228,14 @@ fun DetailInfoCard(photo: Photo, modifier: Modifier = Modifier, rotation: () -> 
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (m == null) {
-            Text("读取中", style = Stage.body(13.sp, Night.inkSoft))
+            Text(stringResource(R.string.loading), style = Stage.body(13.sp, Night.inkSoft))
         } else {
-            Text(m.camera ?: photo.name, style = Stage.title(15.sp, Night.ink), maxLines = 1)
-            m.lens?.let { Text(it, style = Stage.body(12.sp, Night.inkSoft), maxLines = 1) }
+            Text(m.camera ?: photo.name, style = Stage.title(15.sp, Night.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            m.lens?.let { Text(it, style = Stage.body(12.sp, Night.inkSoft), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val optics = listOfNotNull(m.focalLength, m.aperture, m.shutter, m.iso).joinToString("  ")
-            if (optics.isNotEmpty()) Text(optics, style = Stage.body(13.sp, Night.ink), maxLines = 1)
-            Text("${m.resolution}  ${m.sizeFormatted}", style = Stage.body(12.sp, Night.inkSoft), maxLines = 1)
-            Text("${m.dateFormatted}  ${m.folder}", style = Stage.body(12.sp, Night.inkSoft), maxLines = 1)
+            if (optics.isNotEmpty()) Text(optics, style = Stage.body(13.sp, Night.ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.detail_file_info, m.resolution, m.sizeFormatted), style = Stage.body(12.sp, Night.inkSoft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.detail_file_info, m.dateFormatted, m.folder), style = Stage.body(12.sp, Night.inkSoft), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

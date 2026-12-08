@@ -25,14 +25,19 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.data.Photo
 import app.fliphoto.photowheel.PhotoThumbs
 import app.fliphoto.stage.Stage
+import app.fliphoto.stage.rememberLocalizedFormats
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -107,16 +112,26 @@ fun CurtainLayer(curtain: Curtain, rotation: State<Float>, modifier: Modifier = 
     val widthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
     val measurer = rememberTextMeasurer(cacheSize = 4)
     val text = curtain.text
-    val layouts = remember(text, widthPx, measurer) {
+    val chinese = rememberLocalizedFormats().chinese
+    val layouts = remember(text, widthPx, measurer, chinese) {
         if (text == null) return@remember null
         val headStyle = if (text.headlineIsNumeral) {
             Stage.numeral(fixedSp(widthPx * 0.215f, density.density, density.fontScale), Color.White)
         } else {
-            Stage.title(fixedSp(widthPx * 0.11f, density.density, density.fontScale), Color.White)
+            Stage.title(fixedSp(widthPx * 0.11f, density.density, density.fontScale), Color.White, chinese)
         }
-        val lineStyle = Stage.title(fixedSp(widthPx * 0.062f, density.density, density.fontScale), text.lineColor)
-        measurer.measure(text.headline, headStyle, softWrap = false) to
-            measurer.measure(text.line, lineStyle, softWrap = false)
+        val lineStyle = Stage.title(fixedSp(widthPx * 0.062f, density.density, density.fontScale), text.lineColor, chinese)
+        val maxWidth = (widthPx * 0.88f).toInt()
+        fun fit(value: String, style: TextStyle): TextLayoutResult {
+            val natural = measurer.measure(value, style, softWrap = false, maxLines = 1)
+            if (natural.size.width <= maxWidth) return natural
+            val scale = (maxWidth.toFloat() / natural.size.width).coerceAtLeast(0.7f)
+            return measurer.measure(
+                value, style.copy(fontSize = style.fontSize * scale), softWrap = false,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, constraints = Constraints(maxWidth = maxWidth),
+            )
+        }
+        fit(text.headline, headStyle) to fit(text.line, lineStyle)
     }
     Spacer(
         modifier

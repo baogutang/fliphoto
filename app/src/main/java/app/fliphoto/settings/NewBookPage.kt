@@ -26,9 +26,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.data.BookSpineColor
 import app.fliphoto.data.Photo
 import app.fliphoto.picker.PhotoPickGrid
@@ -67,11 +70,11 @@ internal fun NewBookPage(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StageIconButton(Icons.Rounded.Close, "关闭", onClick = onClose)
+            StageIconButton(Icons.Rounded.Close, stringResource(R.string.close), onClick = onClose)
             Spacer(Modifier.weight(1f))
             val ready = picked.isNotEmpty()
             StagePill(
-                text = "保存",
+                text = stringResource(R.string.save),
                 onClick = {
                     if (ready) {
                         val ids = photos.filter { it.id in picked }.map { it.id }
@@ -83,7 +86,7 @@ internal fun NewBookPage(
                 minWidth = 84.dp,
             )
         }
-        Text("新建翻页书", style = Stage.title(30.sp, Stage.Paper.ink), modifier = Modifier.padding(start = 24.dp, top = 12.dp))
+        Text(stringResource(R.string.book_new), style = Stage.title(30.sp, Stage.Paper.ink), modifier = Modifier.padding(start = 24.dp, top = 12.dp))
         Box(Modifier.padding(horizontal = 24.dp, vertical = 14.dp)) {
             BasicTextField(
                 value = name,
@@ -96,7 +99,7 @@ internal fun NewBookPage(
                 decorationBox = { inner ->
                     Column {
                         Box(Modifier.padding(vertical = 8.dp)) {
-                            if (name.isEmpty()) Text("给这本书起个名字", style = Stage.title(20.sp, Stage.Paper.inkFaint))
+                            if (name.isEmpty()) Text(stringResource(R.string.book_name_hint), style = Stage.title(20.sp, Stage.Paper.inkFaint))
                             inner()
                         }
                         Box(Modifier.fillMaxWidth().height(1.5.dp).background(Stage.PageGridLine))
@@ -106,7 +109,7 @@ internal fun NewBookPage(
         }
         SpineColorRow(spine, { spine = it }, Modifier.padding(horizontal = 12.dp))
         Text(
-            text = if (picked.isEmpty()) "选照片" else "选照片 · 已选 ${picked.size} 张",
+            text = if (picked.isEmpty()) stringResource(R.string.book_pick) else pluralStringResource(R.plurals.book_pick_count, picked.size, picked.size),
             style = Stage.title(16.sp, Stage.Paper.inkSoft),
             modifier = Modifier.padding(start = 24.dp, top = 14.dp, bottom = 10.dp),
         )

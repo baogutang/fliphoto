@@ -9,6 +9,8 @@ import app.fliphoto.cleanup.isCleanupScreenshot
 import app.fliphoto.cleanup.recommendationScore
 import app.fliphoto.data.Photo
 import app.fliphoto.media.SimilarGroup
+import app.fliphoto.stage.LocalizedFormats
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.IdentityHashMap
 
@@ -74,11 +76,11 @@ private class PhotoFacts(
  * wheel position in step with them.
  */
 @Stable
-internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: List<SimilarGroup>?) {
+internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: List<SimilarGroup>?, private val formats: LocalizedFormats) {
 
     var source: List<Photo> = items
         private set
-    private var facts: HashMap<Long, PhotoFacts> = computeFacts(items)
+    private var facts: HashMap<Long, PhotoFacts> = computeFacts(items, formats)
     private var autoCovers: Set<Long> = computeAutoCovers(items, facts)
 
     var order: PhotoWheelOrder by mutableStateOf(PhotoWheelOrder.Recommended)
@@ -120,7 +122,7 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: Li
     fun replaceSource(items: List<Photo>) {
         if (items === source) return
         source = items
-        facts = computeFacts(items)
+        facts = computeFacts(items, formats)
         autoCovers = computeAutoCovers(items, facts)
         rebuild()
     }
@@ -205,7 +207,7 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: Li
     }
 
     private fun entryOf(p: Photo, similarCount: Int, isBest: Boolean, groupLead: Boolean = false): WheelEntry {
-        val f = facts[p.id] ?: factsOf(p, Calendar.getInstance())
+        val f = facts[p.id] ?: factsOf(p, Calendar.getInstance(), formats)
         return WheelEntry(
             photo = p,
             dateText = f.dateText,
@@ -275,14 +277,14 @@ private fun List<SimilarGroup>.indexByMember(): Map<Long, SimilarGroup> = buildM
     for (group in this@indexByMember) for (id in group.ids) put(id, group)
 }
 
-private fun computeFacts(items: List<Photo>): HashMap<Long, PhotoFacts> {
+private fun computeFacts(items: List<Photo>, formats: LocalizedFormats): HashMap<Long, PhotoFacts> {
     val cal = Calendar.getInstance()
     val out = HashMap<Long, PhotoFacts>(items.size * 2)
-    for (p in items) out[p.id] = factsOf(p, cal)
+    for (p in items) out[p.id] = factsOf(p, cal, formats)
     return out
 }
 
-private fun factsOf(p: Photo, cal: Calendar): PhotoFacts {
+private fun factsOf(p: Photo, cal: Calendar, formats: LocalizedFormats): PhotoFacts {
     cal.timeInMillis = p.dateMillis
     val y = cal.get(Calendar.YEAR)
     val m = cal.get(Calendar.MONTH) + 1
@@ -291,9 +293,9 @@ private fun factsOf(p: Photo, cal: Calendar): PhotoFacts {
         year = y,
         month = m,
         day = d,
-        dateText = "$m.$d",
-        sizeText = compactBytes(p.sizeBytes),
-        durationText = if (p.isVideo) clockText(p.durationMs / 1000L) else null,
+        dateText = formats.compactDate(LocalDate.of(y, m, d)),
+        sizeText = formats.size(p.sizeBytes),
+        durationText = if (p.isVideo) formats.duration(p.durationMs / 1000L) else null,
     )
 }
 
@@ -321,16 +323,4 @@ private fun computeAutoCovers(items: List<Photo>, facts: Map<Long, PhotoFacts>):
         }
     }
     return best.values.mapTo(HashSet()) { it.id }
-}
-
-/** "540 KB", "1.8 MB", "101 MB", "2.3 GB": the app's one size format ([PhotoRepository.humanBytes]). */
-internal fun compactBytes(bytes: Long): String = app.fliphoto.data.PhotoRepository.humanBytes(bytes)
-
-/** "0:17", "12:05", "1:02:03". */
-internal fun clockText(seconds: Long): String {
-    val s = seconds.coerceAtLeast(0L)
-    val h = s / 3600
-    val m = (s % 3600) / 60
-    val sec = (s % 60).toString().padStart(2, '0')
-    return if (h > 0) "$h:${m.toString().padStart(2, '0')}:$sec" else "$m:$sec"
 }

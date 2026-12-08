@@ -76,7 +76,7 @@ fun LabBook(env: LabEnv) {
         Log.i(TAG, "book ${book.id} '${book.title}' kind=${book.kind} months=${book.months.size} photos=${book.photos.size} fill=$fill")
         book.months.forEachIndexed { i, m ->
             val days = m.days.filterValues { it.isNotEmpty() }
-            Log.i(TAG, "  page ${i + 1}: ${m.year}-${m.month} ${m.labelCn} photos=${m.photos.size} days=${days.size} first=${m.firstDayOfWeekMon} dim=${m.daysInMonth}")
+            Log.i(TAG, "  page ${i + 1}: ${m.year}-${m.month} photos=${m.photos.size} days=${days.size} first=${m.firstDayOfWeekMon} dim=${m.daysInMonth}")
         }
     }
     LaunchedEffect(Unit) {
@@ -165,7 +165,7 @@ fun LabBook(env: LabEnv) {
             },
             onCleanMonth = { month ->
                 Log.i(TAG, "onCleanMonth ${month?.let { "${it.year}-${it.month}" } ?: "all"}")
-                Toast.makeText(context, "清理 ${month?.labelCn ?: "相册"}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "清理 ${month?.let { app.fliphoto.stage.LocalizedFormats(context).month(it.month) } ?: "相册"}", Toast.LENGTH_SHORT).show()
             },
             onSpreadPlaced = { bounds ->
                 Log.i(TAG, "onSpreadPlaced $bounds w=${bounds.width} h=${bounds.height}")

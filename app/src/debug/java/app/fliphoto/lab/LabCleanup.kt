@@ -98,7 +98,7 @@ internal fun LabCleanup(env: LabEnv, page: String, onBack: () -> Unit) {
         }
         CleanupRecordPage(history.values.sumOf { it.bytes }, history, remaining, onBack) { month ->
             wheel = PhotoWheelRequest(months[month].orEmpty(), null,
-                context.getString(R.string.cleanup_month_title, month.year, month.monthValue))
+                app.fliphoto.stage.LocalizedFormats(context).monthYear(month.year, month.monthValue))
         }
     } else {
         CleanupPage(catalog, selection, onBack) { category ->

@@ -28,10 +28,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.R
-import app.fliphoto.data.PhotoRepository
 import app.fliphoto.stage.PaperBackdrop
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
+import app.fliphoto.stage.rememberLocalizedFormats
 
 @Composable
 internal fun CleanupPage(
@@ -40,6 +40,7 @@ internal fun CleanupPage(
     onBack: () -> Unit,
     onOpen: (CleanupCategory) -> Unit,
 ) {
+    val formats = rememberLocalizedFormats()
     PaperListPage(stringResource(R.string.cleanup_title), onBack) {
         items(CleanupCategory.entries.size) { index ->
             val category = CleanupCategory.entries[index]
@@ -49,7 +50,7 @@ internal fun CleanupPage(
             val hint = when {
                 selection == null -> stringResource(R.string.cleanup_scanning)
                 !enabled -> stringResource(category.empty)
-                else -> stringResource(R.string.cleanup_reclaimable, PhotoRepository.humanBytes(selection.bytes))
+                else -> stringResource(R.string.cleanup_reclaimable, formats.size(selection.bytes))
             }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 74.dp)
@@ -64,7 +65,7 @@ internal fun CleanupPage(
                     Text(hint, style = Stage.body(13.sp, Stage.Paper.inkSoft))
                 }
                 if (selection != null) {
-                    Text(count.toString(), style = Stage.numeral(25.sp, if (enabled) Stage.Paper.ink else Stage.Paper.inkSoft))
+                    Text(formats.count(count), style = Stage.numeral(25.sp, if (enabled) Stage.Paper.ink else Stage.Paper.inkSoft))
                 }
                 if (enabled) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Stage.Paper.inkSoft)
             }

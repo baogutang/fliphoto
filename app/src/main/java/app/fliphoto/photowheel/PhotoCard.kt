@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import app.fliphoto.R
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.stage.Stage
+import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.wheel.WheelTrace
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -171,11 +173,13 @@ internal class WheelDecor(
     val widthPx: Float,
     val bookIcon: VectorPainter,
     density: Density,
+    coverLabel: String,
+    chinese: Boolean,
 ) {
     val cornerPx: Float = CardCorner * widthPx
     val dateStyle: TextStyle = Stage.numeral(fixedSp(0.085f * widthPx, density), Stage.Night.ink)
     val subStyle: TextStyle = Stage.body(fixedSp(0.030f * widthPx, density), SubInk)
-    private val coverStyle: TextStyle = Stage.title(fixedSp(0.030f * widthPx, density), CoverInk)
+    private val coverStyle: TextStyle = Stage.title(fixedSp(0.030f * widthPx, density), CoverInk, chinese)
     private val clockStyle: TextStyle = TextStyle(
         fontFamily = Stage.SansFamily,
         fontWeight = FontWeight.SemiBold,
@@ -185,7 +189,7 @@ internal class WheelDecor(
     val labelGap: Float = 0.008f * widthPx
 
     fun text(s: String, style: TextStyle): TextLayoutResult = WheelText.layout(measurer, s, style)
-    val coverText: TextLayoutResult get() = text("封面", coverStyle)
+    val coverText: TextLayoutResult = text(coverLabel, coverStyle)
     fun clockText(s: String): TextLayoutResult = text(s, clockStyle)
 }
 
@@ -196,8 +200,10 @@ internal fun rememberWheelDecor(): WheelDecor {
     val resolver = LocalFontFamilyResolver.current
     val direction = LocalLayoutDirection.current
     val book = rememberVectorPainter(Icons.Outlined.Book)
-    return remember(widthPx, density, resolver, direction, book) {
-        WheelDecor(TextMeasurer(resolver, density, direction, cacheSize = 0), widthPx, book, density)
+    val label = stringResource(R.string.cover_badge)
+    val chinese = rememberLocalizedFormats().chinese
+    return remember(widthPx, density, resolver, direction, book, label, chinese) {
+        WheelDecor(TextMeasurer(resolver, density, direction, cacheSize = 0), widthPx, book, density, label, chinese)
     }
 }
 
