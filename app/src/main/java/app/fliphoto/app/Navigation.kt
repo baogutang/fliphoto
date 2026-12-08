@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
  *   首页 → 时间轴（详情在时间轴里）
  *   首页 / 书 → 照片转盘（清理：全部、一本书或一个月）
  *   首页长按书 → 封面选择
- *   首页 → 设置 → 贴纸工坊（先选照片）/ 年度影集（先选书）
+ *   首页 → 设置 → 年度影集（先选书）
  */
 sealed interface Route {
     /** Identity for composition keys and for saving the stack. */
@@ -47,14 +47,6 @@ sealed interface Route {
         override val key: String get() = "picker|$bookId"
     }
 
-    data object StickerChoose : Route {
-        override val key: String get() = "stickerChoose"
-    }
-
-    data class Sticker(val photoId: Long) : Route {
-        override val key: String get() = "sticker|$photoId"
-    }
-
     data object YearbookChoose : Route {
         override val key: String get() = "yearbookChoose"
     }
@@ -74,8 +66,6 @@ sealed interface Route {
                 "timeline" -> Timeline
                 "settings" -> Settings
                 "picker" -> Picker(rest)
-                "stickerChoose" -> StickerChoose
-                "sticker" -> rest.toLongOrNull()?.let { Sticker(it) }
                 "yearbookChoose" -> YearbookChoose
                 "yearbook" -> Yearbook(rest)
                 else -> null
@@ -135,6 +125,12 @@ class Transit(val under: Route, val over: Route, val motion: Motion, opening: Bo
     /** False while the screen below is fully covered and need not be drawn (e.g. the book closing). */
     var underShown: Boolean by mutableStateOf(true)
 
+    /**
+     * Whether [over] may compose yet. An opening flight holds it back for its first frames so the
+     * flying book is already moving when the new screen's (heavy) first frame comes.
+     */
+    var overReady: Boolean by mutableStateOf(!opening || motion != Motion.Flight)
+
     internal var job: Job? = null
 }
 
@@ -168,6 +164,7 @@ class Nav(initial: List<Route>, private val scope: CoroutineScope) {
      * Returns false when there is nothing to go back to (the caller lets the system close the app).
      */
     fun pop(): Boolean {
+        PerfTrace.back()
         val t = transit
         if (t != null) {
             if (t.opening && stack.lastOrNull() == t.over) {
@@ -202,6 +199,9 @@ class Nav(initial: List<Route>, private val scope: CoroutineScope) {
         t.job = scope.launch {
             runner(t)
             if (transit === t) transit = null
+            if (PerfTrace.ENABLED) {
+                PerfTrace.note("transit done ${t.motion} ${if (t.opening) "open" else "close"} top=${stack.lastOrNull()?.key}")
+            }
         }
     }
 

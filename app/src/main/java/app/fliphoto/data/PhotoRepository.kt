@@ -2,13 +2,13 @@ package app.fliphoto.data
 
 import android.content.ContentUris
 import android.content.Context
-import android.os.Build
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 object PhotoRepository {
 
@@ -79,10 +79,8 @@ object PhotoRepository {
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.MIME_TYPE,
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            cols += MediaStore.MediaColumns.RELATIVE_PATH
-            cols += MediaStore.MediaColumns.ORIENTATION
-        }
+        cols += MediaStore.MediaColumns.RELATIVE_PATH
+        cols += MediaStore.MediaColumns.ORIENTATION
         if (isVideo) cols += MediaStore.Video.VideoColumns.DURATION
         val order = "${MediaStore.MediaColumns.DATE_TAKEN} DESC, ${MediaStore.MediaColumns.DATE_ADDED} DESC"
 
@@ -96,16 +94,8 @@ object PhotoRepository {
             val iH = c.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
             val iName = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
             val iMime = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
-            val iPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-            } else {
-                -1
-            }
-            val iOri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                c.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
-            } else {
-                -1
-            }
+            val iPath = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+            val iOri = c.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
             val iDur = if (isVideo) c.getColumnIndex(MediaStore.Video.VideoColumns.DURATION) else -1
 
             while (c.moveToNext()) {
@@ -390,15 +380,17 @@ object PhotoRepository {
         )
     }
 
+    /**
+     * File sizes everywhere in the app (wheel cards, the delete pill, the detail view, settings):
+     * 1024-based; under 10 of a unit one decimal ("540 KB", "1.8 MB"), from 10 on whole numbers
+     * ("29 MB"), gigabytes always one decimal ("2.3 GB").
+     */
     fun humanBytes(bytes: Long): String {
-        if (bytes <= 0) return "0 B"
-        val units = arrayOf("B", "KB", "MB", "GB")
-        var v = bytes.toDouble()
-        var i = 0
-        while (v >= 1024 && i < units.lastIndex) {
-            v /= 1024.0
-            i++
-        }
-        return if (i == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", v, units[i])
+        if (bytes <= 0L) return "0 MB"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return if (kb < 10.0) String.format(Locale.US, "%.1f KB", kb) else "${kb.roundToInt()} KB"
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return if (mb < 10.0) String.format(Locale.US, "%.1f MB", mb) else "${mb.roundToInt()} MB"
+        return String.format(Locale.US, "%.1f GB", mb / 1024.0)
     }
 }

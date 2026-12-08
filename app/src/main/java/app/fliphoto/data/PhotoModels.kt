@@ -130,37 +130,6 @@ data class BookCollection(
         get() = ((photos.size.coerceIn(6, 300) - 6) / 294f).coerceIn(0.22f, 1f)
 }
 
-@Immutable
-data class PlacedSticker(
-    val id: String,
-    val pageKey: String,
-    val filePath: String,
-    val xFrac: Float = 0.72f,
-    val yFrac: Float = 0.28f,
-    val scale: Float = 1f,
-    val rotationDeg: Float = -6f,
-)
-
-@Immutable
-data class AuraPalette(
-    val primary: Color,
-    val secondary: Color,
-    val accent: Color,
-) {
-    companion object {
-        val DefaultDark = AuraPalette(
-            primary = Color(0xFF1D1D24),
-            secondary = Color(0xFF121216),
-            accent = Color(0xFFF2C94C),
-        )
-        val DefaultPaper = AuraPalette(
-            primary = Color(0xFFE7E5DF),
-            secondary = Color(0xFFDCD9D0),
-            accent = Color(0xFFE85D4A),
-        )
-    }
-}
-
 enum class YearbookTemplate(
     val label: String,
     val tagline: String,
@@ -168,8 +137,8 @@ enum class YearbookTemplate(
     val inkColor: Color,
     val accentColor: Color,
 ) {
-    EDITORIAL_DEPTH(
-        label = "景深画报",
+    EDITORIAL(
+        label = "画报封面",
         tagline = "杂志大片",
         paperColor = Color(0xFFFCFBF9),
         inkColor = Color(0xFF141416),

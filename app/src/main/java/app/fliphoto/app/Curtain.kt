@@ -125,6 +125,7 @@ fun CurtainLayer(curtain: Curtain, rotation: State<Float>, modifier: Modifier = 
                 val c = curtain.cover.value
                 val r = curtain.reveal.value
                 if (c <= 0f) return@drawBehind
+                if (r < 0.998f) PerfTrace.moved("curtain")
                 val top = size.height * (1f - c)
                 drawRect(Color.Black, topLeft = Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, size.height - top))
                 val l = layouts ?: return@drawBehind

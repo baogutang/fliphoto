@@ -4,6 +4,10 @@
 #   fp build   <dir>                          build the debug APK of working copy <dir>
 #   fp session <dir> <who> <script.sh>        take the device lock, run local <script.sh>, release
 #
+# FP_VARIANT=perf (for build, install and the whole session) uses the `perf` build type instead:
+# release code (R8, not debuggable, no lab screens) signed with the local debug key. It has no
+# LabActivity, so drive it with `fp main` and taps. Default is debug, as before.
+#
 # All copies install as the same package (app.fliphoto): a new package name would make the
 # phone show an install confirmation nobody is there to answer. So a session always starts
 # with `fp install`, which puts THIS copy's APK on the phone (skipped when already there).
@@ -22,6 +26,8 @@
 #                                             -> $FP_OUT/<name>.mp4 and <name>_sheet_NN.jpg (10 fps contact sheets)
 #   fp gfx-reset                              clear frame stats
 #   fp gfx                                    print frame stats summary (janky %, percentiles)
+#   fp frames <name>                          per-frame stats since the last reset -> $FP_OUT/<name>.fs.txt,
+#                                             printed as a summary with the slowest frames by stage
 #   fp log [pattern]                          recent logcat of the app (crashes, exceptions)
 #   fp sh <cmd...>                            adb shell passthrough
 #
@@ -55,6 +61,10 @@ LOCK="$ROOT/.work/.device.lock"
 W=1440
 H=3168
 SELF="$0"
+VARIANT="${FP_VARIANT:-debug}"
+case "$VARIANT" in debug|perf) ;; *) echo "fp: unknown FP_VARIANT $VARIANT" >&2; exit 1 ;; esac
+VARIANT_CAP="$(printf '%s' "${VARIANT:0:1}" | tr a-z A-Z)${VARIANT:1}"
+apk_of() { echo "$1/app/build/outputs/apk/$VARIANT/app-$VARIANT.apk"; }
 
 # The same phone can be attached twice (USB cable + wireless debugging); adb then refuses every
 # command with "more than one device". Pin all adb calls to one transport: wireless when it is
@@ -93,7 +103,7 @@ case "$cmd" in
       else gradle="gradle"
       fi
     fi
-    out=$("$gradle" :app:assembleDebug -q --console=plain 2>&1)
+    out=$("$gradle" ":app:assemble$VARIANT_CAP" -q --console=plain 2>&1)
     code=$?
     if [ $code -ne 0 ]; then
       echo "$out" | grep -E "^e: |error:|FAILED|What went wrong|^> " | head -60
@@ -101,7 +111,7 @@ case "$cmd" in
       exit $code
     fi
     echo "$out" | grep -E "^w: " | head -15
-    ls -la "$dir/app/build/outputs/apk/debug/app-debug.apk" | awk '{print "BUILD OK", $5, "bytes"}'
+    ls -la "$(apk_of "$dir")" | awk -v v="$VARIANT" '{print "BUILD OK", v, $5, "bytes"}'
     ;;
 
   session)
@@ -131,7 +141,7 @@ case "$cmd" in
     ;;
 
   install)
-    apk="$FP_DIR/app/build/outputs/apk/debug/app-debug.apk"
+    apk="$(apk_of "$FP_DIR")"
     [ -f "$apk" ] || die "no apk, run fp build first"
     sum=$(shasum -a 256 "$apk" | cut -c1-16)
     if [ "$(cat "$ROOT/.work/.installed_sha" 2>/dev/null)" = "$sum" ]; then
@@ -215,6 +225,12 @@ case "$cmd" in
     adb shell dumpsys gfxinfo "$FP_PKG" | grep -E "Total frames rendered|Janky frames:|50th percentile|90th percentile|95th percentile|99th percentile|Number Missed Vsync|Number Slow UI thread|Number Frame deadline missed:"
     ;;
 
+  frames)
+    name="${1:?name}"
+    adb shell dumpsys gfxinfo "$FP_PKG" framestats > "$FP_OUT/$name.fs.txt"
+    python3 -I "$(dirname "$SELF")/framestats.py" "$FP_OUT/$name.fs.txt" "$name"
+    ;;
+
   log)
     pid=$(adb shell pidof "$FP_PKG" 2>/dev/null | tr -d '\r')
     if [ -n "$pid" ]; then
@@ -229,6 +245,6 @@ case "$cmd" in
     ;;
 
   *)
-    sed -n 2,36p "$SELF"
+    sed -n 2,42p "$SELF"
     ;;
 esac

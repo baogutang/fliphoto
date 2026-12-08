@@ -2,9 +2,6 @@ package app.fliphoto.book
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.os.Build
-import android.provider.MediaStore
 import android.util.LruCache
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
@@ -297,11 +294,7 @@ internal object Thumbnails {
         val key = photo.id * 4096L + size.width
         cache.get(key)?.let { return it }
         val bmp = try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                context.contentResolver.loadThumbnail(photo.uri, android.util.Size(size.width, size.height), null)
-            } else {
-                legacy(context, photo, size)
-            }
+            context.contentResolver.loadThumbnail(photo.uri, android.util.Size(size.width, size.height), null)
         } catch (e: Exception) {
             null
         } ?: return null
@@ -310,24 +303,6 @@ internal object Thumbnails {
         val out = (hw ?: bmp).asImageBitmap()
         cache.put(key, out)
         return out
-    }
-
-    private fun legacy(context: Context, photo: Photo, size: IntSize): Bitmap? {
-        if (photo.isVideo) {
-            @Suppress("DEPRECATION")
-            return MediaStore.Video.Thumbnails.getThumbnail(
-                context.contentResolver,
-                photo.id,
-                MediaStore.Video.Thumbnails.MINI_KIND,
-                null,
-            )
-        }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(photo.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= size.width && bounds.outHeight / (sample * 2) >= size.height) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return context.contentResolver.openInputStream(photo.uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
     }
 }
 

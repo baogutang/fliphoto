@@ -22,7 +22,7 @@ import app.fliphoto.R
 import app.fliphoto.data.BookCollection
 import app.fliphoto.data.Photo
 import app.fliphoto.data.PhotoRepository
-import app.fliphoto.data.SmartEngines
+import app.fliphoto.data.decodeOrientedBitmap
 import app.fliphoto.data.YearbookTemplate
 import java.io.File
 import kotlin.math.PI
@@ -30,10 +30,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Hardware-accelerated 1080p MP4 Yearbook Film Exporter (H.264 + AAC Audio Muxer):
- * Uses MediaCodec Surface + lockHardwareCanvas() — immune to EGL config mismatches across SoCs,
- * renders genuine 3D Camera page-flip transitions, hardcover intro, Ken Burns motion,
- * AI Depth Cutout cover overlay, editorial serif typography, and our warm Rhodes BGM soundtrack!
+ * Renders the yearbook film: 1080p H.264 + AAC through MediaCodec and MediaMuxer, drawn with
+ * lockHardwareCanvas() on the encoder surface (no EGL setup). A cover, Ken Burns pages, 3D page
+ * turns and a colophon, with the bundled electric-piano loop as the soundtrack.
  */
 class BookVideoExporter(
     private val width: Int = 1080,
@@ -73,7 +72,7 @@ class BookVideoExporter(
         // 1. Decode oriented bitmaps cleanly (no OOM)
         val scenes = ArrayList<PreparedScene>(picks.size)
         for ((idx, photo) in picks.withIndex()) {
-            val bmp = SmartEngines.decodeOrientedBitmap(context, photo.uri, 1080) ?: continue
+            val bmp = decodeOrientedBitmap(context, photo.uri, 1080) ?: continue
             scenes += PreparedScene(
                 photo = photo,
                 bitmap = bmp,
@@ -83,13 +82,6 @@ class BookVideoExporter(
             onProgress(0.03f + 0.14f * (idx + 1).toFloat() / picks.size)
         }
         if (scenes.isEmpty()) return false
-
-        // Optional AI depth cutout for the cover hero when Editorial Depth template is chosen!
-        val coverDepthBmp = if (template == YearbookTemplate.EDITORIAL_DEPTH) {
-            runCatching { SmartEngines.getCachedDepthOverlay(context, scenes.first().photo) }.getOrNull()
-        } else {
-            null
-        }
 
         val introFrames = 45 // 1.5s cover hero + swing open
         val holdFramesPerPage = 32 // ~1.07s calm Ken Burns viewing
@@ -217,7 +209,7 @@ class BookVideoExporter(
                         val angle = -easedOpen * 105f
                         canvas.save()
                         apply3DPageFlip(canvas, camera, camMatrix, bookRect(), angle)
-                        drawCoverPage(canvas, scenes.first(), coverDepthBmp, template, title, subtitle, displayType, serifItalic, monoType)
+                        drawCoverPage(canvas, scenes.first(), template, title, subtitle, displayType, serifItalic, monoType)
                         canvas.restore()
                     }
                 }
@@ -314,7 +306,6 @@ class BookVideoExporter(
     fun renderPosterBitmap(
         context: Context,
         heroBitmap: Bitmap,
-        depthOverlay: Bitmap?,
         template: YearbookTemplate,
         title: String,
         subtitle: String,
@@ -327,7 +318,7 @@ class BookVideoExporter(
 
         canvas.drawColor(toArgb(template.paperColor))
         val rect = RectF(64f, 64f, 1016f, 1376f)
-        drawCoverIntoRect(canvas, rect, heroBitmap, depthOverlay, template, title, subtitle, displayType, serifItalic, monoType)
+        drawCoverIntoRect(canvas, rect, heroBitmap, template, title, subtitle, displayType, serifItalic, monoType)
         return out
     }
 
@@ -383,7 +374,6 @@ class BookVideoExporter(
     private fun drawCoverPage(
         canvas: Canvas,
         scene: PreparedScene,
-        depthOverlay: Bitmap?,
         template: YearbookTemplate,
         title: String,
         subtitle: String,
@@ -391,14 +381,13 @@ class BookVideoExporter(
         serifItalic: Typeface,
         monoType: Typeface,
     ) {
-        drawCoverIntoRect(canvas, bookRect(), scene.bitmap, depthOverlay, template, title, subtitle, displayType, serifItalic, monoType)
+        drawCoverIntoRect(canvas, bookRect(), scene.bitmap, template, title, subtitle, displayType, serifItalic, monoType)
     }
 
     private fun drawCoverIntoRect(
         canvas: Canvas,
         r: RectF,
         heroBitmap: Bitmap,
-        depthOverlay: Bitmap?,
         template: YearbookTemplate,
         title: String,
         subtitle: String,
@@ -424,7 +413,7 @@ class BookVideoExporter(
         }
         canvas.drawRect(r, scrim)
 
-        // Masthead giant serif year (sits BEHIND AI cutout if available!)
+        // Masthead and giant serif title
         val mastP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = monoType
             textSize = 24f
@@ -441,11 +430,6 @@ class BookVideoExporter(
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText(title, r.centerX(), r.top + 310f, yearP)
-
-        // AI Cutout foreground layered OVER giant year text!
-        if (depthOverlay != null) {
-            drawCenterCrop(canvas, depthOverlay, r, zoom = 1.04f)
-        }
 
         // Left spine hinge shadow
         val spine = Paint().apply {
@@ -621,7 +605,7 @@ class BookVideoExporter(
         canvas.drawBitmap(bmp, src, target, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
     }
 
-    /** Encodes our bundled synthesized warm Rhodes/piano WAV loop into AAC packets up to durationUs. */
+    /** Encodes the bundled electric-piano loop (scripts/assets/make_bgm.py) into AAC packets up to durationUs. */
     private fun encodeBgmTrack(context: Context, targetDurationUs: Long): AudioTrackBundle? {
         val rawWav = context.resources.openRawResource(R.raw.bgm_atelier_warm).use { it.readBytes() }
         if (rawWav.size <= 44) return null

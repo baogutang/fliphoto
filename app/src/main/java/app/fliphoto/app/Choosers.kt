@@ -26,28 +26,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.cover.ClosedBook
-import app.fliphoto.picker.PhotoPickGrid
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
-
-/** 贴纸工坊 starts here: pick the photo to cut out. */
-@Composable
-internal fun StickerChooser(app: AppState) {
-    val items = app.library.items
-    val stills = remember(items) { items.filter { !it.isVideo } }
-    ChooserPage(title = "选一张照片", hint = "把照片里的主体抠出来，做成贴纸", onBack = { app.nav.pop() }) {
-        PhotoPickGrid(
-            photos = stills,
-            selectedIds = emptySet(),
-            onTap = { photo ->
-                app.haptics.tapClick()
-                app.nav.push(Route.Sticker(photo.id))
-            },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            showMarks = false,
-        )
-    }
-}
 
 /** 年度影集 starts here: pick the book to turn into a poster or a video. */
 @Composable

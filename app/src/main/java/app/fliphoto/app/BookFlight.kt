@@ -24,6 +24,9 @@ import app.fliphoto.data.AtelierStore
 import app.fliphoto.data.BookCollection
 import app.fliphoto.stage.StageOrientation
 import app.fliphoto.wheel.WheelItemPose
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -61,10 +64,6 @@ class BookFlight {
     private var toH = 0f
     private var toRot = 0f
 
-    /** Spread bounds reported by the open book (root coordinates), and the orientation they are for. */
-    var spreadBounds: Rect? = null
-    var orientation: StageOrientation = StageOrientation.Portrait
-
     fun begin(book: BookCollection, index: Int, pose: WheelItemPose, spread: Rect, orientation: StageOrientation) {
         from = pose
         toCenter = spread.center
@@ -87,25 +86,49 @@ class BookFlight {
         from = null
     }
 
+    /**
+     * Flies to [to] (1 = open cover in place, 0 = back on the wheel). The same soft spring both
+     * ways, launched with some speed: the book leaves on the first frame, is visibly on its way for
+     * about 400 ms and comes to rest without a bounce. A flight turned around mid-air keeps its
+     * current speed.
+     */
     suspend fun fly(to: Float, onLanded: () -> Unit = {}) {
         var landed = false
-        progress.animateTo(
-            targetValue = to,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = if (to > 0.5f) 190f else 240f),
-        ) {
-            if (to > 0.5f && !landed && value > 0.97f) {
-                landed = true
-                onLanded()
+        val v = progress.velocity
+        val kick = if (to > progress.value) FLIGHT_LAUNCH else -FLIGHT_LAUNCH
+        // The spring's last stretch would creep the book into place for a few hundred ms. Going
+        // out, the path is done at LAND_AT (see travel) and the flight ends there, so the book
+        // opens as it lands; coming back, it ends once it is that close and that slow. The rest
+        // of the progress is snapped, which changes nothing on screen.
+        val settled = CompletableDeferred<Unit>()
+        coroutineScope {
+            val anim = launch {
+                progress.animateTo(
+                    targetValue = to,
+                    animationSpec = spring(dampingRatio = FLIGHT_DAMPING, stiffness = FLIGHT_STIFFNESS),
+                    initialVelocity = if (v != 0f) v else kick,
+                ) {
+                    if (to > 0.5f && !landed && value >= LAND_AT) {
+                        landed = true
+                        onLanded()
+                        settled.complete(Unit)
+                    }
+                    if (to < 0.5f && abs(value - to) < FLIGHT_SETTLED && abs(velocity) < FLIGHT_SETTLED_SPEED) settled.complete(Unit)
+                }
+                settled.complete(Unit)
             }
+            settled.await()
+            anim.cancel()
         }
+        progress.snapTo(to)
     }
 
     // ------------------------------------------------------------------ frame maths (draw only)
 
     private val p: Float get() = progress.value
 
-    /** Travel: position, angle and size along the path. Overshoots a hair with the spring. */
-    private fun travel(): Float = p
+    /** Travel: position, angle and size along the path, complete at [LAND_AT]. */
+    private fun travel(): Float = (p / LAND_AT).coerceAtMost(1f)
 
     /** How far the closed book has widened into the open spread (0..1), second half of the flight. */
     private fun morph(): Float = smooth((p - 0.32f) / 0.55f)
@@ -147,6 +170,7 @@ class BookFlight {
             alpha = 0f
             return@with
         }
+        if (p > 0.002f && p < 0.998f) PerfTrace.moved("flight")
         val bw = pose.size.width
         val bh = pose.size.height
         translationX = f.cx - bw / 2f
@@ -202,6 +226,19 @@ fun BookFlightProxy(flight: BookFlight, store: AtelierStore) {
         ClosedBook(book, store, flight.bookIndex, Modifier.fillMaxSize())
     }
 }
+
+private const val FLIGHT_DAMPING = 0.88f
+private const val FLIGHT_STIFFNESS = 75f
+
+/** Starting speed of a flight, in progress per second. */
+private const val FLIGHT_LAUNCH = 2.5f
+
+/** Progress at which the book is in place over the spread (about 410 ms into the flight out). */
+private const val LAND_AT = 0.95f
+
+/** Close enough to the wheel (progress, and progress per second) to call the flight back landed. */
+private const val FLIGHT_SETTLED = 0.006f
+private const val FLIGHT_SETTLED_SPEED = 0.25f
 
 internal fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 

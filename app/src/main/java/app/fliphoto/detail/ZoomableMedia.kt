@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
-import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -46,7 +45,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.fliphoto.data.Photo
-import app.fliphoto.data.SmartEngines
+import app.fliphoto.data.decodeOrientedBitmap
 import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.animateStageRotation
 import coil.compose.AsyncImage
@@ -354,14 +353,12 @@ private fun PhotoSurface(photo: Photo) {
 
 /** Full-size decode with EXIF orientation applied; longest edge is at most [maxEdge]. */
 internal fun decodeFull(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        val r = runCatching {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-                val longest = max(info.size.width, info.size.height)
-                if (longest > maxEdge) decoder.setTargetSampleSize(ceil(longest.toFloat() / maxEdge).toInt())
-            }
+    val r = runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            val longest = max(info.size.width, info.size.height)
+            if (longest > maxEdge) decoder.setTargetSampleSize(ceil(longest.toFloat() / maxEdge).toInt())
         }
-        r.getOrNull()?.let { return it }
     }
-    return SmartEngines.decodeOrientedBitmap(context, uri, maxEdge)
+    r.getOrNull()?.let { return it }
+    return decodeOrientedBitmap(context, uri, maxEdge)
 }

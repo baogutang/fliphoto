@@ -70,7 +70,6 @@ fun LabMisc(env: LabEnv) {
                 libraryCount = (env.photos.size - videos) to videos,
                 photos = env.photos,
                 onBack = { say("返回") },
-                onOpenStickerLab = { say("贴纸工坊") },
                 onOpenYearbook = { say("年度影集") },
                 onManageCustomBooks = {},
             )

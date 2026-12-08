@@ -18,14 +18,17 @@ android {
         versionCode = 900
         versionName = "0.9.0"
         manifestPlaceholders["appLabel"] = if (idSuffix != null) "fp·$idSuffix" else "FliPhoto"
+        // Logs tap-to-motion times of the transitions (tag FpPerf). Off in release.
+        buildConfigField("boolean", "PERF_TRACE", "false")
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     androidResources {
-        noCompress += listOf("tflite", "wav")
+        noCompress += listOf("wav")
     }
 
     compileOptions {
@@ -41,9 +44,20 @@ android {
         debug {
             isMinifyEnabled = false
             if (idSuffix != null) applicationIdSuffix = ".$idSuffix"
+            buildConfigField("boolean", "PERF_TRACE", "true")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // Release code (R8, not debuggable) signed with this machine's debug key, so it installs
+        // over a debug build for measuring: `FP_VARIANT=perf scripts/dev/fp build <dir>`.
+        create("perf") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "PERF_TRACE", "true")
         }
     }
 
@@ -71,9 +85,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    implementation("androidx.palette:palette-ktx:1.0.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
-    implementation("com.google.ai.edge.litert:litert:1.2.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")

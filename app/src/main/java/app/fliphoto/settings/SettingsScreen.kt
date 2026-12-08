@@ -65,7 +65,6 @@ fun SettingsScreen(
     store: AtelierStore,
     libraryCount: Pair<Int, Int>,
     onBack: () -> Unit,
-    onOpenStickerLab: () -> Unit,
     onOpenYearbook: () -> Unit,
     onManageCustomBooks: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -81,7 +80,6 @@ fun SettingsScreen(
             libraryCount = libraryCount,
             onBack = onBack,
             onNew = { creating = true },
-            onOpenStickerLab = onOpenStickerLab,
             onOpenYearbook = onOpenYearbook,
         )
         AnimatedVisibility(
@@ -107,7 +105,6 @@ private fun SettingsList(
     libraryCount: Pair<Int, Int>,
     onBack: () -> Unit,
     onNew: () -> Unit,
-    onOpenStickerLab: () -> Unit,
     onOpenYearbook: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -187,7 +184,6 @@ private fun SettingsList(
         }
 
         item(key = "more", contentType = "section") { SectionTitle("更多") }
-        item(key = "sticker", contentType = "row") { LinkRow("贴纸工坊", "把照片里的主体抠成贴纸", onOpenStickerLab) }
         item(key = "yearbook", contentType = "row") { LinkRow("年度影集", "把一年做成海报和视频", onOpenYearbook) }
 
         item(key = "about", contentType = "section") { SectionTitle("关于") }
@@ -298,13 +294,8 @@ private fun CustomBookRow(book: CustomBookRecord, store: AtelierStore) {
     }
 }
 
-/** (number, unit) for the big "已腾出" figure. */
+/** (number, unit) for the big "已腾出" figure, in the app's one size format ([PhotoRepository.humanBytes]). */
 internal fun formatBytes(bytes: Long): Pair<String, String> {
-    val b = bytes.coerceAtLeast(0L).toDouble()
-    return when {
-        b >= 1024.0 * 1024 * 1024 -> String.format(Locale.US, "%.1f", b / (1024.0 * 1024 * 1024)) to "GB"
-        b >= 1024.0 * 1024 -> String.format(Locale.US, "%.0f", b / (1024.0 * 1024)) to "MB"
-        b >= 1024.0 -> String.format(Locale.US, "%.0f", b / 1024.0) to "KB"
-        else -> "0" to "MB"
-    }
+    val text = app.fliphoto.data.PhotoRepository.humanBytes(bytes)
+    return text.substringBefore(' ') to text.substringAfter(' ')
 }

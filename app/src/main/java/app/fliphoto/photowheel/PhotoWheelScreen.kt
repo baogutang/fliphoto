@@ -1,6 +1,5 @@
 package app.fliphoto.photowheel
 
-import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -51,11 +50,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RenderEffect
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -481,27 +477,19 @@ private fun prefetchAround(context: android.content.Context, model: PhotoWheelMo
 }
 
 /**
- * The wheel and its chrome as one layer: during the detail transition it fades out and (API 31+)
- * blurs; while the open picture is dragged down it peeks back. Blur only while moving between
- * the two, never at rest.
+ * The wheel and its chrome as one layer: during the detail transition it fades out; while the
+ * open picture is dragged down it peeks back. (It used to blur as well: a full-screen blur cost
+ * the GPU 6–8 ms a frame and pushed the transition past the frame budget, so it was dropped.)
  */
 @Composable
 private fun WheelStageLayer(stage: CardStage, content: @Composable BoxScope.() -> Unit) {
-    val blurCache = remember { arrayOfNulls<RenderEffect>(48) }
-    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     Box(
         Modifier
             .fillMaxSize()
             .graphicsLayer {
-                val a = stage.stageAlpha
-                alpha = a
+                alpha = stage.stageAlpha
                 val t = stage.detail
-                renderEffect = if (canBlur && t > 0.002f && t < 0.998f) {
-                    val step = (t * 0.032f * size.width / 3f).roundToInt().coerceIn(0, blurCache.size - 1)
-                    if (step == 0) null else blurCache[step] ?: BlurEffect(step * 3f, step * 3f, TileMode.Clamp).also { blurCache[step] = it }
-                } else {
-                    null
-                }
+                if (t > 0.002f && t < 0.998f) app.fliphoto.app.PerfTrace.moved("detail")
             },
         content = content,
     )

@@ -39,6 +39,19 @@ class TimelineModel(
     companion object {
         val Empty = TimelineModel(emptyList(), IntArray(0), IntArray(0), IntArray(0), IntArray(0))
 
+        @Volatile
+        private var memo: Pair<List<Photo>, TimelineModel>? = null
+
+        /**
+         * The model of [photos], reused while the list is the same instance. Building it for a few
+         * thousand photos takes 5–8 ms, so the app builds it ahead in the background and the
+         * timeline's first frame finds it ready.
+         */
+        fun of(photos: List<Photo>): TimelineModel {
+            memo?.let { (list, model) -> if (list === photos) return model }
+            return build(photos).also { memo = photos to it }
+        }
+
         fun build(photos: List<Photo>): TimelineModel {
             if (photos.isEmpty()) return Empty
             // A repeated id would crash the grid (keys must be unique); keep the first.
