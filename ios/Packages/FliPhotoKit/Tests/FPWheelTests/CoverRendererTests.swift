@@ -8,6 +8,25 @@ import Testing
 
 @Suite("Cover renderer")
 struct CoverRendererTests {
+    @Test func thickerBooksHaveMoreVisiblePagesAndTheSameCover() {
+        let size = CGSize(width: 165, height: 201)
+        let thin = ClosedCoverGeometry(size: size, thickness: 0.22)
+        let thick = ClosedCoverGeometry(size: size, thickness: 1)
+        #expect(thick.face == thin.face)
+        #expect(abs(thick.face.width / size.width - CoverRenderer.closedBookCoverFraction) < 1e-8)
+        #expect(thick.pages.maxX > thin.pages.maxX)
+        #expect(thick.pageLines > thin.pageLines)
+        #expect(thick.pages.minY > thick.back.minY)
+        #expect(thick.back.maxX <= size.width)
+    }
+
+    @Test func thumbnailRequestsUseTheDisplayScaleAndRespectTheCeiling() {
+        let photo = Photo(id: "landscape", date: Date(), pixelWidth: 4000, pixelHeight: 2000)
+        let face = CGSize(width: 100, height: 140)
+        #expect(CoverRenderer.thumbnailPixels(photo: photo, size: face, scale: 1).width == 280)
+        #expect(CoverRenderer.thumbnailPixels(photo: photo, size: face, scale: 3).width == CoverRenderer.photoDecodePixels)
+    }
+
     @Test func rendersFaceAndClosedBook() throws {
         let photo = try #require(DemoSource.render(Photo(id: "demo/4", date: Date(), pixelWidth: 3024, pixelHeight: 4032),
                                                     targetPixels: CGSize(width: 640, height: 640), mode: .fill))
