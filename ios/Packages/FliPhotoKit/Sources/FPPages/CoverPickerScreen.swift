@@ -80,20 +80,25 @@ private struct CoverPickerEditor: View {
         return VStack(spacing: layout.pagesGutter * 0.5) {
             HStack(spacing: 8) {
                 PageBackButton(action: onBack)
+                    .accessibilityIdentifier("picker.back")
                 Spacer(minLength: 0)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         StagePill(Text("换一批", bundle: .module), systemImage: "arrow.clockwise", action: refresh)
+                            .accessibilityIdentifier("picker.refresh")
                             .disabled(!refreshEnabled)
                             .opacity(refreshEnabled ? 1 : 0.5)
                         StagePill(Text("确认", bundle: .module), action: save)
+                            .accessibilityIdentifier("picker.confirm")
                     }
                     .fixedSize()
                     HStack(spacing: 8) {
                         StageIconButton(systemImage: "arrow.clockwise", label: Text("换一批", bundle: .module), action: refresh)
+                            .accessibilityIdentifier("picker.refresh")
                             .disabled(!refreshEnabled)
                             .opacity(refreshEnabled ? 1 : 0.5)
                         StageIconButton(systemImage: "checkmark", label: Text("确认", bundle: .module), action: save)
+                            .accessibilityIdentifier("picker.confirm")
                     }
                 }
             }

@@ -146,8 +146,10 @@ public struct HomeWheelScreen: View {
                 VStack(spacing: 8) {
                     StageIconButton(systemImage: "photo.on.rectangle", label: Text("全部照片", bundle: .module),
                                     iconRotation: iconRotation, action: onOpenTimeline)
+                        .accessibilityIdentifier("home.timeline")
                     StageIconButton(systemImage: "gearshape", label: Text("设置", bundle: .module),
                                     iconRotation: iconRotation, action: onOpenSettings)
+                        .accessibilityIdentifier("home.settings")
                 }
                 .padding(.trailing, inset)
                 .padding(.top, 8)
@@ -155,6 +157,7 @@ public struct HomeWheelScreen: View {
             .overlay(alignment: .bottomTrailing) {
                 RotatedChrome(rotated: orientation.isLandscape) {
                     StagePill(Text("清理", bundle: .module), systemImage: "sparkles", action: onOpenCleanup)
+                        .accessibilityIdentifier("home.cleanup")
                         .fixedSize(horizontal: true, vertical: false)
                         .rotationEffect(iconRotation)
                 }
@@ -237,6 +240,8 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
         wheel.dataSource = self
         wheel.delegate = self
         updateArtworkDelivery()
+        accessibilityIdentifier = "home.wheel"
+        accessibilityLabel = String(localized: "相册书转盘", bundle: .module)
         accessibilityTraits = [.adjustable, .button]
         accessibilityHint = String(localized: "上下轻扫切换书本，轻点两下打开", bundle: .module)
         accessibilityCustomActions = [
@@ -474,6 +479,7 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
 
     func wheel(_ wheel: OrbitalWheelView, didSettle index: Int) {
         publishSelection(index)
+        refreshAccessibility()
         callbacks?.labTrace?.recordRest(index)
     }
 
@@ -500,8 +506,9 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
         isAccessibilityElement = books.indices.contains(index) && index != wheel.hiddenIndex
         guard isAccessibilityElement else { return }
         let book = books[index]
-        accessibilityLabel = keys.indices.contains(index) ? keys[index].cover.title : book.title
-        accessibilityValue = String(localized: "第 \(index + 1) 本，共 \(books.count) 本", bundle: .module)
+        accessibilityLabel = String(localized: "相册书转盘", bundle: .module)
+        let title = keys.indices.contains(index) ? keys[index].cover.title : book.title
+        accessibilityValue = book.year.map(String.init) ?? title
     }
 
     override func accessibilityActivate() -> Bool { performFocusedAction(pickingCover: false) }

@@ -171,12 +171,14 @@ private struct BookChrome: View {
                     controls.engine?.stopAutoplay()
                     onBack()
                 }
+                .accessibilityIdentifier("book.back")
                 Spacer()
                 StageIconButton(systemImage: "photo.on.rectangle.angled", label: Text("全部照片", bundle: .module),
                                 iconRotation: orientation.contentAngle) {
                     controls.engine?.stopAutoplay()
                     onOpenAllPhotos()
                 }
+                .accessibilityIdentifier("book.allphotos")
             }
             Spacer()
             HStack(spacing: max(8, margin * 0.75)) {
@@ -185,11 +187,13 @@ private struct BookChrome: View {
                     onInteraction()
                     controls.engine?.toggleAutoplay()
                 }
+                .accessibilityIdentifier("book.play")
                 .disabled(content.book.months.isEmpty)
                 StagePill(cleanLabel(month), systemImage: "sparkles") {
                     controls.engine?.stopAutoplay()
                     onCleanMonth(month)
                 }
+                .accessibilityIdentifier("book.clean")
                 .fixedSize(horizontal: true, vertical: false)
                 .rotationEffect(orientation.contentAngle)
             }

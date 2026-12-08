@@ -500,6 +500,7 @@ final class BookEngineView: UIView, BookEngine {
             if self.lastPlacement != rect {
                 self.lastPlacement = rect
                 self.callbacks?.placed(rect)
+                self.refreshAccessibility()
             }
         }
     }
@@ -811,15 +812,18 @@ extension BookEngineView {
             let heading = "\(month.title) \(month.year)"
             let rect = CGRect(x: grid.left, y: 0, width: grid.right - grid.left, height: grid.chipTop)
             header = element(heading, rect: pose.flatBounds(rect), traits: .header)
+            header.accessibilityValue = String(format: "%d/%04d-%02d", page, month.year, month.month)
             if let index = cache.index(for: page) {
                 for (monthIndex, rect) in index.labels.enumerated() {
                     let number = monthIndex + 1
                     if let target = self.page(for: number, year: month.year), target != page {
                         let name = CalendarText.monthName(number)
                         let label = String(localized: "翻到\(name)", bundle: .module)
-                        elements.append(element(label, rect: pose.flatBounds(rect), traits: .button) { [weak self] in
+                        let indexElement = element(label, rect: pose.flatBounds(rect), traits: .button) { [weak self] in
                             self?.accessibleTurn(to: target) ?? false
-                        })
+                        }
+                        indexElement.accessibilityIdentifier = "book.month.\(number)"
+                        elements.append(indexElement)
                     }
                 }
             }
@@ -835,6 +839,7 @@ extension BookEngineView {
                 let cell = pose.flatBounds(grid.cell(day: day, in: month))
                 let action: (() -> Bool)? = count > 0 ? { [weak self] in self?.open(day: day) ?? false } : nil
                 let item = element(label, rect: cell, traits: count > 0 ? .button : .staticText, action: action)
+                item.accessibilityIdentifier = count > 0 ? "book.day.photo.\(day)" : "book.day.\(day)"
                 if today { item.accessibilityValue = String(localized: "今天", bundle: .module) }
                 elements.append(item)
             }
@@ -847,9 +852,10 @@ extension BookEngineView {
             } else {
                 header = element(label, rect: pose.restingBounds, traits: .header)
             }
+            header.accessibilityValue = "0/cover"
         }
 
-        header.accessibilityValue = accessibilityPageStatus
+        header.accessibilityIdentifier = "book.page"
         var actions: [UIAccessibilityCustomAction] = []
         if page > 0 {
             actions.append(UIAccessibilityCustomAction(name: String(localized: "上一页", bundle: .module)) { [weak self] _ in

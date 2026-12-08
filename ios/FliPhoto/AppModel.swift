@@ -44,7 +44,14 @@ final class AppModel {
     init(options: LaunchOptions) {
         self.options = options
         let demo = options.isDemo || options.screen != nil
-        let store: AtelierStore = demo || options.repeatCount > 1 ? .inMemory() : .live()
+        let store: AtelierStore
+        if let name = options.string("store-file")?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            let safeName = URL(fileURLWithPath: name).lastPathComponent
+            let base = FileAtelierPersistence.default.url.deletingLastPathComponent()
+            store = AtelierStore(persistence: FileAtelierPersistence(url: base.appendingPathComponent(safeName)))
+        } else {
+            store = demo || options.repeatCount > 1 ? .inMemory() : .live()
+        }
         self.store = store
         media = demo ? .demo(store: store, count: options.demoCount, repeatCount: options.repeatCount)
             : .make(options: options, store: store)

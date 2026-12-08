@@ -75,6 +75,7 @@ struct AppScreen: View {
                                         iconRotation: .radians(model.orientation.orientation.contentRotation)) {
                             push(.settings)
                         }
+                        .accessibilityIdentifier("home.settings")
                         .stageAtmosphere(Stage.paper)
                         .padding(12)
                     }

@@ -60,6 +60,7 @@ public struct SettingsScreen: View {
         let columnWidth = min(layout.width, 640)
         return VStack(alignment: .leading, spacing: 0) {
             PageBackButton(action: onBack)
+                .accessibilityIdentifier("settings.back")
                 .padding(.horizontal, gutter)
                 .frame(width: columnWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -69,17 +70,21 @@ public struct SettingsScreen: View {
                     Text("设置", bundle: .module)
                         .stageScaledText(StageType.title(size: 36), color: Stage.paper.ink, maximumScale: 2)
                         .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("settings.title")
 
                     section(Text("手感", bundle: .module)) {
                         toggle(Text("声音", bundle: .module), hint: Text("翻页、开合书本的声音", bundle: .module),
+                               identifier: "settings.sound",
                                isOn: Binding(get: { store.soundEnabled }, set: store.setSoundEnabled))
                         toggle(Text("触感", bundle: .module), hint: Text("转动、翻页时的轻微震动", bundle: .module),
+                               identifier: "settings.haptics",
                                isOn: Binding(get: { store.hapticsEnabled }, set: store.setHapticsEnabled))
                     }
 
                     section(Text("原图", bundle: .module)) {
                         toggle(Text("放大时下载 iCloud 原图", bundle: .module),
                                hint: Text("下载由系统照片服务完成。关闭后，放大时仅使用本机已有的版本。", bundle: .module),
+                               identifier: "settings.icloud",
                                isOn: Binding(get: { store.iCloudOriginalsEnabled }, set: store.setICloudOriginalsEnabled))
                     }
 
@@ -88,10 +93,12 @@ public struct SettingsScreen: View {
                             if let onOpenCleanupStats {
                                 StagePill(Text("清理记录", bundle: .module), systemImage: "chart.bar.xaxis",
                                           action: onOpenCleanupStats)
+                                    .accessibilityIdentifier("settings.cleanupstats")
                             }
                             if let onOpenRecentlyDeleted {
                                 StagePill(Text("最近删除", bundle: .module), systemImage: "trash",
                                           action: onOpenRecentlyDeleted)
+                                    .accessibilityIdentifier("settings.recentlydeleted")
                             }
                         }
                     }
@@ -117,6 +124,7 @@ public struct SettingsScreen: View {
                         StagePill(Text("新建", bundle: .module), systemImage: "plus") {
                             withAnimation(.easeInOut(duration: Stage.Motion.transitionMin)) { creatingBook = true }
                         }
+                        .accessibilityIdentifier("settings.newbook")
                         .disabled(library.items.isEmpty)
                         .opacity(library.items.isEmpty ? 0.5 : 1)
                     }
@@ -155,7 +163,7 @@ public struct SettingsScreen: View {
         text.stageScaledText(StageType.body(size: 14), color: Stage.paper.inkSoft, maximumScale: 2)
     }
 
-    private func toggle(_ title: Text, hint: Text, isOn: Binding<Bool>) -> some View {
+    private func toggle(_ title: Text, hint: Text, identifier: String, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: 3) {
                 title.stageScaledText(StageType.title(size: 17), color: Stage.paper.ink, maximumScale: 2)
@@ -165,6 +173,7 @@ public struct SettingsScreen: View {
         }
         .tint(Stage.spineDeep(.meadow).color)
         .frame(minHeight: stageMinimumHitTarget)
+        .accessibilityIdentifier(identifier)
         .accessibilityLabel(title)
         .accessibilityHint(hint)
     }

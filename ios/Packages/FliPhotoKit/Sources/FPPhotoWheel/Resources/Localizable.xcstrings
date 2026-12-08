@@ -293,6 +293,23 @@
         }
       }
     },
+    "待删 %lld 项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pending"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待删 %lld 项"
+          }
+        }
+      }
+    },
     "待删 %lld 项 · 大小未知": {
       "extractionState": "manual",
       "localizations": {

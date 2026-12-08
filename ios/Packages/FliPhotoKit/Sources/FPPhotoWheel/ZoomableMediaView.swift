@@ -99,7 +99,9 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         }
         isAccessibilityElement = false
         let mediaElement = UIAccessibilityElement(accessibilityContainer: self)
+        mediaElement.accessibilityIdentifier = "detail.media"
         mediaElement.accessibilityLabel = photo.isVideo ? wheelString("视频") : wheelString("照片")
+        mediaElement.accessibilityValue = Self.zoomAccessibilityValue(for: 1)
         mediaElement.accessibilityTraits = .image
         mediaElement.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: wheelString("切换缩放")) { [weak self] _ in
@@ -116,6 +118,11 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     }
 
     private var mediaElement: UIAccessibilityElement?
+    private var lastAccessibleZoomPercent = 100
+
+    private static func zoomAccessibilityValue(for scale: CGFloat) -> String {
+        String(format: "%.2fx", Double(scale))
+    }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -426,6 +433,11 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         let scaling = zoom.scale * (reduced ? 1 : 1 - 0.4 * progress)
         let translation = reduced ? CGPoint.zero : drag
         zoomScale = zoom.scale
+        let zoomPercent = Int((zoom.scale * 100).rounded())
+        if zoomPercent != lastAccessibleZoomPercent {
+            lastAccessibleZoomPercent = zoomPercent
+            mediaElement?.accessibilityValue = Self.zoomAccessibilityValue(for: zoom.scale)
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         surface.position = CGPoint(x: frame.midX + zoom.offset.x + translation.x, y: frame.midY + zoom.offset.y + translation.y)

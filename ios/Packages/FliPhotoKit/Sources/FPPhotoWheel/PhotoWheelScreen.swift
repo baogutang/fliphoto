@@ -165,8 +165,10 @@ public struct PhotoWheelScreen: View {
                 if orientation.isLandscape || request.scopeTitle.isEmpty {
                     StageIconButton(systemImage: "chevron.backward", label: Text("返回", bundle: .module),
                                     size: chromeSize, iconRotation: .radians(orientation.contentRotation), action: leave)
+                        .accessibilityIdentifier("wheel.back")
                 } else {
                     StagePill(Text(verbatim: request.scopeTitle), systemImage: "chevron.backward", action: leave)
+                        .accessibilityIdentifier("wheel.back")
                         .accessibilityHint(Text("返回", bundle: .module))
                 }
                 Spacer()
@@ -174,6 +176,7 @@ public struct PhotoWheelScreen: View {
                                 size: chromeSize, iconRotation: .radians(orientation.contentRotation)) {
                     sortExpanded.toggle()
                 }
+                .accessibilityIdentifier("wheel.sort")
                 .accessibilityValue(sortLabel(order))
             }
             .overlay(alignment: .topTrailing) {
@@ -241,6 +244,7 @@ public struct PhotoWheelScreen: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(StagePressStyle())
+                    .accessibilityIdentifier("wheel.sort.\(choice.rawValue.lowercased())")
                     .accessibilityAddTraits(order == choice ? .isSelected : [])
                 }
             }
@@ -258,6 +262,7 @@ public struct PhotoWheelScreen: View {
                 StagePill(Text("撤销上一项", bundle: .module), systemImage: "arrow.uturn.backward") {
                     controls.engine?.undo()
                 }
+                .accessibilityIdentifier("wheel.undo")
                 .disabled(media.deleter.isCommitting)
                 StagePill(Text("移到最近删除", bundle: .module), systemImage: "trash",
                           fill: Stage.delete) {
@@ -265,12 +270,14 @@ public struct PhotoWheelScreen: View {
                     pendingExpanded = false
                     onCommitDeletes()
                 }
+                    .accessibilityIdentifier("wheel.commit")
                     .accessibilityHint(Text("30 天内可在系统相册恢复", bundle: .module))
                     .disabled(media.deleter.isCommitting)
             }
             StagePill(pendingTitle, systemImage: pendingExpanded ? "chevron.down" : "trash", allowsWrapping: true) {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: Motion.transitionMin)) { pendingExpanded.toggle() }
             }
+            .accessibilityIdentifier("wheel.trash")
             .scaleEffect(reduceMotion ? 1 : controls.pillScale)
             .animation(reduceMotion ? nil : Stage.Motion.pressAnimation, value: controls.pillScale)
         }
