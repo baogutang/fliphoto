@@ -345,7 +345,14 @@ fun YearbookStudioScreen(
                     scope.launch {
                         statusText = context.getString(R.string.yearbook_creating_poster)
                         val saved = withContext(Dispatchers.IO) {
-                            val hero = decodeOrientedBitmap(context, curated.first().uri, 1280)
+                            // The first curated item may be a video: prefer the first still, else a video frame.
+                            val hero = curated.firstOrNull { !it.isVideo }
+                                ?.let { decodeOrientedBitmap(context, it.uri, 1280) }
+                                ?: curated.firstNotNullOfOrNull { photo ->
+                                    runCatching {
+                                        context.contentResolver.loadThumbnail(photo.uri, android.util.Size(1280, 1280), null)
+                                    }.getOrNull()
+                                }
                                 ?: return@withContext null
                             val poster = BookVideoExporter().renderPosterBitmap(
                                 context = context,
