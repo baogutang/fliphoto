@@ -5,6 +5,7 @@
       "comment" : "Name under the icon on the home screen.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "FliPhoto" } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "FliPhoto" } }
       }
     },
@@ -12,6 +13,7 @@
       "comment" : "Bundle name.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "FliPhoto" } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "FliPhoto" } }
       }
     },
@@ -19,6 +21,7 @@
       "comment" : "Photo library permission prompt.",
       "extractionState" : "extracted_with_value",
       "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "FliPhoto organizes your photo library into yearly flipbooks and moves photos you select to Recently Deleted after you confirm. All processing stays on this device." } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "用来把相册里的照片按年份做成可以翻的书，并在你确认后把选中的照片移到「最近删除」。照片只在这台设备上处理，不会上传。" } }
       }
     }

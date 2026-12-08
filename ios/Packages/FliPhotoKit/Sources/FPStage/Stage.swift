@@ -114,10 +114,14 @@ public enum Stage {
     }
 
     /// "一月"…"十二月" (String Catalog, see FPCore `CalendarText`).
-    public static func monthName(_ month: Int) -> String { CalendarText.monthName(month) }
+    public static func monthName(_ month: Int, locale: Locale? = nil) -> String {
+        CalendarText.monthName(month, locale: locale)
+    }
 
     /// "一"…"日", Monday first.
     public static var weekdayNames: [String] { CalendarText.weekdayNamesMondayFirst }
+
+    public static func weekdayNames(locale: Locale?) -> [String] { CalendarText.weekdayNamesMondayFirst(locale: locale) }
 
     // MARK: Book cloth
 

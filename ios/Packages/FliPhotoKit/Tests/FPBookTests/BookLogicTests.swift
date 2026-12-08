@@ -16,8 +16,14 @@ struct BookLogicTests {
             let layout = BookLayout(stage: stage)
             let rect = layout.pose(angle: 0).restingBounds
             #expect(stage.sizeClass == expected)
-            #expect(abs(rect.width - 0.84 * stage.unit) < 1e-8)
-            #expect(abs(rect.height - 0.645 * stage.unit) < 1e-8)
+            if expected == .phone {
+                #expect(abs(layout.geometry.unit - stage.unit) < 1e-8)
+            } else {
+                #expect(layout.geometry.unit >= stage.unit)
+            }
+            #expect(abs(rect.width - 0.84 * layout.geometry.unit) < 1e-8)
+            #expect(abs(rect.height - 0.645 * layout.geometry.unit) < 1e-8)
+            #expect(stage.bounds.contains(rect))
             #expect(abs(rect.midX - stage.bounds.midX) < 1e-8)
             #expect(abs(rect.midY - stage.bounds.midY) < 1e-8)
         }

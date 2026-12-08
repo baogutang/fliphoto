@@ -153,11 +153,31 @@ public struct HomeWheelScreen: View {
                 .padding(.top, 8)
             }
             .overlay(alignment: .bottomTrailing) {
-                StagePill(Text("清理", bundle: .module), systemImage: "sparkles", action: onOpenCleanup)
-                    .rotationEffect(iconRotation)
-                    .padding(.trailing, inset)
-                    .padding(.bottom, orientation.isLandscape ? 32 : 12)
+                RotatedChrome(rotated: orientation.isLandscape) {
+                    StagePill(Text("清理", bundle: .module), systemImage: "sparkles", action: onOpenCleanup)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .rotationEffect(iconRotation)
+                }
+                .padding(.trailing, orientation.isLandscape ? min(12, inset) : inset)
+                .padding(.bottom, orientation.isLandscape ? 8 : 12)
             }
+    }
+}
+
+private struct RotatedChrome: Layout {
+    var rotated: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        guard rotated else { return child.sizeThatFits(proposal) }
+        let size = child.sizeThatFits(ProposedViewSize(width: proposal.height, height: proposal.width))
+        return CGSize(width: size.height, height: size.width)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let size = rotated ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
+        child.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: ProposedViewSize(size))
     }
 }
 
@@ -237,7 +257,8 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
     override func layoutSubviews() {
         super.layoutSubviews()
         let layout = StageLayout(size: bounds.size)
-        backdrop.frame = layout.stageRect
+        backdrop.frame = bounds
+        wheel.unitOverride = HomeWheelLayout.wheelUnit(for: layout)
         wheel.bounds = CGRect(origin: .zero, size: bounds.size)
         wheel.center = CGPoint(x: bounds.midX, y: bounds.midY)
         let safeRect = window.map { window in

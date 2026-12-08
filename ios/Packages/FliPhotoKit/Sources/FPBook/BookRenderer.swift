@@ -122,7 +122,9 @@ final class BookRenderer {
         CATransaction.commit()
     }
 
-    func retainPages(_ indices: Set<Int>) {
+    @discardableResult
+    func retainPages(_ indices: Set<Int>) -> Set<Int> {
+        var created: Set<Int> = []
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for page in Array(pages.keys) where !indices.contains(page) {
@@ -137,8 +139,10 @@ final class BookRenderer {
             root.addSublayer(pair.left.layer)
             root.addSublayer(pair.right.layer)
             pages[page] = pair
+            created.insert(page)
         }
         CATransaction.commit()
+        return created
     }
 
     private func configure(_ pair: Pair, page: Int) {
@@ -152,8 +156,17 @@ final class BookRenderer {
     func install(_ spread: BookSpread?, page: Int) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        pages[page]?.left.layer.contents = spread?.left
-        pages[page]?.right.layer.contents = spread?.right
+        if let pair = pages[page] {
+            if let spread, geometry.h > 0 {
+                let halfWidth = CGFloat(geometry.h)
+                let leftScale = CGFloat(spread.left.width) / halfWidth
+                let rightScale = CGFloat(spread.right.width) / halfWidth
+                if leftScale > 0 { pair.left.layer.contentsScale = leftScale }
+                if rightScale > 0 { pair.right.layer.contentsScale = rightScale }
+            }
+            pair.left.layer.contents = spread?.left
+            pair.right.layer.contents = spread?.right
+        }
         CATransaction.commit()
     }
 

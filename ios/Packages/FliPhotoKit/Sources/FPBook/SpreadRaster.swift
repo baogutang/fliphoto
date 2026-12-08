@@ -22,6 +22,7 @@ struct SpreadRaster: Sendable {
     let scale: CGFloat
     let textScale: CGFloat
     let monthNames: [String]
+    let indexMonthNames: [String]
     let weekdays: [String]
     let today: DateComponents
 
@@ -144,7 +145,8 @@ struct SpreadRaster: Sendable {
         let leftStart = yearX + StageText.metrics(year).width + 0.018 * g.unit
         let rightEnd = numberX - 0.018 * g.unit
         let indexFont = 0.0122 * g.unit * textScale
-        let tags = monthNames.enumerated().map { i, name in
+        let shortNames = indexMonthNames.count == monthNames.count ? indexMonthNames : monthNames
+        let tags = shortNames.enumerated().map { i, name in
             StageText.line(name, style: i + 1 == month.month ? StageType.title(size: indexFont) : StageType.body(size: indexFont),
                            color: (i + 1 == month.month ? theme : Stage.paper.inkSoft).cgColor)
         }
@@ -152,7 +154,7 @@ struct SpreadRaster: Sendable {
                                widths: tags.map { StageText.metrics($0).width + 0.0062 * g.unit })
         for (i, rect) in index.labels.enumerated() {
             let color = i + 1 == month.month ? theme : Stage.paper.inkSoft
-            let tag = fit(monthNames[i], kind: i + 1 == month.month ? .title : .body, size: indexFont,
+            let tag = fit(shortNames[i], kind: i + 1 == month.month ? .title : .body, size: indexFont,
                           width: max(rect.width - 0.002 * g.unit, 0), color: color.cgColor)
             lines.append((tag, CGPoint(x: rect.midX - StageText.metrics(tag).width / 2, y: 0.150 * g.pageHeight)))
         }

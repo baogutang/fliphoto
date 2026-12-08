@@ -36,6 +36,16 @@ public enum StageOrientation: String, Sendable, CaseIterable, Hashable {
 
     public var isLandscape: Bool { self != .portrait }
 
+    #if canImport(UIKit)
+    public var interfaceOrientationMask: UIInterfaceOrientationMask {
+        switch self {
+        case .portrait: .portrait
+        case .landscapeLeft: .landscapeLeft
+        case .landscapeRight: .landscapeRight
+        }
+    }
+    #endif
+
     /// Parses `-orient` (`portrait|p|left|l|right|r`).
     public init?(launchValue: String) {
         switch launchValue.lowercased() {
@@ -111,14 +121,28 @@ public final class StageOrientationController {
     }
 
     public private(set) var policy: Policy
-    /// Debug pin (`-orient left`). Ignored under ``Policy/followsSystem``.
-    public var forced: StageOrientation?
+    /// Debug pin (`-orient left`). On iPad / unfolded foldables, requests a window geometry update
+    /// first and falls back to content rotation if the window refuses (e.g. multitasking).
+    public var forced: StageOrientation? {
+        didSet {
+            if forced != oldValue {
+                forcedContentFallback = false
+                #if canImport(UIKit)
+                applyForcedGeometry()
+                #endif
+            }
+        }
+    }
     /// Last orientation read from the device.
     public private(set) var sensed: StageOrientation = .portrait
+    private var forcedContentFallback = false
 
     /// What screens must turn their content by.
     public var orientation: StageOrientation {
-        policy == .followsSystem ? .portrait : (forced ?? sensed)
+        if policy == .followsSystem {
+            return forcedContentFallback ? (forced ?? .portrait) : .portrait
+        }
+        return forced ?? sensed
     }
 
     public init(policy: Policy, forced: StageOrientation? = nil) {
@@ -152,6 +176,7 @@ public final class StageOrientationController {
     #if canImport(UIKit)
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private weak var scene: UIWindowScene?
+    @ObservationIgnored private var geometryCheck: Task<Void, Never>?
 
     /// Policy from the current device only (the screen size is learnt in ``adopt(_:)``).
     public convenience init(forced: StageOrientation? = nil) {
@@ -161,15 +186,29 @@ public final class StageOrientationController {
 
     /// Mask for `application(_:supportedInterfaceOrientationsFor:)`.
     public var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        policy == .contentRotates ? .portrait : .all
+        if policy == .contentRotates { return .portrait }
+        if let forced { return forced.interfaceOrientationMask }
+        return .all
     }
 
     /// Re-evaluates the policy from the scene's screen (call on first appearance and on every
     /// size change: a foldable changes screens).
     public func adopt(_ scene: UIWindowScene) {
+        let isNewScene = self.scene !== scene
         self.scene = scene
         let device = StageDevice(scene.traitCollection.userInterfaceIdiom)
-        setPolicy(Self.policy(device: device, screenSize: scene.screen.bounds.size))
+        let nextPolicy = Self.policy(device: device, screenSize: scene.screen.bounds.size)
+        let policyChanged = nextPolicy != policy
+        setPolicy(nextPolicy)
+        if policy == .followsSystem, let forced {
+            if sceneMatchesForced(scene, forced: forced) {
+                forcedContentFallback = false
+                geometryCheck?.cancel()
+                geometryCheck = nil
+            } else if isNewScene || policyChanged {
+                applyForcedGeometry()
+            }
+        }
     }
 
     /// Starts reading the device orientation. Respects the user's rotation lock (UIDevice stops
@@ -193,13 +232,48 @@ public final class StageOrientationController {
     }
 
     private func policyDidChange() {
+        applyForcedGeometry()
+    }
+
+    private func applyForcedGeometry() {
+        geometryCheck?.cancel()
+        geometryCheck = nil
         guard let scene else { return }
         for window in scene.windows {
             window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
         }
         if policy == .contentRotates {
+            forcedContentFallback = false
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            return
         }
+        guard let forced else {
+            forcedContentFallback = false
+            return
+        }
+        if sceneMatchesForced(scene, forced: forced) {
+            forcedContentFallback = false
+            return
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: forced.interfaceOrientationMask)) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.policy == .followsSystem, self.forced == forced else { return }
+                self.forcedContentFallback = true
+            }
+        }
+        geometryCheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled, self.policy == .followsSystem, self.forced == forced,
+                  let scene = self.scene else { return }
+            if !self.sceneMatchesForced(scene, forced: forced) {
+                self.forcedContentFallback = true
+            }
+        }
+    }
+
+    private func sceneMatchesForced(_ scene: UIWindowScene, forced: StageOrientation) -> Bool {
+        let current = scene.effectiveGeometry.interfaceOrientation
+        return forced.isLandscape ? current.isLandscape : current.isPortrait
     }
     #endif
 }

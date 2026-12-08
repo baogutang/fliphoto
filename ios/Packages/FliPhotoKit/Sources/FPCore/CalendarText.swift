@@ -47,9 +47,22 @@ public struct PhotoCalendar: Sendable {
 
 /// Chinese calendar words, through the String Catalog.
 public enum CalendarText {
-    /// "一月" ... "十二月" for 1...12.
-    public static func monthName(_ month: Int) -> String {
-        switch month {
+    /// Strings bundle for an explicit [locale] (tests, previews); nil means the app's current language.
+    private static func bundle(for locale: Locale) -> Bundle {
+        let best = Bundle.preferredLocalizations(from: Bundle.module.localizations,
+                                                 forPreferences: [locale.identifier]).first
+        guard let best, let path = Bundle.module.path(forResource: best, ofType: "lproj"),
+              let bundle = Bundle(path: path) else { return .module }
+        return bundle
+    }
+
+    /// "一月" ... "十二月" for 1...12. Pass [locale] to force a language; default follows the app.
+    public static func monthName(_ month: Int, locale: Locale? = nil) -> String {
+        if let locale, (1...12).contains(month) {
+            let zh = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
+            return bundle(for: locale).localizedString(forKey: zh[month - 1], value: zh[month - 1], table: nil)
+        }
+        return switch month {
         case 1: String(localized: "一月", bundle: .module)
         case 2: String(localized: "二月", bundle: .module)
         case 3: String(localized: "三月", bundle: .module)
@@ -66,9 +79,36 @@ public enum CalendarText {
         }
     }
 
-    /// Weekday column titles, Monday first: "一" ... "日".
-    public static var weekdayNamesMondayFirst: [String] {
-        [
+    /// Short month labels for compact indexes ("一月"..."十二月" in Chinese, "Jan"..."Dec" in English).
+    public static func shortMonthName(_ month: Int) -> String {
+        switch month {
+        case 1: String(localized: "month.short.1", defaultValue: "一月", bundle: .module)
+        case 2: String(localized: "month.short.2", defaultValue: "二月", bundle: .module)
+        case 3: String(localized: "month.short.3", defaultValue: "三月", bundle: .module)
+        case 4: String(localized: "month.short.4", defaultValue: "四月", bundle: .module)
+        case 5: String(localized: "month.short.5", defaultValue: "五月", bundle: .module)
+        case 6: String(localized: "month.short.6", defaultValue: "六月", bundle: .module)
+        case 7: String(localized: "month.short.7", defaultValue: "七月", bundle: .module)
+        case 8: String(localized: "month.short.8", defaultValue: "八月", bundle: .module)
+        case 9: String(localized: "month.short.9", defaultValue: "九月", bundle: .module)
+        case 10: String(localized: "month.short.10", defaultValue: "十月", bundle: .module)
+        case 11: String(localized: "month.short.11", defaultValue: "十一月", bundle: .module)
+        case 12: String(localized: "month.short.12", defaultValue: "十二月", bundle: .module)
+        default: monthName(month)
+        }
+    }
+
+    /// Weekday column titles, Monday first: "一" ... "日" ("Mon" ... "Sun" in English).
+    public static var weekdayNamesMondayFirst: [String] { weekdayNamesMondayFirst(locale: nil) }
+
+    /// Same as `weekdayNamesMondayFirst`, in an explicit [locale] when given.
+    public static func weekdayNamesMondayFirst(locale: Locale?) -> [String] {
+        if let locale {
+            let b = bundle(for: locale)
+            let items = [("mon", "一"), ("tue", "二"), ("wed", "三"), ("thu", "四"), ("fri", "五"), ("sat", "六"), ("sun", "日")]
+            return items.map { b.localizedString(forKey: "weekday.\($0.0)", value: $0.1, table: nil) }
+        }
+        return [
             String(localized: "weekday.mon", defaultValue: "一", bundle: .module),
             String(localized: "weekday.tue", defaultValue: "二", bundle: .module),
             String(localized: "weekday.wed", defaultValue: "三", bundle: .module),
@@ -79,9 +119,12 @@ public enum CalendarText {
         ]
     }
 
-    /// "8月22日"
+    /// "8月22日" in Chinese, "Aug 22" in English.
     public static func monthDay(month: Int, day: Int) -> String {
-        String(localized: "\(month)月\(day)日", bundle: .module)
+        let short = shortMonthName(month)
+        return String(localized: "date.monthDay",
+                      defaultValue: "\(month)月\(day)日 \(short)",
+                      bundle: .module)
     }
 }
 

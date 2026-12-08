@@ -174,6 +174,7 @@ public enum CoverRenderer {
         }
 
         let white = StageColor(rgb: 0xF7F5F0).cgColor
+        let textLeft = rect.minX + w * 0.095
         let textWidth = w * 0.80
         let textHeight = h * 0.19
         let makeStyle: (CGFloat) -> StageType.Style = content.titleIsNumeral
@@ -181,17 +182,22 @@ public enum CoverRenderer {
         let base = w * (content.titleIsNumeral ? 0.30 : 0.135)
         let probe = StageText.line(content.title, style: makeStyle(base), color: white)
         let metrics = StageText.metrics(probe)
-        let probeHeight = content.titleIsNumeral ? CTLineGetBoundsWithOptions(probe, .useGlyphPathBounds).height : metrics.height
-        let widthFactor = content.titleIsNumeral ? textWidth / max(1, metrics.width) : 1
+        let probeGlyphs = CTLineGetBoundsWithOptions(probe, .useGlyphPathBounds)
+        let probeWidth = max(metrics.width, probeGlyphs.maxX - min(0, probeGlyphs.minX))
+        let probeHeight = content.titleIsNumeral ? probeGlyphs.height : metrics.height
+        let widthFactor = content.titleIsNumeral
+            ? textWidth / max(1, probeWidth)
+            : min(1, max(0.72, textWidth / max(1, probeWidth)))
         let factor = min(textHeight / max(1, probeHeight), widthFactor)
         let style = makeStyle(base * factor)
         let fitted = StageText.line(content.title, style: style, color: white)
         let line = content.titleIsNumeral ? fitted
             : StageText.truncated(fitted, width: textWidth, color: white, font: StageType.ctFont(style))
         let m = StageText.metrics(line)
-        let baselineOffset = content.titleIsNumeral ? CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).midY
-            : (m.ascent - m.descent) / 2
-        StageText.draw(line, baseline: CGPoint(x: rect.minX + w * 0.095, y: rect.minY + h * 0.12 + baselineOffset),
+        let glyphBounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let baselineOffset = content.titleIsNumeral ? glyphBounds.midY : (m.ascent - m.descent) / 2
+        let leftAdjust = glyphBounds.minX < 0 ? -glyphBounds.minX : 0
+        StageText.draw(line, baseline: CGPoint(x: textLeft + leftAdjust, y: rect.minY + h * 0.12 + baselineOffset),
                        context: ctx)
         ctx.restoreGState()
     }

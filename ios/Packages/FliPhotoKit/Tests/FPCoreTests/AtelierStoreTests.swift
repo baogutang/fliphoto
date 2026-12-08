@@ -54,7 +54,7 @@ struct AtelierStoreTests {
         let store = AtelierStore.inMemory()
         let a = store.addCustomBook(title: "  ", photoIDs: ["1"], spineColor: .rose, now: Date(timeIntervalSince1970: 100))
         let b = store.addCustomBook(title: "旅行", photoIDs: ["2"], spineColor: .cobalt, now: Date(timeIntervalSince1970: 100))
-        #expect(a.title == "我的翻页书")
+        #expect(["我的翻页书", "My Flipbook"].contains(a.title)) // default name follows the app language
         #expect(a.id != b.id)
         #expect(store.customBooks.map(\.id) == [b.id, a.id])
         #expect(store.coverConfig(for: b.id).spineColor == .cobalt)

@@ -11,7 +11,9 @@ import Foundation
 /// Six voices (player → varispeed → mixer), like Android's six streams; the oldest voice is
 /// stolen when all are busy. Rate changes speed and pitch together, as `SoundPool` does.
 ///
-/// Audio session: see ``SessionPolicy``. Never interrupts other apps' audio.
+/// Audio session: see ``SessionPolicy``. Never interrupts other apps' audio. Session
+/// configuration and engine startup happen on a dedicated serial background queue so the main
+/// thread never blocks on `AVAudioSession`.
 @MainActor
 public final class SoundEngine {
 
@@ -36,35 +38,21 @@ public final class SoundEngine {
     public let sessionPolicy: SessionPolicy
     public nonisolated static let voiceCount = 6
 
-    private let bundle: Bundle
     private var picker = SoundTakePicker()
     private var rng = SystemRandomNumberGenerator()
-    private var buffers: [SoundEffect: AVAudioPCMBuffer] = [:]
-    private var loaded = false
-
-    private let engine = AVAudioEngine()
-    private var voices: [Voice] = []
-    private var nextVoice = 0
-    private var wired = false
-    private var observers: [NSObjectProtocol] = []
-
-    private struct Voice {
-        let player = AVAudioPlayerNode()
-        let varispeed = AVAudioUnitVarispeed()
-    }
+    private let backend: AudioBackend
 
     public init(sessionPolicy: SessionPolicy = .ambient, bundle: Bundle? = nil) {
         self.sessionPolicy = sessionPolicy
-        self.bundle = bundle ?? .module
+        self.backend = AudioBackend(sessionPolicy: sessionPolicy, bundle: bundle ?? .module)
     }
 
     // MARK: Public API
 
-    /// Decodes the samples and starts the engine. Cheap (≈ 150 KB of PCM); call at launch so the
-    /// first page turn is not late. Safe to call again.
+    /// Decodes the samples and starts the engine on a background queue. Cheap (≈ 150 KB of PCM);
+    /// call at launch so the first page turn is not late. Safe to call again.
     public func preload() {
-        loadBuffers()
-        _ = startIfNeeded()
+        backend.preload()
     }
 
     /// A page leaves the stack. Call when the turn is committed (released toward the other side,
@@ -93,8 +81,7 @@ public final class SoundEngine {
 
     /// Stops everything and releases the audio hardware (e.g. when the app goes to background).
     public func suspend() {
-        voices.forEach { $0.player.stop() }
-        engine.stop()
+        backend.suspend()
     }
 
     // MARK: Playback
@@ -104,27 +91,8 @@ public final class SoundEngine {
             onPlay?(decision, false)
             return
         }
-        loadBuffers()
-        guard let buffer = buffers[decision.effect], startIfNeeded() else {
-            onPlay?(decision, false)
-            return
-        }
-        let voice = voices[nextVoice]
-        nextVoice = (nextVoice + 1) % voices.count
-        voice.player.stop() // steal the oldest
-        voice.varispeed.rate = Float(decision.rate)
-        voice.player.volume = Float(decision.volume)
-        voice.player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
-        voice.player.play()
+        backend.play(decision)
         onPlay?(decision, true)
-    }
-
-    private func loadBuffers() {
-        guard !loaded else { return }
-        loaded = true
-        for effect in SoundEffect.allCases {
-            if let buffer = Self.decode(effect, bundle: bundle) { buffers[effect] = buffer }
-        }
     }
 
     /// FPSensory's resource bundle (the samples).
@@ -139,14 +107,82 @@ public final class SoundEngine {
         do { try file.read(into: buffer) } catch { return nil }
         return buffer
     }
+}
 
-    /// Wires the graph once and (re)starts the engine. False if audio is unavailable right now.
+/// Owns `AVAudioSession`, `AVAudioEngine`, decoded buffers and voice nodes exclusively on a serial
+/// background queue so audio hardware work never stalls the main thread.
+private final class AudioBackend: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "app.fliphoto.sound", qos: .userInitiated)
+    private let sessionPolicy: SoundEngine.SessionPolicy
+    private let bundle: Bundle
+    private var buffers: [SoundEffect: AVAudioPCMBuffer] = [:]
+    private var loaded = false
+    private let engine = AVAudioEngine()
+    private var voices: [Voice] = []
+    private var nextVoice = 0
+    private var wired = false
+    private var observers: [NSObjectProtocol] = []
+
+    private struct Voice {
+        let player = AVAudioPlayerNode()
+        let varispeed = AVAudioUnitVarispeed()
+    }
+
+    init(sessionPolicy: SoundEngine.SessionPolicy, bundle: Bundle) {
+        self.sessionPolicy = sessionPolicy
+        self.bundle = bundle
+    }
+
+    deinit {
+        let center = NotificationCenter.default
+        for observer in observers { center.removeObserver(observer) }
+    }
+
+    func preload() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.loadBuffers()
+            _ = self.startIfNeeded()
+        }
+    }
+
+    func play(_ decision: SoundPlay) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.loadBuffers()
+            guard let buffer = self.buffers[decision.effect], self.startIfNeeded() else { return }
+            let voice = self.voices[self.nextVoice]
+            self.nextVoice = (self.nextVoice + 1) % self.voices.count
+            voice.player.stop() // steal the oldest
+            voice.varispeed.rate = Float(decision.rate)
+            voice.player.volume = Float(decision.volume)
+            voice.player.scheduleBuffer(buffer, at: nil, options: [], completionHandler: nil)
+            voice.player.play()
+        }
+    }
+
+    func suspend() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.voices.forEach { $0.player.stop() }
+            self.engine.stop()
+        }
+    }
+
+    private func loadBuffers() {
+        guard !loaded else { return }
+        loaded = true
+        for effect in SoundEffect.allCases {
+            if let buffer = SoundEngine.decode(effect, bundle: bundle) { buffers[effect] = buffer }
+        }
+    }
+
     private func startIfNeeded() -> Bool {
         if !wired {
             wired = true
             configureSession()
             let format = buffers.values.first?.format
-            for _ in 0..<Self.voiceCount {
+            for _ in 0..<SoundEngine.voiceCount {
                 let v = Voice()
                 engine.attach(v.player)
                 engine.attach(v.varispeed)
@@ -182,14 +218,18 @@ public final class SoundEngine {
     private func observe() {
         let center = NotificationCenter.default
         // Output route / sample rate changed: the engine stops itself; restart on next play.
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.voices.forEach { $0.player.stop() } }
+        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            guard let self else { return }
+            self.queue.async { [weak self] in
+                self?.voices.forEach { $0.player.stop() }
+            }
         })
         #if os(iOS)
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
             let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
-            MainActor.assumeIsolated {
-                guard let self, ended else { return }
+            guard ended, let self else { return }
+            self.queue.async { [weak self] in
+                guard let self else { return }
                 try? AVAudioSession.sharedInstance().setActive(true)
                 _ = self.startIfNeeded()
             }

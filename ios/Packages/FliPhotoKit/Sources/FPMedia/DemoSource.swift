@@ -108,7 +108,7 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
         }
         return PhotoDetails(
             fileName: String(format: "DEMO_%04d.HEIC", n), pixelWidth: photo.pixelWidth, pixelHeight: photo.pixelHeight,
-            cameraMake: photo.isScreenshot ? nil : "Apple", cameraModel: photo.isScreenshot ? nil : "演示相机",
+            cameraMake: photo.isScreenshot ? nil : "Apple", cameraModel: photo.isScreenshot ? nil : String(localized: "演示相机", bundle: .module),
             focalLength: photo.isScreenshot ? nil : 6.86, focalLength35mm: photo.isScreenshot ? nil : 24,
             aperture: photo.isScreenshot ? nil : 1.78, exposureTime: photo.isScreenshot ? nil : 1.0 / Double(60 + n % 5 * 60),
             iso: photo.isScreenshot ? nil : 50 + n % 8 * 25
@@ -229,12 +229,13 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
         let r = min(w, h) * (0.22 + 0.1 * Double(seed % 4) / 3)
         ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.28))
         ctx.fillEllipse(in: CGRect(x: w * 0.62 - r, y: h * 0.62 - r, width: 2 * r, height: 2 * r))
-        // Date label, e.g. "8.22", and a small index.
+        // Date label, e.g. "8.22", and year centred inside the aspect-fill safe zone below a cover band.
         let cal = PhotoCalendar.current
         let label = "\(cal.month(photo.date)).\(cal.day(photo.date))"
-        drawText(label, size: min(w, h) * 0.2, at: CGPoint(x: w * 0.08, y: h * 0.1), in: ctx)
-        drawText(photo.isVideo ? "▶︎ \(cal.year(photo.date))" : "\(cal.year(photo.date))", size: min(w, h) * 0.07,
-                 at: CGPoint(x: w * 0.08, y: h * 0.1 + min(w, h) * 0.24), in: ctx)
+        let safeWidth = min(w, h) * 0.54
+        drawCenteredText(label, maxWidth: safeWidth, maxSize: min(w, h) * 0.16, y: h * 0.24, width: w, in: ctx)
+        drawCenteredText(photo.isVideo ? "▶︎ \(cal.year(photo.date))" : "\(cal.year(photo.date))",
+                         maxWidth: safeWidth, maxSize: min(w, h) * 0.068, y: h * 0.44, width: w, in: ctx)
         return ctx.makeImage()
     }
 
@@ -252,15 +253,23 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
         return CGColor(srgbRed: r, green: g, blue: b, alpha: 1)
     }
 
-    /// Text with its baseline at [origin] (y up, Core Graphics' own space).
-    private static func drawText(_ text: String, size: CGFloat, at origin: CGPoint, in ctx: CGContext) {
-        let font = CTFontCreateUIFontForLanguage(.system, size, nil) ?? CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
-        let attrs: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92),
-        ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
-        ctx.textPosition = origin
+    /// Text with its baseline at [y], horizontally centred and scaled to fit [maxWidth] (y up).
+    private static func drawCenteredText(_ text: String, maxWidth: CGFloat, maxSize: CGFloat, y: CGFloat, width: CGFloat, in ctx: CGContext) {
+        func makeLine(_ size: CGFloat) -> CTLine {
+            let font = CTFontCreateUIFontForLanguage(.system, size, nil) ?? CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
+            let attrs: [NSAttributedString.Key: Any] = [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.92),
+            ]
+            return CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+        }
+        var line = makeLine(maxSize)
+        var lineWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        if lineWidth > maxWidth, lineWidth > 0 {
+            line = makeLine(max(1, maxSize * maxWidth / lineWidth))
+            lineWidth = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        }
+        ctx.textPosition = CGPoint(x: (width - lineWidth) / 2, y: y)
         CTLineDraw(line, ctx)
     }
 }

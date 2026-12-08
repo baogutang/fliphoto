@@ -112,6 +112,7 @@ public struct StagePill: View {
                 title
                     .stageScaledText(StageType.title(size: 15), maximumScale: 1.2)
                     .lineLimit(allowsWrapping ? 2 : 1)
+                    .layoutPriority(1)
             }
             .foregroundStyle(ink)
             .padding(.horizontal, 16)

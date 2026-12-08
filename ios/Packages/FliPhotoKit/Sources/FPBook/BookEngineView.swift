@@ -108,6 +108,13 @@ final class BookEngineView: UIView, BookEngine {
         cache.onInstall = { [weak self] page, spread in
             guard let self else { return }
             self.renderer.install(spread, page: page)
+            #if DEBUG
+            if let spread {
+                let leftBlank = Self.isUniformBitmap(spread.left)
+                let rightBlank = Self.isUniformBitmap(spread.right)
+                Self.log.info("spread install page=\(page) left=\(spread.left.width)x\(spread.left.height) right=\(spread.right.width)x\(spread.right.height) blank=\(leftBlank && rightBlank)")
+            }
+            #endif
             if spread != nil, page == self.turn.page, !self.turn.isBusy, self.window != nil {
                 self.refreshAccessibility()
             }
@@ -123,9 +130,9 @@ final class BookEngineView: UIView, BookEngine {
             if window != nil { state.engine = self }
             return
         }
+        guard next.layout.geometry.unit > 0 else { return }
         config = next
         let newAngle = next.orientation.contentRotation
-        guard next.layout.geometry.unit > 0 else { return }
         state.engine = self
         if previous?.layout != next.layout, touch != nil { endTouch(velocity: .zero, cancelled: true) }
 
@@ -166,7 +173,8 @@ final class BookEngineView: UIView, BookEngine {
             let maxScale = UIDevice.current.userInterfaceIdiom == .phone && !next.layout.stage.isLandscapeWindow
                 ? next.layout.landscapeScale : 1
             let raster = SpreadRaster(grid: CalendarGrid(geometry: g), scale: next.displayScale * maxScale,
-                                      textScale: next.textScale, monthNames: (1...12).map(CalendarText.monthName),
+                                      textScale: next.textScale, monthNames: (1...12).map { CalendarText.monthName($0) },
+                                      indexMonthNames: (1...12).map(CalendarText.shortMonthName),
                                       weekdays: CalendarText.weekdayNamesMondayFirst, today: next.today)
             cache.configure(content: next.content, raster: raster)
             scheduleShadow(unit: g.unit)
@@ -548,11 +556,42 @@ final class BookEngineView: UIView, BookEngine {
         if let range = turn.activeRange { needed.formUnion(range.lowerBound...(range.upperBound + 1)) }
         if turn.isBusy || touch != nil || pendingTarget != nil { needed.formUnion(visiblePages) }
         if needed != visiblePages {
-            renderer.retainPages(needed)
+            let created = renderer.retainPages(needed)
             visiblePages = needed
+            if !created.isEmpty { cache.reinstall(pages: created) }
         }
         cache.prioritize(priorities)
     }
+
+    #if DEBUG
+    private static func isUniformBitmap(_ image: CGImage) -> Bool {
+        guard image.width > 0, image.height > 0,
+              let data = image.dataProvider?.data,
+              let ptr = CFDataGetBytePtr(data) else { return true }
+        let length = CFDataGetLength(data)
+        let bpp = max(1, image.bitsPerPixel / 8)
+        guard length >= bpp else { return true }
+        let bpr = image.bytesPerRow
+        let r0 = ptr[0], g0 = bpp > 1 ? ptr[1] : 0, b0 = bpp > 2 ? ptr[2] : 0
+        let stepX = max(1, image.width / 16)
+        let stepY = max(1, image.height / 16)
+        var y = 0
+        while y < image.height {
+            var x = 0
+            while x < image.width {
+                let offset = y * bpr + x * bpp
+                if offset + 2 < length {
+                    if ptr[offset] != r0 || ptr[offset + 1] != g0 || ptr[offset + 2] != b0 {
+                        return false
+                    }
+                }
+                x += stepX
+            }
+            y += stepY
+        }
+        return true
+    }
+    #endif
 }
 
 extension BookEngineView {

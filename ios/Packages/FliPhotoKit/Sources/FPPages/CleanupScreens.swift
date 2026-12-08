@@ -137,7 +137,7 @@ public struct CleanupStatsScreen: View {
         let history = store.cleaningHistory
         let recorded = history.keys.compactMap(CleaningMonth.init(key:))
         let years = Set(byMonth.keys.map(\.year) + recorded.map(\.year)).sorted(by: >)
-        CleanupPaperPage(title: Text("清理记录", bundle: .module), onBack: onBack) {
+        CleanupPaperPage(title: Text("清理记录", bundle: .module), onBack: onBack) { availableWidth in
             VStack(alignment: .leading, spacing: 6) {
                 Text("累计已腾出", bundle: .module)
                     .stageScaledText(StageType.body(size: 16), color: Stage.paper.inkSoft)
@@ -162,59 +162,64 @@ public struct CleanupStatsScreen: View {
                         .accessibilityAddTraits(.isHeader)
                     Text("颜色越深，该月已清理的比例越高。", bundle: .module)
                         .stageScaledText(StageType.body(size: 14), color: Stage.paper.inkSoft, maximumScale: 2)
-                    heatmap(years: years, byMonth: byMonth, history: history)
+                    heatmap(years: years, byMonth: byMonth, history: history, availableWidth: availableWidth)
                 }
             }
         }
     }
 
     private func heatmap(years: [Int], byMonth: [CleaningMonth: [Photo]],
-                         history: [String: CleaningMonthRecord]) -> some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Color.clear.frame(width: 56, height: 30)
-                ForEach(years, id: \.self) { year in
-                    Text(verbatim: String(year))
-                        .stageScaledText(StageType.numeral(size: 18), color: Stage.paper.ink)
+                         history: [String: CleaningMonthRecord], availableWidth: CGFloat) -> some View {
+        let yearWidth: CGFloat = min(56, max(44, (availableWidth * 0.14).rounded(.down)))
+        let gap: CGFloat = availableWidth >= 480 ? 6 : 3
+        let cellSide = max(14, ((availableWidth - yearWidth - 12 * gap) / 12).rounded(.down))
+        let boxSide = min(cellSide, 34)
+        let rowHeight = max(boxSide + 10, 38)
+        let cornerRadius = max(3, min(6, boxSide * 0.2))
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: gap) {
+                Color.clear.frame(width: yearWidth, height: 24)
+                ForEach(1...12, id: \.self) { month in
+                    Text(verbatim: String(month))
+                        .stageScaledText(StageType.numeral(size: min(13, max(10, cellSide * 0.52))),
+                                         color: Stage.paper.inkSoft, maximumScale: 1.2)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(width: 56, height: stageMinimumHitTarget, alignment: .leading)
+                        .minimumScaleFactor(0.6)
+                        .frame(width: cellSide, height: 24)
                 }
             }
             .accessibilityHidden(true)
-            ScrollView(.horizontal) {
-                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
-                    GridRow {
-                        ForEach(1...12, id: \.self) { month in
-                            Text(verbatim: String(month))
-                                .stageScaledText(StageType.numeral(size: 13), color: Stage.paper.inkSoft)
-                                .frame(width: stageMinimumHitTarget, height: 30)
-                        }
-                    }
-                    .accessibilityHidden(true)
-                    ForEach(years, id: \.self) { year in
-                        GridRow {
-                            ForEach(1...12, id: \.self) { number in
-                                let month = CleaningMonth(year: year, month: number)
-                                cell(month, items: byMonth[month, default: []], record: history[month.key] ?? .init())
-                            }
-                        }
+            ForEach(years, id: \.self) { year in
+                HStack(spacing: gap) {
+                    Text(verbatim: String(year))
+                        .stageScaledText(StageType.numeral(size: min(18, max(14, yearWidth * 0.34))),
+                                         color: Stage.paper.ink, maximumScale: 1.2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: yearWidth, height: rowHeight, alignment: .leading)
+                        .accessibilityHidden(true)
+                    ForEach(1...12, id: \.self) { number in
+                        let month = CleaningMonth(year: year, month: number)
+                        cell(month, items: byMonth[month, default: []], record: history[month.key] ?? .init(),
+                             cellWidth: cellSide, boxSide: boxSide, rowHeight: rowHeight, cornerRadius: cornerRadius)
                     }
                 }
             }
-            .defaultScrollAnchor(.leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func cell(_ month: CleaningMonth, items: [Photo], record: CleaningMonthRecord) -> some View {
+    @ViewBuilder private func cell(_ month: CleaningMonth, items: [Photo], record: CleaningMonthRecord,
+                                   cellWidth: CGFloat, boxSide: CGFloat, rowHeight: CGFloat,
+                                   cornerRadius: CGFloat) -> some View {
         if let level = record.heatLevel(remaining: items.count) {
             let total = record.baseline(remaining: items.count)
             let name = CalendarText.monthName(month.month)
             Button { onMonth(month, items) } label: {
-                RoundedRectangle(cornerRadius: 4)
+                RoundedRectangle(cornerRadius: cornerRadius)
                     .fill(Stage.paper.ink.color.opacity([0.09, 0.26, 0.46, 0.70, 0.95][level]))
-                    .frame(width: 32, height: 28)
-                    .frame(width: stageMinimumHitTarget, height: stageMinimumHitTarget)
+                    .frame(width: boxSide, height: boxSide)
+                    .frame(width: cellWidth, height: rowHeight)
                     .contentShape(Rectangle())
             }
             .buttonStyle(StagePressStyle())
@@ -222,7 +227,7 @@ public struct CleanupStatsScreen: View {
             .accessibilityValue(Text("已清理 \(record.count) 项，共 \(total) 项", bundle: .module))
             .accessibilityHint(Text("打开该月开始清理", bundle: .module))
         } else {
-            Color.clear.frame(width: stageMinimumHitTarget, height: stageMinimumHitTarget)
+            Color.clear.frame(width: cellWidth, height: rowHeight)
                 .accessibilityHidden(true)
         }
     }
@@ -248,27 +253,45 @@ public struct RecentlyDeletedScreen: View {
 private struct CleanupPaperPage<Content: View>: View {
     let title: Text
     let onBack: () -> Void
-    @ViewBuilder var content: () -> Content
+    @ViewBuilder var content: (CGFloat) -> Content
+
+    init(title: Text, onBack: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.onBack = onBack
+        self.content = { _ in content() }
+    }
+
+    init(title: Text, onBack: @escaping () -> Void, @ViewBuilder content: @escaping (CGFloat) -> Content) {
+        self.title = title
+        self.onBack = onBack
+        self.content = content
+    }
 
     var body: some View {
         PaperPage(upright: true) { layout in
             let gutter = layout.pagesGutter
+            let columnWidth = min(layout.width, 640)
+            let innerWidth = max(1, columnWidth - 2 * gutter)
             VStack(alignment: .leading, spacing: 0) {
                 PageBackButton(action: onBack)
                     .padding(.horizontal, gutter)
+                    .frame(width: columnWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 ScrollView {
                     VStack(alignment: .leading, spacing: gutter) {
                         title.stageScaledText(StageType.title(size: 36), color: Stage.paper.ink, maximumScale: 2)
                             .accessibilityAddTraits(.isHeader)
-                        content()
+                        content(innerWidth)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, gutter)
                     .padding(.top, gutter * 0.5)
                     .padding(.bottom, gutter * 2)
+                    .frame(width: columnWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .frame(width: min(layout.pagesContentWidth, 760))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .padding(.top, gutter * 0.5)
         }
         .accessibilityAction(.escape, onBack)

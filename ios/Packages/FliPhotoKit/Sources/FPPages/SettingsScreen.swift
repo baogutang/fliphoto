@@ -57,9 +57,12 @@ public struct SettingsScreen: View {
         let photoCount = String(localized: "\(photos) 张照片", bundle: .module)
         let videoCount = String(localized: "\(videos) 个视频", bundle: .module)
         let gutter = layout.pagesGutter
+        let columnWidth = min(layout.width, 640)
         return VStack(alignment: .leading, spacing: 0) {
             PageBackButton(action: onBack)
                 .padding(.horizontal, gutter)
+                .frame(width: columnWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: gutter * 2) {
@@ -129,9 +132,11 @@ public struct SettingsScreen: View {
                 .padding(.horizontal, gutter)
                 .padding(.top, gutter * 0.5)
                 .padding(.bottom, gutter * 2)
+                .frame(width: columnWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
         }
-        .frame(width: min(layout.pagesContentWidth, 700))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, gutter * 0.5)
     }
 
@@ -220,7 +225,7 @@ private struct NewBookPage: View {
 
     var body: some View {
         let gutter = layout.pagesGutter
-        let width = min(layout.pagesContentWidth, 700)
+        let width = min(layout.width, 640)
         VStack(alignment: .leading, spacing: gutter) {
             HStack {
                 StageIconButton(systemImage: "xmark", label: Text("关闭", bundle: .module), action: onClose)
@@ -235,6 +240,8 @@ private struct NewBookPage: View {
                 .opacity(selected.isEmpty ? 0.5 : 1)
             }
             .padding(.horizontal, gutter)
+            .frame(width: width, alignment: .leading)
+            .frame(maxWidth: .infinity)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: gutter) {
@@ -271,10 +278,12 @@ private struct NewBookPage: View {
                     }
                 }
                 .padding(.horizontal, gutter)
+                .frame(width: width, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .frame(width: width)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .padding(.top, gutter * 0.5)
         .onChange(of: photos) { _, current in selected.formIntersection(current.map(\.id)) }
     }

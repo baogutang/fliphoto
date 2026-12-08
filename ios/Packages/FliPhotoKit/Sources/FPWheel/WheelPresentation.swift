@@ -60,4 +60,10 @@ enum HomeWheelLayout {
         case .large: 24
         }
     }
+
+    /// On iPad, scale the wheel up within the centered stage while leaving phone geometry unchanged.
+    static func wheelUnit(for layout: StageLayout) -> CGFloat? {
+        guard layout.sizeClass != .phone else { return nil }
+        return min(layout.width * 0.92, layout.height / 1.55)
+    }
 }
