@@ -12,7 +12,6 @@ struct FliPhotoApp: App {
             RootView()
                 .environment(model)
                 .stageOrientation(model.orientation)
-                .preferredColorScheme(.light)
         }
     }
 }

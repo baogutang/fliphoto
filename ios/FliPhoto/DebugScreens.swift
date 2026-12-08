@@ -14,6 +14,22 @@ struct DebugRouter: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if ["home", "book", "wheel", "detail", "picker", "settings", "timeline"].contains(screen),
+           model.media.library.reloadCount == 0 {
+            ProgressView()
+                .tint(screen == "wheel" || screen == "detail" ? .white : Stage.paper.ink.color)
+                .accessibilityLabel(Text("正在读取相册"))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    (screen == "wheel" || screen == "detail" ? Stage.night.bg.color : Stage.paper.bg.color)
+                        .ignoresSafeArea()
+                }
+        } else {
+            lab
+        }
+    }
+
+    @ViewBuilder private var lab: some View {
         let o = model.options, s = model.store, m = model.media, x = model.sensory
         switch screen {
         case "home": HomeWheelLab(options: o, store: s, media: m, sensory: x)

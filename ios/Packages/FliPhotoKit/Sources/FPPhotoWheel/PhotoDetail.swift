@@ -69,15 +69,18 @@ public struct DetailTopInfo: View {
 public struct DetailActionBar: View {
     let isFavorite: Bool
     let isMarkedForDelete: Bool
+    let commitsDeletion: Bool
     let onFavorite: () -> Void
     let onShare: () -> Void
     let onKeep: () -> Void
     let onDelete: () -> Void
 
     public init(isFavorite: Bool, isMarkedForDelete: Bool, onFavorite: @escaping () -> Void,
-                onShare: @escaping () -> Void, onKeep: @escaping () -> Void, onDelete: @escaping () -> Void) {
+                onShare: @escaping () -> Void, onKeep: @escaping () -> Void, onDelete: @escaping () -> Void,
+                commitsDeletion: Bool = false) {
         self.isFavorite = isFavorite
         self.isMarkedForDelete = isMarkedForDelete
+        self.commitsDeletion = commitsDeletion
         self.onFavorite = onFavorite
         self.onShare = onShare
         self.onKeep = onKeep
@@ -103,7 +106,9 @@ public struct DetailActionBar: View {
     }
 
     private var deleteLabel: Text {
-        isMarkedForDelete ? Text("撤销删除", bundle: .module) : Text("删除", bundle: .module)
+        if isMarkedForDelete { Text("撤销删除", bundle: .module) }
+        else if commitsDeletion { Text("移到最近删除", bundle: .module) }
+        else { Text("删除", bundle: .module) }
     }
 }
 
@@ -146,6 +151,7 @@ public struct PhotoDetailScreen: View {
     let media: MediaServices
     let sensory: Sensory
     let isMarkedForDelete: Bool
+    let commitsDeletion: Bool
     let onDismiss: () -> Void
     let onKeep: () -> Void
     let onDelete: () -> Void
@@ -154,12 +160,14 @@ public struct PhotoDetailScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(photo: Photo, store: AtelierStore, media: MediaServices, sensory: Sensory, isMarkedForDelete: Bool,
-                onDismiss: @escaping () -> Void, onKeep: @escaping () -> Void, onDelete: @escaping () -> Void) {
+                onDismiss: @escaping () -> Void, onKeep: @escaping () -> Void, onDelete: @escaping () -> Void,
+                commitsDeletion: Bool = false) {
         self.photo = photo
         self.store = store
         self.media = media
         self.sensory = sensory
         self.isMarkedForDelete = isMarkedForDelete
+        self.commitsDeletion = commitsDeletion
         self.onDismiss = onDismiss
         self.onKeep = onKeep
         self.onDelete = onDelete
@@ -180,17 +188,25 @@ private struct DetailRepresentable: UIViewControllerRepresentable {
     let reduceMotion: Bool
 
     func makeUIViewController(context: Context) -> PhotoDetailController {
-        PhotoDetailController(photo: screen.photo, store: screen.store, media: screen.media, sensory: screen.sensory)
+        PhotoDetailController(photo: screen.photo, store: screen.store, media: screen.media, sensory: screen.sensory,
+                              commitsDeletion: screen.commitsDeletion)
     }
 
     func updateUIViewController(_ controller: PhotoDetailController, context: Context) {
         controller.chromeState.marked = screen.isMarkedForDelete
         controller.onClose = { [weak controller] fromDrag in
             if fromDrag { controller?.mediaView.flingOut(completion: screen.onDismiss) }
-            else { screen.onDismiss() }
+            else {
+                controller?.mediaView.cancelOriginal()
+                screen.onDismiss()
+            }
         }
-        controller.onKeep = screen.onKeep
+        controller.onKeep = { [weak controller] in
+            controller?.mediaView.cancelOriginal()
+            screen.onKeep()
+        }
         controller.onDelete = {
+            guard !screen.media.deleter.isCommitting else { return }
             let wasMarked = screen.media.deleteQueue.contains(screen.photo.id)
             screen.onDelete()
             if !wasMarked, screen.media.deleteQueue.contains(screen.photo.id) {
@@ -203,6 +219,7 @@ private struct DetailRepresentable: UIViewControllerRepresentable {
 
     static func dismantleUIViewController(_ controller: PhotoDetailController, coordinator: ()) {
         controller.cancelShare()
+        controller.mediaView.cancelOriginal()
     }
 }
 
@@ -228,6 +245,7 @@ final class PhotoDetailController: UIViewController {
     private let store: AtelierStore
     private let media: MediaServices
     private let sensory: Sensory
+    private let commitsDeletion: Bool
     private let upright = DetailHitView()
     private let black = UIView()
     private var layout = StageLayout(size: .zero)
@@ -236,7 +254,7 @@ final class PhotoDetailController: UIViewController {
     private var rotation = SpringValue(0, spring: .rotation)
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.rotate(delta: frame.delta) ?? false }
     private lazy var chrome = UIHostingController(rootView: DetailChrome(
-        photo: photo, store: store, media: media, state: chromeState,
+        photo: photo, store: store, media: media, state: chromeState, commitsDeletion: commitsDeletion,
         onClose: { [weak self] in self?.close(fromDrag: false) },
         onCloudSettingChanged: { [weak self] enabled in self?.mediaView.cloudSettingChanged(enabled) },
         onInfo: { [weak self] in
@@ -250,12 +268,14 @@ final class PhotoDetailController: UIViewController {
     ))
     private var export: MediaRequestToken?
     private var shareGeneration = 0
+    private var updatingFavorite = false
 
-    init(photo: Photo, store: AtelierStore, media: MediaServices, sensory: Sensory) {
+    init(photo: Photo, store: AtelierStore, media: MediaServices, sensory: Sensory, commitsDeletion: Bool = false) {
         self.photo = photo
         self.store = store
         self.media = media
         self.sensory = sensory
+        self.commitsDeletion = commitsDeletion
         mediaView = ZoomableMediaView(photo: photo, media: media)
         super.init(nibName: nil, bundle: nil)
     }
@@ -404,8 +424,11 @@ final class PhotoDetailController: UIViewController {
     }
 
     private func favorite() {
+        guard !updatingFavorite else { return }
+        updatingFavorite = true
         Task { [weak self] in
             guard let self else { return }
+            defer { updatingFavorite = false }
             do {
                 try await media.library.toggleFavorite(photo.id)
                 sensory.haptics.tapClick()
@@ -473,6 +496,7 @@ private struct DetailChrome: View {
     let store: AtelierStore
     let media: MediaServices
     let state: DetailChromeState
+    let commitsDeletion: Bool
     let onClose: () -> Void
     let onCloudSettingChanged: (Bool) -> Void
     let onInfo: () -> Void
@@ -521,7 +545,9 @@ private struct DetailChrome: View {
                 }
 
                 DetailActionBar(isFavorite: current.isFavorite, isMarkedForDelete: state.marked,
-                                onFavorite: onFavorite, onShare: onShare, onKeep: onKeep, onDelete: onDelete)
+                                onFavorite: onFavorite, onShare: onShare, onKeep: onKeep, onDelete: onDelete,
+                                commitsDeletion: commitsDeletion)
+                    .disabled(commitsDeletion && media.deleter.isCommitting)
                     .frame(maxWidth: max(0, min(size.width - 2 * margin, max(280, layout.unit))))
                     .position(x: center, y: DetailLayout.bottomChromeCenter(height: size.height, hitTarget: stageMinimumHitTarget))
 

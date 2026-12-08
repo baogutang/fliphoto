@@ -158,11 +158,12 @@ public final class DeleteCommitter {
         self.store = store
     }
 
+    /// Passing IDs submits only those queued photos. Other marks stay available for a later commit.
     /// - Returns: the result, or nil if there was nothing to do, a commit is already running, or the
     ///   user cancelled the system dialog.
     @discardableResult
-    public func commit(monthKey: String? = nil) async throws -> DeleteResult? {
-        let snapshot = queue.pending
+    public func commit(monthKey: String? = nil, limitingTo ids: Set<String>? = nil) async throws -> DeleteResult? {
+        let snapshot = ids.map { ids in queue.pending.filter { ids.contains($0.id) } } ?? queue.pending
         guard !snapshot.isEmpty, !isCommitting else { return nil }
         isCommitting = true
         defer { isCommitting = false }

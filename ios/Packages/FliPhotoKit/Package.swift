@@ -52,5 +52,8 @@ let package = Package(
         .testTarget(name: "FPMediaTests", dependencies: ["FPMedia", "FPCore"]),
         .testTarget(name: "FPSensoryTests", dependencies: ["FPSensory"]),
         .testTarget(name: "FPWheelTests", dependencies: ["FPWheel", "FPPhysics", "FPMedia", "FPCore"]),
+        .testTarget(name: "FPBookTests", dependencies: ["FPBook", "FPCore", "FPPhysics", "FPStage"]),
+        .testTarget(name: "FPPhotoWheelTests", dependencies: ["FPPhotoWheel", "FPCore", "FPMedia", "FPPhysics", "FPStage"]),
+        .testTarget(name: "FPPagesTests", dependencies: ["FPPages", "FPCore"]),
     ]
 )

@@ -1,3 +1,4 @@
+import CoreGraphics
 import FPCore
 import Foundation
 import Observation
@@ -41,6 +42,26 @@ public final class BookState {
         let target = clamp(page)
         if let engine { engine.snap(to: target) } else { currentPage = target }
     }
+
+    #if canImport(UIKit)
+    /// Freeze the current spread for the route transition and stop automatic page turns.
+    public func prepareForNavigation() {
+        (engine as? BookEngineView)?.prepareForNavigation()
+    }
+
+    public func playClosingSound() {
+        (engine as? BookEngineView)?.playClosingSound()
+    }
+
+    public func playOpeningSoundIfOnMonth() {
+        (engine as? BookEngineView)?.playOpeningSoundIfOnMonth()
+    }
+
+    /// Pose the current spread independently of the page index. The shell owns the transaction.
+    public func presentFlight(transform: CGAffineTransform = .identity, offset: CGVector = .zero) {
+        (engine as? BookEngineView)?.presentFlight(transform: transform, offset: offset)
+    }
+    #endif
 
     func clamp(_ page: Int) -> Int {
         pageCount > 0 ? min(max(page, 0), pageCount - 1) : max(page, 0)

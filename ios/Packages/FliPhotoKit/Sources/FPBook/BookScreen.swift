@@ -31,6 +31,8 @@ public struct BookScreen: View {
     let onOpenDay: (MonthSpread, Int, CGRect) -> Void
     let onOpenAllPhotos: () -> Void
     let onCleanMonth: (MonthSpread?) -> Void
+    let showsBackdrop: Bool
+    let onInteraction: () -> Void
     let onSpreadPlaced: (CGRect) -> Void
 
     public init(
@@ -44,7 +46,9 @@ public struct BookScreen: View {
         onOpenDay: @escaping (_ month: MonthSpread, _ day: Int, _ cellBounds: CGRect) -> Void,
         onOpenAllPhotos: @escaping () -> Void,
         onCleanMonth: @escaping (_ month: MonthSpread?) -> Void,
-        onSpreadPlaced: @escaping (_ spreadBounds: CGRect) -> Void = { _ in }
+        onSpreadPlaced: @escaping (_ spreadBounds: CGRect) -> Void = { _ in },
+        showsBackdrop: Bool = true,
+        onInteraction: @escaping () -> Void = {}
     ) {
         self.book = book
         self.bookIndexHint = bookIndexHint
@@ -57,6 +61,8 @@ public struct BookScreen: View {
         self.onOpenAllPhotos = onOpenAllPhotos
         self.onCleanMonth = onCleanMonth
         self.onSpreadPlaced = onSpreadPlaced
+        self.showsBackdrop = showsBackdrop
+        self.onInteraction = onInteraction
     }
 
     @Environment(\.stageOrientation) private var orientation
@@ -79,20 +85,22 @@ public struct BookScreen: View {
         StageLayoutReader { layout in
             let metrics = BookLayout(stage: layout)
             ZStack {
-                PaperBackdrop()
-                    .ignoresSafeArea()
-                    .accessibilityHidden(true)
-                    .allowsHitTesting(false)
+                if showsBackdrop {
+                    PaperBackdrop()
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
                 BookSurface(state: state, thumbnails: thumbnails, sensory: sensory, controls: controls,
                             configuration: BookEngineView.Configuration(
                                 content: content, layout: metrics, orientation: orientation, displayScale: displayScale,
                                 textScale: min(textScale, 1.45), reduced: reduced, locale: locale,
                                 today: PhotoCalendar.current.calendar.dateComponents([.year, .month, .day], from: date),
                                 title: title, frames: frames),
-                            openDay: onOpenDay, placed: onSpreadPlaced)
+                            openDay: onOpenDay, placed: onSpreadPlaced, interacted: onInteraction)
                     .id(state.bookID)
                 BookChrome(content: content, controls: controls, layout: metrics, orientation: orientation,
-                           onBack: onBack, onOpenAllPhotos: onOpenAllPhotos, onCleanMonth: onCleanMonth)
+                           onBack: onBack, onOpenAllPhotos: onOpenAllPhotos, onCleanMonth: onCleanMonth, onInteraction: onInteraction)
             }
         }
         .stageAtmosphere(Stage.paper)
@@ -121,6 +129,7 @@ private struct BookSurface: UIViewRepresentable {
     let configuration: BookEngineView.Configuration
     let openDay: (MonthSpread, Int, CGRect) -> Void
     let placed: (CGRect) -> Void
+    let interacted: () -> Void
 
     func makeUIView(context: Context) -> BookEngineView {
         let view = BookEngineView(state: state, thumbnails: thumbnails, sensory: sensory)
@@ -129,7 +138,7 @@ private struct BookSurface: UIViewRepresentable {
     }
 
     func updateUIView(_ view: BookEngineView, context: Context) {
-        view.update(configuration, callbacks: BookEngineView.Callbacks(openDay: openDay, placed: placed,
+        view.update(configuration, callbacks: BookEngineView.Callbacks(openDay: openDay, placed: placed, interacted: interacted,
             settled: { if controls.page != $0 { controls.page = $0 } },
             playing: { if controls.playing != $0 { controls.playing = $0 } }))
     }
@@ -145,6 +154,7 @@ private struct BookChrome: View {
     let onBack: () -> Void
     let onOpenAllPhotos: () -> Void
     let onCleanMonth: (MonthSpread?) -> Void
+    let onInteraction: () -> Void
 
     var body: some View {
         let safe = layout.stage.safeArea
@@ -172,6 +182,7 @@ private struct BookChrome: View {
             HStack(spacing: max(8, margin * 0.75)) {
                 StageIconButton(systemImage: controls.playing ? "pause.fill" : "play.fill", label: playLabel,
                                 iconRotation: orientation.contentAngle) {
+                    onInteraction()
                     controls.engine?.toggleAutoplay()
                 }
                 .disabled(content.book.months.isEmpty)

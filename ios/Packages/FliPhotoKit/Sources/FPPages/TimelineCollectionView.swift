@@ -21,6 +21,7 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
 
     private var input: [Photo] = []
     private var pendingAlbum: TimelineAlbum?
+    private var grouping: Task<Void, Never>?
     private var album = TimelineAlbum([])
     private var titles: [MonthTitle] = []
     private var geometry = TimelineGeometry(width: 1, columns: 4, headerHeight: 0, counts: [])
@@ -83,8 +84,16 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
         self.onOpenPhoto = onOpenPhoto
         if input != photos {
             input = photos
-            pendingAlbum = TimelineAlbum(photos)
-            setNeedsLayout()
+            grouping?.cancel()
+            pendingAlbum = nil
+            grouping = Task { [weak self] in
+                let job = Task.detached(priority: .userInitiated) { TimelineAlbum(photos) }
+                let album = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+                guard let self, !Task.isCancelled else { return }
+                self.grouping = nil
+                self.pendingAlbum = album
+                self.setNeedsLayout()
+            }
         }
         if self.thumbnails !== thumbnails {
             self.thumbnails = thumbnails
@@ -133,6 +142,8 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
     }
 
     func tearDown() {
+        grouping?.cancel()
+        grouping = nil
         endSeek()
         collection.stopScrollingAndZooming()
         for case let cell as TimelineCell in collection.visibleCells { cell.tile.clear() }

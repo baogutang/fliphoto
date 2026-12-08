@@ -12,6 +12,7 @@ final class BookEngineView: UIView, BookEngine {
     struct Callbacks {
         var openDay: (MonthSpread, Int, CGRect) -> Void
         var placed: (CGRect) -> Void
+        var interacted: () -> Void
         var settled: (Int) -> Void
         var playing: (Bool) -> Void
     }
@@ -48,6 +49,7 @@ final class BookEngineView: UIView, BookEngine {
     private let sensory: Sensory
     private let cache: SpreadCache
     private let renderer = BookRenderer()
+    private let flightLayer = CALayer()
     private let title = UILabel()
     private var config: Configuration?
     private var callbacks: Callbacks?
@@ -88,7 +90,9 @@ final class BookEngineView: UIView, BookEngine {
         settledPage = state.currentPage
         super.init(frame: .zero)
 
-        layer.addSublayer(renderer.root)
+        flightLayer.anchorPoint = .zero
+        flightLayer.addSublayer(renderer.root)
+        layer.addSublayer(flightLayer)
         title.textColor = Stage.paper.ink.uiColor
         title.textAlignment = .center
         title.lineBreakMode = .byTruncatingTail
@@ -209,6 +213,28 @@ final class BookEngineView: UIView, BookEngine {
             state.isFlipping = false
         }
         published = false
+    }
+
+    func prepareForNavigation() {
+        stopWork()
+        if let config { rotation.snap(to: config.orientation.contentRotation) }
+        rotationFadeStart = nil
+        synchronizedPage()
+        render()
+        scheduleRest()
+    }
+
+    func playClosingSound() { sensory.sound.playBookClose() }
+
+    func playOpeningSoundIfOnMonth() {
+        if turn.page > 0 { sensory.sound.playBookOpen() }
+    }
+
+    func presentFlight(transform: CGAffineTransform, offset: CGVector) {
+        let center = renderer.root.position
+        flightLayer.position = CGPoint(x: center.x + offset.dx, y: center.y + offset.dy)
+        flightLayer.bounds.origin = center
+        flightLayer.setAffineTransform(transform)
     }
 
     func flip(to page: Int) async {
@@ -532,6 +558,7 @@ final class BookEngineView: UIView, BookEngine {
 extension BookEngineView {
     func beginTouch(at point: CGPoint) {
         guard let config, config.layout.geometry.unit > 0 else { return }
+        callbacks?.interacted()
         let playing = autoplay != nil
         let moving = turn.isBusy || preparation != nil
         stopAutoplay()
@@ -722,6 +749,7 @@ extension BookEngineView {
 
     private func accessibleTurn(to page: Int) -> Bool {
         guard !turn.isBusy, page != turn.page, (0...turn.lastPage).contains(page) else { return false }
+        callbacks?.interacted()
         stopAutoplay()
         announcePage = true
         request(page)

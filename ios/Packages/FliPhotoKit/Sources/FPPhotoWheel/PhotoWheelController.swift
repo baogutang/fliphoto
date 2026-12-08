@@ -1048,6 +1048,22 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         wheel.accessibilityElementsHidden = !allowsWheel
     }
 
+    func handleDetailBack() -> Bool {
+        switch phase {
+        case .opening: closeDetail()
+        case .open: _ = detail?.accessibilityPerformEscape()
+        case .closing: break
+        default: return false
+        }
+        return true
+    }
+
+    func prepareToLeave() {
+        finishPendingFlight()
+        if phase == .returning { finishFlight() }
+        if wheel.isMoving { wheel.snap(toIndex: wheel.nearestIndex) }
+    }
+
     func finishPendingFlight() {
         if phase == .deleting { finishFlight() }
     }

@@ -20,7 +20,7 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     public var onDismissProgress: ((Double) -> Void)?
     public var onOriginalProgress: ((Double?) -> Void)?
     public private(set) var zoomScale: CGFloat = 1
-    public var isZoomed: Bool { zoomScale > 1.01 }
+    public var isZoomed: Bool { zoomScale > 1 }
     public var mediaFrame: CGRect { DetailLayout.mediaFrame(in: bounds.size, aspectRatio: photo.aspectRatio) }
 
     private let media: MediaServices
@@ -380,12 +380,15 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
 
     private func step(_ delta: Double) -> Bool {
         guard let current = animation else { return false }
+        var crossedZoomThreshold = false
         switch current {
         case let .settle(start, end, curve, elapsed):
             let time = elapsed + delta
             let finished = curve.isFinished(at: time)
             let t = finished ? 1 : curve.value(at: time)
+            let wasZoomed = isZoomed
             zoom.scale = interpolate(start.zoom.scale, end.zoom.scale, t)
+            crossedZoomThreshold = !wasZoomed && isZoomed && end.zoom.scale > 1
             zoom.offset = interpolate(start.zoom.offset, end.zoom.offset, t)
             drag = interpolate(start.drag, end.drag, t)
             animation = finished ? nil : .settle(start, end, curve, time)
@@ -405,7 +408,9 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
             animation = .exit(start, curve, time, completion)
         }
         applyPose()
-        if animation == nil { updateOriginalRequest() }
+        if crossedZoomThreshold || animation == nil {
+            Task { [weak self] in self?.updateOriginalRequest() }
+        }
         return animation != nil
     }
 
@@ -460,6 +465,7 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func updateOriginalRequest() {
+        guard window != nil, !backgrounded else { return }
         guard isZoomed else {
             cancelOriginal()
             if cloudVideoReady {
@@ -476,6 +482,8 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         originalGeneration += 1
         let generation = originalGeneration
         originalTask = Task { [weak self, media, id = photo.id] in
+            guard !Task.isCancelled, self?.originalGeneration == generation else { return }
+            self?.onOriginalProgress?(0)
             let result = try? await media.fullImages.original(id) { [weak self] progress in
                 guard let self, self.originalGeneration == generation else { return }
                 self.onOriginalProgress?(progress)
