@@ -5,6 +5,8 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.fliphoto.cleanup.isCleanupScreenshot
+import app.fliphoto.cleanup.recommendationScore
 import app.fliphoto.data.Photo
 import app.fliphoto.media.SimilarGroup
 import java.util.Calendar
@@ -23,10 +25,11 @@ data class PhotoWheelRequest(
     val items: List<Photo>,
     val startPhotoId: Long?,
     val scopeTitle: String,
+    val similarGroups: List<SimilarGroup>? = null,
 )
 
 /** Order of the cards along the wheel (top to bottom). */
-enum class PhotoWheelOrder { NewestFirst, OldestFirst }
+enum class PhotoWheelOrder { Date, Size, Recommended }
 
 /**
  * One card on the wheel and everything its card and label show, worked out once per list change
@@ -46,13 +49,13 @@ internal data class WheelEntry(
     val day: Int,
     /** This photo is its day's automatic calendar cover (used when the day has no chosen cover). */
     val autoCover: Boolean,
-    /** N ≥ 2 on the first visible photo of a group of N similar photos, else 0. */
+    /** Visible members of this photo's similar group. */
     val similarCount: Int,
+    val groupLead: Boolean,
     /** The sharpest photo of a similar group (gets the star). */
     val isBest: Boolean,
 ) {
     val id: Long get() = photo.id
-    val secondLine: String get() = if (similarCount >= 2) "$similarCount 张相似" else sizeText
 }
 
 private class PhotoFacts(
@@ -65,27 +68,26 @@ private class PhotoFacts(
 )
 
 /**
- * The list behind the wheel: the request's photos in the chosen order, similar photos next to
- * each other, photos waiting in the delete queue left out.
+ * The request's photos in the chosen order, with queued photos left out.
  *
  * All changes go through the methods here and produce a new [entries] list; the screen keeps the
  * wheel position in step with them.
  */
 @Stable
-internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>) {
+internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: List<SimilarGroup>?) {
 
     var source: List<Photo> = items
         private set
     private var facts: HashMap<Long, PhotoFacts> = computeFacts(items)
     private var autoCovers: Set<Long> = computeAutoCovers(items, facts)
 
-    var order: PhotoWheelOrder by mutableStateOf(PhotoWheelOrder.NewestFirst)
+    var order: PhotoWheelOrder by mutableStateOf(PhotoWheelOrder.Recommended)
         private set
 
-    private var groupById: Map<Long, SimilarGroup> = emptyMap()
+    private var groupById = groups.orEmpty().indexByMember()
 
     /** Number of similar groups known (diagnostics). */
-    var groupCount: Int = 0
+    var groupCount: Int = groups.orEmpty().size
         private set
 
     /** Photos left out of the wheel (marked for deletion). */
@@ -104,6 +106,15 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>) {
     var entries: List<WheelEntry> by mutableStateOf(run { reorder(); buildVisible() })
         private set
 
+    fun comparisonOf(id: Long): Triple<Photo, Photo, SimilarGroup>? {
+        val group = groupById[id] ?: return null
+        val photo = entries.getOrNull(indexOf(id))?.photo ?: return null
+        val other = sequenceOf(group.bestId).plus(group.ids.asSequence())
+            .filter { it != id }
+            .firstNotNullOfOrNull { entries.getOrNull(indexOf(it))?.photo } ?: return null
+        return Triple(photo, other, group)
+    }
+
     fun indexOf(id: Long?): Int = if (id == null) -1 else indexById[id] ?: -1
 
     fun replaceSource(items: List<Photo>) {
@@ -121,9 +132,7 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>) {
     }
 
     fun applyGroups(groups: List<SimilarGroup>) {
-        val map = HashMap<Long, SimilarGroup>()
-        for (g in groups) for (id in g.ids) map[id] = g
-        groupById = map
+        groupById = groups.indexByMember()
         groupCount = groups.size
         rebuild()
     }
@@ -180,19 +189,22 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>) {
         entries = buildVisible()
     }
 
-    /** "N 张相似" on the first visible member of [g], the star on its best one (N ≥ 2). */
+    /** Refreshes the group action and best marker when a photo is marked or restored. */
     private fun relabel(list: MutableList<WheelEntry>, g: SimilarGroup) {
         val at = g.ids.mapNotNull { indexById[it] }.sorted()
         val n = at.size
-        at.forEachIndexed { r, i ->
+        at.forEachIndexed { position, i ->
             val e = list[i]
-            val count = if (n >= 2 && r == 0) n else 0
+            val count = if (n >= 2) n else 0
             val best = n >= 2 && g.bestId == e.id
-            if (e.similarCount != count || e.isBest != best) list[i] = e.copy(similarCount = count, isBest = best)
+            val lead = n >= 2 && position == 0
+            if (e.similarCount != count || e.isBest != best || e.groupLead != lead) {
+                list[i] = e.copy(similarCount = count, groupLead = lead, isBest = best)
+            }
         }
     }
 
-    private fun entryOf(p: Photo, similarCount: Int, isBest: Boolean): WheelEntry {
+    private fun entryOf(p: Photo, similarCount: Int, isBest: Boolean, groupLead: Boolean = false): WheelEntry {
         val f = facts[p.id] ?: factsOf(p, Calendar.getInstance())
         return WheelEntry(
             photo = p,
@@ -204,42 +216,28 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>) {
             day = f.day,
             autoCover = p.id in autoCovers,
             similarCount = similarCount,
+            groupLead = groupLead,
             isBest = isBest,
         )
     }
 
     private fun reorder() {
-        val cmp: Comparator<Photo> = if (order == PhotoWheelOrder.NewestFirst) {
-            compareByDescending<Photo> { it.dateMillis }.thenByDescending { it.id }
-        } else {
-            compareBy<Photo> { it.dateMillis }.thenBy { it.id }
-        }
-        val sorted = source.sortedWith(cmp)
-        val all: List<Photo> = if (groupById.isEmpty()) {
-            sorted
-        } else {
-            // Similar shots are close in time anyway; pull each group together at the place of
-            // its first member in this order, keeping the group's own members in this order.
-            val rank = HashMap<Long, Int>(sorted.size * 2)
-            sorted.forEachIndexed { i, p -> rank[p.id] = i }
-            val byId = HashMap<Long, Photo>(sorted.size * 2)
-            for (p in sorted) byId[p.id] = p
-            val placed = HashSet<Long>(sorted.size * 2)
-            val out = ArrayList<Photo>(sorted.size)
-            for (p in sorted) {
-                if (p.id in placed) continue
-                val g = groupById[p.id]
-                if (g == null) {
-                    placed += p.id
-                    out += p
-                } else {
-                    val members = g.ids.mapNotNull { byId[it] }.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
-                    for (m in members) if (placed.add(m.id)) out += m
-                    if (placed.add(p.id)) out += p
+        val date = compareByDescending<Photo> { it.dateMillis }.thenByDescending { it.id }
+        val comparator = when (order) {
+            PhotoWheelOrder.Date -> date
+            PhotoWheelOrder.Size -> compareByDescending<Photo> { it.sizeBytes }.then(date)
+            PhotoWheelOrder.Recommended -> {
+                val scores = source.associate { p ->
+                    val group = groupById[p.id]
+                    p.id to recommendationScore(
+                        group != null && group.bestId != p.id,
+                        p.isCleanupScreenshot, p.isVideo, p.durationMs, p.sizeBytes,
+                    )
                 }
+                compareByDescending<Photo> { scores.getValue(it.id) }.then(date)
             }
-            out
         }
+        val all = source.sortedWith(comparator)
         val r = HashMap<Long, Int>(all.size * 2)
         all.forEachIndexed { i, p -> r[p.id] = i }
         ordered = all
@@ -254,19 +252,27 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>) {
         if (groupById.isNotEmpty()) {
             for (p in visible) groupById[p.id]?.let { visibleInGroup[it] = (visibleInGroup[it] ?: 0) + 1 }
         }
-        val labelled = IdentityHashMap<SimilarGroup, Boolean>()
+        val marked = IdentityHashMap<SimilarGroup, Boolean>()
         val index = HashMap<Long, Int>(visible.size * 2)
         val result = ArrayList<WheelEntry>(visible.size)
         for ((i, p) in visible.withIndex()) {
             val g = groupById[p.id]
             val n = if (g != null) visibleInGroup[g] ?: 0 else 0
-            val first = g != null && n >= 2 && labelled.put(g, true) == null
-            result += entryOf(p, if (first) n else 0, g != null && n >= 2 && g.bestId == p.id)
+            if (g != null && n >= 2) {
+                val lead = marked.put(g, true) == null
+                result += entryOf(p, n, g.bestId == p.id, lead)
+            } else {
+                result += entryOf(p, 0, false)
+            }
             index[p.id] = i
         }
         indexById = index
         return result
     }
+}
+
+private fun List<SimilarGroup>.indexByMember(): Map<Long, SimilarGroup> = buildMap {
+    for (group in this@indexByMember) for (id in group.ids) put(id, group)
 }
 
 private fun computeFacts(items: List<Photo>): HashMap<Long, PhotoFacts> {

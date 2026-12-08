@@ -10,7 +10,11 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+data class MemoryBookLabels(val title: String, val wheelLabel: String, val subtitle: String)
+
 object PhotoRepository {
+
+    internal const val OnThisDayBookId = "special:onthisday"
 
     private val monthEn = arrayOf(
         "", "January", "February", "March", "April", "May", "June",
@@ -42,7 +46,7 @@ object PhotoRepository {
      * Without the video permission (or with "selected photos only" access) the video query simply
      * returns nothing / only the granted rows; it never throws out of here.
      */
-    fun load(context: Context): List<Photo> {
+    fun load(context: Context, includeVideos: Boolean = true): List<Photo> {
         val out = ArrayList<Photo>(4096)
         val seen = HashSet<Long>(4096)
         var dup = 0
@@ -53,12 +57,12 @@ object PhotoRepository {
                 if (seen.add(p.id)) { out += p; images++ } else dup++
             }
         }
-        runCatching {
+        if (includeVideos) runCatching {
             queryCollection(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true) { p ->
                 if (seen.add(p.id)) { out += p; videos++ } else dup++
             }
         }
-        lastLoadStats = LoadStats(images, videos, dup)
+        if (includeVideos) lastLoadStats = LoadStats(images, videos, dup)
         return out.sortedByDescending { it.dateMillis }
     }
 
@@ -80,6 +84,7 @@ object PhotoRepository {
             MediaStore.MediaColumns.MIME_TYPE,
         )
         cols += MediaStore.MediaColumns.RELATIVE_PATH
+        cols += MediaStore.MediaColumns.BUCKET_DISPLAY_NAME
         cols += MediaStore.MediaColumns.ORIENTATION
         if (isVideo) cols += MediaStore.Video.VideoColumns.DURATION
         val order = "${MediaStore.MediaColumns.DATE_TAKEN} DESC, ${MediaStore.MediaColumns.DATE_ADDED} DESC"
@@ -94,6 +99,7 @@ object PhotoRepository {
             val iH = c.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
             val iName = c.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
             val iMime = c.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+            val iBucket = c.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
             val iPath = c.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
             val iOri = c.getColumnIndex(MediaStore.MediaColumns.ORIENTATION)
             val iDur = if (isVideo) c.getColumnIndex(MediaStore.Video.VideoColumns.DURATION) else -1
@@ -135,6 +141,8 @@ object PhotoRepository {
                         mimeType = if (iMime >= 0) c.getString(iMime) ?: defaultMime else defaultMime,
                         durationMs = if (iDur >= 0) c.getLong(iDur) else 0L,
                         modifiedMillis = modified * 1000L,
+                        bucketName = if (iBucket >= 0) c.getString(iBucket).orEmpty() else "",
+                        takenMillis = taken.takeIf { it > 946_684_800_000L } ?: 0L,
                     ),
                 )
             }
@@ -146,6 +154,8 @@ object PhotoRepository {
         favoriteIds: Set<Long>,
         customBooks: List<CustomBookRecord> = emptyList(),
         nowMillis: Long = System.currentTimeMillis(),
+        useThisMonthForMemories: Boolean = false,
+        memoryLabels: MemoryBookLabels? = null,
     ): List<BookCollection> {
         if (photos.isEmpty()) return emptyList()
         val byId = photos.associateBy { it.id }
@@ -170,17 +180,17 @@ object PhotoRepository {
         }
 
         // 2. On This Day special book
-        val onThisDayPhotos = onThisDay(photos, nowMillis)
+        val onThisDayPhotos = if (useThisMonthForMemories) thisMonthStills(photos, nowMillis) else onThisDay(photos, nowMillis)
         if (onThisDayPhotos.isNotEmpty()) {
             val cal = calendarOf(nowMillis)
             val m = cal.get(Calendar.MONTH) + 1
             val d = cal.get(Calendar.DAY_OF_MONTH)
             books += BookCollection(
-                id = "special:onthisday",
+                id = OnThisDayBookId,
                 kind = BookKind.ON_THIS_DAY,
-                title = "那年今日",
-                wheelLabel = "今日",
-                subtitle = "${m}月${d}日",
+                title = memoryLabels?.title ?: "那年今日",
+                wheelLabel = memoryLabels?.wheelLabel ?: "今日",
+                subtitle = memoryLabels?.subtitle ?: "${m}月${d}日",
                 year = null,
                 photos = onThisDayPhotos,
                 months = buildSpreadsForMixed(onThisDayPhotos),
@@ -284,10 +294,20 @@ object PhotoRepository {
         val day = today.get(Calendar.DAY_OF_MONTH)
         val thisYear = today.get(Calendar.YEAR)
         return photos.filter {
-            val c = calendarOf(it.dateMillis)
-            c.get(Calendar.MONTH) == month &&
-                c.get(Calendar.DAY_OF_MONTH) == day &&
-                c.get(Calendar.YEAR) < thisYear
+            today.timeInMillis = it.dateMillis
+            today.get(Calendar.MONTH) == month &&
+                today.get(Calendar.DAY_OF_MONTH) == day &&
+                today.get(Calendar.YEAR) < thisYear
+        }
+    }
+
+    internal fun thisMonthStills(photos: List<Photo>, now: Long): List<Photo> {
+        val cal = calendarOf(now)
+        val month = cal.get(Calendar.MONTH)
+        val year = cal.get(Calendar.YEAR)
+        return photos.filter {
+            cal.timeInMillis = it.dateMillis
+            !it.isVideo && cal.get(Calendar.MONTH) == month && cal.get(Calendar.YEAR) == year
         }
     }
 

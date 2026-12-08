@@ -28,7 +28,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("wav")
+        noCompress += listOf("tflite", "wav")
     }
 
     compileOptions {
@@ -92,4 +92,15 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.google.ai.edge.litert:litert:1.2.0")
+
+    // The pinned Gradle distribution also provides these jars for offline unit test runs.
+    val gradleLib = gradle.gradleHomeDir?.resolve("lib")
+    val bundledJunit = gradleLib?.resolve("junit-4.13.2.jar")
+    val bundledHamcrest = gradleLib?.resolve("hamcrest-core-1.3.jar")
+    if (bundledJunit?.isFile == true && bundledHamcrest?.isFile == true) {
+        testImplementation(files(bundledJunit, bundledHamcrest))
+    } else {
+        testImplementation("junit:junit:4.13.2")
+    }
 }

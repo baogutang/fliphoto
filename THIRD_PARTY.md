@@ -42,6 +42,12 @@ Kenney 素材地址：https://kenney.nl/assets/rpg-audio
 |---|---|
 | `tex_paper.png` `tex_cloth.png` | 512×512 灰度纸纹、书布纹（叠加混合用，平均 50% 灰）。2026-12-08 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成：只给了文字要求（无参考图），出图后由 Codex 拉平光照、融合四边以便平铺，得到 1024×1024 的原图，再缩成 512×512。核对结果：仓库里的两个文件与出图工作目录里的 `tex_paper_final.png`、`tex_cloth_final.png` 逐字节相同；把 1024 原图缩到 512 后与成品逐像素比较，中心区域相关系数 0.99 以上（纸纹四边因融合处理略有不同）；两次出图的运行记录里都是内置出图工具生成的文件被复制成原图。出图要求和过程文件不在仓库里 |
 
+## 图像嵌入模型（`app/src/main/assets/models/`）
+
+| 文件 | 来源 | 许可证 |
+|---|---|---|
+| `mobilenet_v3_embedder.tflite` | MediaPipe 发布的 MobileNetV3 图像特征模型（相似照片） | Apache-2.0（见模型元数据） |
+
 ## 图标
 
 `branding/icon/` 和 `app/src/main/res/mipmap-*` 里的启动图标是本项目的图标素材（暖金色一套）。自适应图标的前景、背景、单色层由母版图导出，单色层 `res/drawable/ic_launcher_monochrome.xml` 是手画的矢量。

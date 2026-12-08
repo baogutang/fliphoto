@@ -13,9 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.data.Photo
+import app.fliphoto.stats.CleanedItem
 
 /** What a confirmed commit achieved. */
 data class DeleteResult(val count: Int, val bytes: Long)
@@ -85,8 +87,18 @@ fun DeleteQueue.settleConfirmed(
     if (submitted.isEmpty()) return DeleteResult(0, 0L)
     val ids = submitted.mapTo(HashSet(submitted.size)) { it.id }
     val bytes = submitted.sumOf { it.sizeBytes }
+    return settleDeletion(ids, bytes, removeLocally) { recordCleanedBytes(bytes) }
+}
+
+private inline fun DeleteQueue.settleDeletion(
+    ids: Set<Long>,
+    bytes: Long,
+    removeLocally: (Set<Long>) -> Unit,
+    record: () -> Unit,
+): DeleteResult {
+    if (ids.isEmpty()) return DeleteResult(0, 0L)
     removeLocally(ids)
-    recordCleanedBytes(bytes)
+    record()
     removeAll(ids)
     return DeleteResult(ids.size, bytes)
 }
@@ -100,11 +112,10 @@ class DeleteCommitter internal constructor(
     private val context: Context,
     private val queue: DeleteQueue,
     private val launch: (IntentSenderRequest) -> Unit,
-    private val settle: (List<Photo>) -> Unit,
+    private val readInFlight: () -> LongArray,
+    private val writeInFlight: (LongArray) -> Unit,
+    private val settle: (List<CleanedItem>) -> Unit,
 ) {
-    /** Items sent to the system and waiting for the user's answer. */
-    private var inFlight: List<Photo> = emptyList()
-
     /**
      * The only way the app removes a photo: [MediaStore.createTrashRequest] moves the queue to the
      * system's "最近删除" (recoverable for 30 days), after the system's own confirmation. Nothing is
@@ -112,26 +123,33 @@ class DeleteCommitter internal constructor(
      */
     fun commit() {
         val snapshot = queue.pending
-        if (snapshot.isEmpty() || inFlight.isNotEmpty()) return
+        if (snapshot.isEmpty() || readInFlight().isNotEmpty()) return
         val ok = runCatching {
             val pi = MediaStore.createTrashRequest(context.contentResolver, snapshot.map { it.uri }, true)
-            inFlight = snapshot
+            val saved = LongArray(snapshot.size * 3)
+            snapshot.forEachIndexed { index, photo ->
+                saved[index * 3] = photo.id
+                saved[index * 3 + 1] = photo.dateMillis
+                saved[index * 3 + 2] = photo.sizeBytes
+            }
+            writeInFlight(saved)
             launch(IntentSenderRequest.Builder(pi.intentSender).build())
         }.isSuccess
-        if (!ok) inFlight = emptyList()
+        if (!ok) writeInFlight(LongArray(0))
     }
 
     internal fun onSystemResult(resultCode: Int) {
-        val submitted = inFlight
-        inFlight = emptyList()
-        if (resultCode == Activity.RESULT_OK) settle(submitted)
+        val saved = readInFlight()
+        writeInFlight(LongArray(0))
+        if (resultCode != Activity.RESULT_OK || saved.isEmpty()) return
+        settle(List(saved.size / 3) { i -> CleanedItem(saved[i * 3], saved[i * 3 + 1], saved[i * 3 + 2]) })
     }
 }
 
 /**
  * [commit][DeleteCommitter.commit] raises the system "move to recently deleted" confirmation for the
  * whole [queue]. When the user confirms: [library] drops the items from memory (no re-read),
- * [store] records the freed bytes (under [monthKey] like "2026-8" when given), the queue is cleared
+ * [store] records the freed bytes and counts by capture month, the queue is cleared
  * of the submitted items, and [onResult] is called. Cancelling changes nothing.
  */
 @Composable
@@ -139,11 +157,10 @@ fun rememberDeleteCommitter(
     queue: DeleteQueue,
     library: MediaLibrary,
     store: AtelierStore,
-    monthKey: String? = null,
     onResult: (DeleteResult) -> Unit = {},
 ): DeleteCommitter {
     val context = LocalContext.current
-    val currentMonthKey by rememberUpdatedState(monthKey)
+    var inFlight by rememberSaveable { mutableStateOf(LongArray(0)) }
     val currentOnResult by rememberUpdatedState(onResult)
     val holder = remember { arrayOfNulls<DeleteCommitter>(1) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
@@ -154,13 +171,14 @@ fun rememberDeleteCommitter(
             context = context,
             queue = queue,
             launch = { launcher.launch(it) },
+            readInFlight = { inFlight },
+            writeInFlight = { inFlight = it },
             settle = { submitted ->
-                val r = queue.settleConfirmed(
-                    submitted = submitted,
-                    removeLocally = library::removeLocally,
-                    recordCleanedBytes = { store.recordCleanedBytes(it, currentMonthKey) },
-                )
-                currentOnResult(r)
+                val ids = submitted.mapTo(HashSet(submitted.size)) { it.id }
+                val bytes = submitted.sumOf { it.sizeBytes }
+                currentOnResult(queue.settleDeletion(ids, bytes, library::removeLocally) {
+                    store.recordCleanup(submitted, bytes)
+                })
             },
         ).also { holder[0] = it }
     }

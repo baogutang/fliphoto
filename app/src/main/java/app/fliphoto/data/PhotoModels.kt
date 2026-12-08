@@ -20,6 +20,9 @@ data class Photo(
     val durationMs: Long = 0L,
     /** DATE_MODIFIED in ms (0 if unknown). Used with [id] as a cache key for derived data. */
     val modifiedMillis: Long = 0L,
+    val bucketName: String = "",
+    /** Actual DATE_TAKEN, without a fallback to file timestamps. */
+    val takenMillis: Long = dateMillis,
 ) {
     val isVideo: Boolean
         get() = mimeType.startsWith("video/")

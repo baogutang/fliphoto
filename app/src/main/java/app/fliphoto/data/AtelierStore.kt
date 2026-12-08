@@ -8,6 +8,12 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.fliphoto.stats.CleanedItem
+import app.fliphoto.stats.CleanupHistoryKey
+import app.fliphoto.stats.accumulateHistory
+import app.fliphoto.stats.cleanupBatch
+import app.fliphoto.stats.decodeCleanupHistory
+import app.fliphoto.stats.encodeCleanupHistory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -28,6 +34,9 @@ class AtelierStore(context: Context) {
         private set
 
     var totalBytesCleaned by mutableLongStateOf(prefs.getLong("total_bytes_cleaned", 0L))
+        private set
+
+    internal var cleanupHistory by mutableStateOf(decodeCleanupHistory(prefs.getString(CleanupHistoryKey, null)))
         private set
 
     val favoriteIds = mutableStateMapOf<Long, Boolean>()
@@ -59,15 +68,17 @@ class AtelierStore(context: Context) {
         prefs.edit().putBoolean("haptics_enabled", hapticsEnabled).apply()
     }
 
-    fun recordCleanedBytes(bytes: Long, monthKey: String? = null) {
-        if (bytes > 0L) {
-            totalBytesCleaned += bytes
-            prefs.edit().putLong("total_bytes_cleaned", totalBytesCleaned).apply()
-        }
-        if (monthKey != null) {
-            cleanedMonths[monthKey] = true
-            persistCleanedMonths()
-        }
+    internal fun recordCleanup(photos: List<CleanedItem>, bytes: Long) {
+        if (photos.isEmpty()) return
+        val batch = cleanupBatch(photos)
+        cleanupHistory = accumulateHistory(cleanupHistory, batch)
+        totalBytesCleaned += bytes.coerceAtLeast(0L)
+        for (month in batch.keys) cleanedMonths["${month.year}-${month.monthValue}"] = true
+        prefs.edit()
+            .putLong("total_bytes_cleaned", totalBytesCleaned)
+            .putString(CleanupHistoryKey, encodeCleanupHistory(cleanupHistory))
+            .putString("cleaned_months_json", JSONArray(cleanedMonths.keys.toList()).toString())
+            .apply()
     }
 
     fun isMonthCleaned(year: Int, month: Int): Boolean = cleanedMonths["$year-$month"] == true
@@ -280,10 +291,5 @@ class AtelierStore(context: Context) {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) cleanedMonths[arr.getString(i)] = true
         }
-    }
-    private fun persistCleanedMonths() {
-        val arr = JSONArray()
-        cleanedMonths.keys.forEach { arr.put(it) }
-        prefs.edit().putString("cleaned_months_json", arr.toString()).apply()
     }
 }

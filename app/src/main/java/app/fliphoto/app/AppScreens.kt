@@ -21,13 +21,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import app.fliphoto.R
 import app.fliphoto.book.BookScreen
 import app.fliphoto.book.rememberBookState
+import app.fliphoto.cleanup.CleanupCategory
 import app.fliphoto.data.BookCollection
 import app.fliphoto.data.Photo
 import app.fliphoto.detail.PhotoDetailScreen
 import app.fliphoto.home.HomeWheelScreen
-import app.fliphoto.onboarding.EmptyLibraryScreen
+import app.fliphoto.media.SimilarGroup
 import app.fliphoto.photowheel.PhotoWheelRequest
 import app.fliphoto.photowheel.PhotoWheelScreen
 import app.fliphoto.picker.CoverPickerScreen
@@ -36,8 +38,10 @@ import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.PaperBackdrop
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.animateStageRotation
+import app.fliphoto.stats.TrashInfoPage
 import app.fliphoto.studio.YearbookStudioScreen
 import app.fliphoto.timeline.TimelineScreen
+import java.time.YearMonth
 import kotlinx.coroutines.launch
 
 @Composable
@@ -48,6 +52,9 @@ internal fun RouteContent(route: Route, app: AppState) {
         is Route.Wheel -> WheelRoute(route, app)
         Route.Timeline -> TimelineRoute(app)
         Route.Settings -> SettingsRoute(app)
+        Route.Cleanup -> CleanupRoute(app)
+        Route.CleanupRecord -> CleanupRecordRoute(app)
+        Route.TrashInfo -> TrashInfoPage { app.nav.pop() }
         is Route.Picker -> PickerRoute(route, app)
         Route.YearbookChoose -> YearbookChooser(app)
         is Route.Yearbook -> YearbookRoute(route, app)
@@ -70,7 +77,7 @@ private fun Gone(app: AppState) {
 @Composable
 private fun HomeRoute(app: AppState) {
     val shelf = app.shelf ?: return Waiting()
-    if (shelf.isEmpty()) return EmptyLibraryScreen()
+    if (shelf.isEmpty()) return EmptyCleanupHome(app)
     val flight = app.flight
     val nav = app.nav
     HomeWheelScreen(
@@ -84,7 +91,7 @@ private fun HomeRoute(app: AppState) {
         onPickCover = { book -> nav.push(Route.Picker(book.id)) },
         onOpenTimeline = { nav.push(Route.Timeline) },
         onOpenSettings = { nav.push(Route.Settings) },
-        onOpenCleanup = { nav.push(Route.Wheel(WheelScope.All)) },
+        onOpenCleanup = { nav.push(Route.Cleanup) },
     )
 }
 
@@ -100,7 +107,7 @@ private fun BookRoute(route: Route.Book, app: AppState) {
     // Held back for the first frames of the opening flight (see openBook).
     val opening = nav.transit
     if (opening != null && opening.over == route && !opening.overReady) return
-    val state = rememberBookState(book.id)
+    val state = rememberBookState(book.id, initialPage = route.initialPage.coerceIn(0, book.months.size))
     // Opening by flight: the page it will open to is known now, so it can be readied in flight.
     remember(state) {
         if (opening != null && opening.over == route && opening.opening && opening.motion == Motion.Flight) {
@@ -159,15 +166,36 @@ internal class WheelData(
     val startId: Long?,
     val title: String,
     val text: CurtainText,
-    val monthKey: String?,
+    val groups: List<SimilarGroup>? = null,
 )
 
 private val SoftWhite = Color(0xB3FFFFFF)
 
 internal fun wheelData(app: AppState, scope: WheelScope): WheelData? {
+    val category = scope.category
+    if (category != null) {
+        val similar = app.similarCleanup
+        val data = if (category == CleanupCategory.Similar) similar?.selection else app.cleanup?.selections?.get(category)
+        data ?: return null
+        val title = app.context.getString(category.title)
+        val groups = when (category) {
+            CleanupCategory.Similar -> similar?.groups
+            CleanupCategory.All -> similar?.groups?.takeIf { app.similarSource === data.items }
+            else -> null
+        }
+        val count = app.context.getString(R.string.cleanup_item_count, data.items.size)
+        return WheelData(data.items, null, title, CurtainText(title, false, count, SoftWhite), groups)
+    }
+    if (scope.bookId == null && scope.year != null && scope.month != null && scope.month in 1..12) {
+        val catalog = app.cleanup ?: return null
+        val month = scope.month
+        val items = catalog.months[YearMonth.of(scope.year, month)].orEmpty()
+        val title = app.context.getString(R.string.cleanup_month_title, scope.year, month)
+        return WheelData(items, null, title, CurtainText(scope.year.toString(), true, title, Stage.monthColor(month)))
+    }
     if (scope.bookId == null) {
         val all = app.library.items
-        return WheelData(all, null, "全部", CurtainText("全部照片", false, "${all.size} 项", SoftWhite), null)
+        return WheelData(all, null, "全部", CurtainText("全部照片", false, "${all.size} 项", SoftWhite))
     }
     val book: BookCollection = app.book(scope.bookId) ?: return null
     if (scope.month != null) {
@@ -182,7 +210,6 @@ internal fun wheelData(app: AppState, scope: WheelScope): WheelData? {
             startId = start,
             title = monthName,
             text = CurtainText(m.year.toString(), true, line, Stage.monthColor(m.month)),
-            monthKey = "${m.year}-${m.month}",
         )
     }
     val year = book.year
@@ -195,7 +222,6 @@ internal fun wheelData(app: AppState, scope: WheelScope): WheelData? {
         } else {
             CurtainText(book.title, false, "${book.photos.size} 项", SoftWhite)
         },
-        monthKey = null,
     )
 }
 
@@ -205,7 +231,9 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
     val curtain = app.curtain
     val items = app.library.items
     val shelf = app.shelf
-    val data = remember(route.scope, items, shelf) { wheelData(app, route.scope) }
+    val catalog = app.cleanup
+    val similar = app.similarCleanup
+    val data = remember(route.scope, items, shelf, catalog, similar) { wheelData(app, route.scope) }
     val rotation = animateStageRotation(LocalStageOrientation.current)
     // Shown without its opening (restored after the process was gone): curtain up, wheel in.
     LaunchedEffect(Unit) {
@@ -221,11 +249,11 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
         CurtainLayer(curtain, rotation)
         if (curtain.gateOpen) {
             if (data == null) {
-                if (shelf != null) LaunchedEffect(Unit) { nav.pop() }
+                if (shelf != null && route.scope.bookId != null) LaunchedEffect(Unit) { nav.pop() }
                 return@Box
             }
-            val request = remember(data.items, data.startId, data.title) {
-                PhotoWheelRequest(data.items, data.startId, data.title)
+            val request = remember(data.items, data.startId, data.title, data.groups) {
+                PhotoWheelRequest(data.items, data.startId, data.title, data.groups)
             }
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = curtain.wheelAlpha() }) {
                 PhotoWheelScreen(
@@ -236,7 +264,7 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
                     deleteQueue = app.deleteQueue,
                     similar = app.similar,
                     onBack = { nav.pop() },
-                    onCommitDeletes = { app.commitDeletes(data.monthKey) },
+                    onCommitDeletes = app::commitDeletes,
                 )
             }
         }
@@ -315,6 +343,8 @@ private fun SettingsRoute(app: AppState) {
         onBack = { app.nav.pop() },
         onOpenYearbook = { app.nav.push(Route.YearbookChoose) },
         photos = items,
+        onOpenCleanupRecord = { app.nav.push(Route.CleanupRecord) },
+        onOpenTrashInfo = { app.nav.push(Route.TrashInfo) },
     )
 }
 

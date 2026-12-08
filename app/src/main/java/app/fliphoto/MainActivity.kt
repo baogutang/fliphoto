@@ -1,20 +1,27 @@
 package app.fliphoto
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.fliphoto.app.FliPhotoApp
 import app.fliphoto.app.preferHighRefreshRate
 import app.fliphoto.data.FastImageLoader
+import app.fliphoto.widget.MemoryLaunch
 
 /**
  * The only activity. Locked to portrait in the manifest: screens that work in landscape turn their
  * own content (see `stage/StageOrientation.kt`), so nothing is torn down when the phone turns.
  */
 class MainActivity : ComponentActivity() {
+    private var memoryLaunch by mutableStateOf<MemoryLaunch?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FastImageLoader.ensureInstalled(this)
@@ -24,6 +31,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         preferHighRefreshRate(this)
-        setContent { FliPhotoApp() }
+        if (savedInstanceState == null) memoryLaunch = MemoryLaunch.from(intent)
+        setContent { FliPhotoApp(memoryLaunch = memoryLaunch) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        memoryLaunch = MemoryLaunch.from(intent)
     }
 }

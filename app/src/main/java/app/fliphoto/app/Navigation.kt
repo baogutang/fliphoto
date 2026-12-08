@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.fliphoto.cleanup.CleanupCategory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -27,8 +28,8 @@ sealed interface Route {
         override val key: String get() = "home"
     }
 
-    data class Book(val bookId: String) : Route {
-        override val key: String get() = "book|$bookId"
+    data class Book(val bookId: String, val initialPage: Int = 0) : Route {
+        override val key: String get() = if (initialPage > 0) "book|$bookId|$initialPage" else "book|$bookId"
     }
 
     data class Wheel(val scope: WheelScope) : Route {
@@ -41,6 +42,18 @@ sealed interface Route {
 
     data object Settings : Route {
         override val key: String get() = "settings"
+    }
+
+    data object Cleanup : Route {
+        override val key: String get() = "cleanup"
+    }
+
+    data object CleanupRecord : Route {
+        override val key: String get() = "cleanupRecord"
+    }
+
+    data object TrashInfo : Route {
+        override val key: String get() = "trashInfo"
     }
 
     data class Picker(val bookId: String) : Route {
@@ -61,10 +74,13 @@ sealed interface Route {
             val rest = key.substringAfter('|', "")
             return when (head) {
                 "home" -> Home
-                "book" -> Book(rest)
+                "book" -> Book(rest.substringBefore('|'), rest.substringAfter('|', "").toIntOrNull() ?: 0)
                 "wheel" -> WheelScope.decode(rest)?.let { Wheel(it) }
                 "timeline" -> Timeline
                 "settings" -> Settings
+                "cleanup" -> Cleanup
+                "cleanupRecord" -> CleanupRecord
+                "trashInfo" -> TrashInfo
                 "picker" -> Picker(rest)
                 "yearbookChoose" -> YearbookChoose
                 "yearbook" -> Yearbook(rest)
@@ -78,15 +94,21 @@ sealed interface Route {
  * What the photo wheel shows. [bookId] null: the whole library. [month] null: the whole book.
  * [day] set: opened from that day of the calendar, starting on its first photo.
  */
-data class WheelScope(val bookId: String?, val year: Int?, val month: Int?, val day: Int?) {
-    fun encode(): String = listOf(bookId ?: "-", year ?: "-", month ?: "-", day ?: "-").joinToString("~")
+data class WheelScope(
+    val bookId: String?, val year: Int?, val month: Int?, val day: Int?, val category: CleanupCategory? = null,
+) {
+    fun encode(): String = listOf(bookId ?: "-", year ?: "-", month ?: "-", day ?: "-", category?.name ?: "-")
+        .joinToString("~")
 
     companion object {
         fun decode(s: String): WheelScope? {
             val p = s.split('~')
-            if (p.size != 4) return null
-            fun str(i: Int) = p[i].takeIf { it != "-" }
-            return WheelScope(str(0), str(1)?.toIntOrNull(), str(2)?.toIntOrNull(), str(3)?.toIntOrNull())
+            if (p.size !in 4..5) return null
+            fun str(i: Int) = p.getOrNull(i)?.takeIf { it != "-" }
+            return WheelScope(
+                str(0), str(1)?.toIntOrNull(), str(2)?.toIntOrNull(), str(3)?.toIntOrNull(),
+                CleanupCategory.entries.firstOrNull { it.name == str(4) },
+            )
         }
 
         val All = WheelScope(null, null, null, null)
