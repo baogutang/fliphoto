@@ -1,5 +1,7 @@
 #if canImport(UIKit)
 import FPCore
+import os
+import UIKit
 import FPMedia
 import FPSensory
 import FPStage
@@ -18,7 +20,6 @@ import SwiftUI
 ///
 /// Sounds and haptics of page turns are the engine's own (REPORT-B §声音和触感); callers never play them.
 ///
-/// **Placeholder**: part B replaces the body with the UIKit flip engine; the signature is final.
 public struct BookScreen: View {
     let book: BookCollection
     let bookIndexHint: Int
@@ -58,110 +59,149 @@ public struct BookScreen: View {
         self.onSpreadPlaced = onSpreadPlaced
     }
 
-    private var month: MonthSpread? {
-        state.currentPage > 0 && state.currentPage <= book.months.count ? book.months[state.currentPage - 1] : nil
-    }
-
-    public var body: some View {
-        StageLayoutReader { layout in
-            ZStack {
-                PaperBackdrop()
-                    .ignoresSafeArea()
-                placeholderSpread(layout)
-                chrome
-            }
-        }
-        .stageAtmosphere(Stage.paper)
-        .onAppear { state.pageCount = book.months.count + 1 }
-    }
+    @Environment(\.stageOrientation) private var orientation
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.locale) private var locale
+    @Environment(\.bookFrames) private var frames
+    @ScaledMetric(relativeTo: .body) private var textScale = 1.0
+    @State private var controls = BookControls()
+    @State private var date = Date()
 
     private var title: String {
         book.isYearBook ? String(localized: "我的 \(book.coverTitle())", bundle: .module) : book.title
     }
 
-    private func placeholderSpread(_ layout: StageLayout) -> some View {
-        let w = layout.u(0.84), h = layout.u(0.63)
-        let config = store.coverConfig(for: book.id, indexHint: bookIndexHint)
-        return VStack(spacing: layout.u(0.04)) {
-            Text(title).stageText(StageType.title(size: layout.u(0.05)))
+    public var body: some View {
+        let _ = logBody()
+        let content = BookContent(book: book, config: store.coverConfig(for: book.id, indexHint: bookIndexHint),
+                                  dayCovers: store.dayCovers)
+        StageLayoutReader { layout in
+            let metrics = BookLayout(stage: layout)
             ZStack {
-                RoundedRectangle(cornerRadius: layout.u(0.04))
-                    .fill(month == nil ? Stage.spine(config.spineColor).color : Stage.pageFront.color)
-                if let month {
-                    monthGrid(month, width: w, height: h)
-                } else {
-                    Text(book.coverTitle(config)).stageText(StageType.numeral(size: layout.u(0.17)), color: StageColor(argb: 0xFFFF_FFFF))
-                }
-            }
-            .frame(width: w, height: h)
-            .background(GeometryReader { proxy in
-                Color.clear.onAppear { onSpreadPlaced(proxy.frame(in: .global)) }
-            })
-            .gesture(DragGesture(minimumDistance: 20).onEnded { value in
-                let next = state.currentPage + (value.translation.width < 0 ? 1 : -1)
-                Task { await state.flipTo(next) }
-            })
-        }
-    }
-
-    private func monthGrid(_ month: MonthSpread, width: CGFloat, height: CGFloat) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
-        let lead = month.firstWeekdayMondayBased
-        return VStack(spacing: 4) {
-            Text(month.title).stageText(StageType.title(size: height * 0.09), color: Stage.monthColor(month.month))
-            LazyVGrid(columns: columns, spacing: 0) {
-                ForEach(0..<(lead + month.daysInMonth), id: \.self) { cell in
-                    let day = cell - lead + 1
-                    if day < 1 {
-                        Color.clear.frame(height: height * 0.11)
-                    } else {
-                        DayCell(day: day, hasPhotos: !month.photos(on: day).isEmpty, height: height * 0.11) { rect in
-                            onOpenDay(month, day, rect)
-                        }
-                    }
-                }
+                PaperBackdrop()
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+                BookSurface(state: state, thumbnails: thumbnails, sensory: sensory, controls: controls,
+                            configuration: BookEngineView.Configuration(
+                                content: content, layout: metrics, orientation: orientation, displayScale: displayScale,
+                                textScale: min(textScale, 1.45), reduced: reduced, locale: locale,
+                                today: PhotoCalendar.current.calendar.dateComponents([.year, .month, .day], from: date),
+                                title: title, frames: frames),
+                            openDay: onOpenDay, placed: onSpreadPlaced)
+                    .id(state.bookID)
+                BookChrome(content: content, controls: controls, layout: metrics, orientation: orientation,
+                           onBack: onBack, onOpenAllPhotos: onOpenAllPhotos, onCleanMonth: onCleanMonth)
             }
         }
-        .padding(8)
+        .stageAtmosphere(Stage.paper)
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in date = Date() }
     }
 
-    private var chrome: some View {
+    private func logBody() {
+        if frames { Self.log.info("BookScreen.body") }
+    }
+
+    private static let log = Logger(subsystem: "app.fliphoto", category: "book")
+}
+
+@MainActor @Observable
+private final class BookControls {
+    @ObservationIgnored weak var engine: BookEngineView?
+    var page = 0
+    var playing = false
+}
+
+private struct BookSurface: UIViewRepresentable {
+    let state: BookState
+    let thumbnails: ThumbnailLoader
+    let sensory: Sensory
+    let controls: BookControls
+    let configuration: BookEngineView.Configuration
+    let openDay: (MonthSpread, Int, CGRect) -> Void
+    let placed: (CGRect) -> Void
+
+    func makeUIView(context: Context) -> BookEngineView {
+        let view = BookEngineView(state: state, thumbnails: thumbnails, sensory: sensory)
+        controls.engine = view
+        return view
+    }
+
+    func updateUIView(_ view: BookEngineView, context: Context) {
+        view.update(configuration, callbacks: BookEngineView.Callbacks(openDay: openDay, placed: placed,
+            settled: { if controls.page != $0 { controls.page = $0 } },
+            playing: { if controls.playing != $0 { controls.playing = $0 } }))
+    }
+
+    static func dismantleUIView(_ view: BookEngineView, coordinator: ()) { view.detach() }
+}
+
+private struct BookChrome: View {
+    let content: BookContent
+    let controls: BookControls
+    let layout: BookLayout
+    let orientation: StageOrientation
+    let onBack: () -> Void
+    let onOpenAllPhotos: () -> Void
+    let onCleanMonth: (MonthSpread?) -> Void
+
+    var body: some View {
+        let safe = layout.stage.safeArea
+        let margin = layout.chromeInset
+        let month = content.month(at: controls.page)
+        let capsuleWidth = layout.chromePillWidth
+        // Preserve the control centers across phone orientation changes and reserve the pill's
+        // rotated footprint above the home indicator.
+        let bottomReserve = (capsuleWidth - stageMinimumHitTarget) / 2
         VStack {
             HStack {
-                StageIconButton(systemImage: "chevron.left", label: Text("返回", bundle: .module), action: onBack)
+                StageIconButton(systemImage: "chevron.left", label: Text("返回", bundle: .module),
+                                iconRotation: orientation.contentAngle) {
+                    controls.engine?.stopAutoplay()
+                    onBack()
+                }
                 Spacer()
-                StageIconButton(systemImage: "square.grid.2x2", label: Text("全部照片", bundle: .module), action: onOpenAllPhotos)
-            }
-            Spacer()
-            HStack(spacing: 12) {
-                StageIconButton(systemImage: "play.fill", label: Text("自动翻页", bundle: .module)) {}
-                StagePill(Text(month.map { String(localized: "清理\($0.title)", bundle: .module) } ?? String(localized: "清理相册", bundle: .module))) {
-                    onCleanMonth(month)
+                StageIconButton(systemImage: "photo.on.rectangle.angled", label: Text("全部照片", bundle: .module),
+                                iconRotation: orientation.contentAngle) {
+                    controls.engine?.stopAutoplay()
+                    onOpenAllPhotos()
                 }
             }
+            Spacer()
+            HStack(spacing: max(8, margin * 0.75)) {
+                StageIconButton(systemImage: controls.playing ? "pause.fill" : "play.fill", label: playLabel,
+                                iconRotation: orientation.contentAngle) {
+                    controls.engine?.toggleAutoplay()
+                }
+                .disabled(content.book.months.isEmpty)
+                StagePill(cleanLabel(month), systemImage: "sparkles") {
+                    controls.engine?.stopAutoplay()
+                    onCleanMonth(month)
+                }
+                .frame(width: capsuleWidth)
+                .rotationEffect(orientation.contentAngle)
+            }
+            .padding(.bottom, layout.stage.sizeClass == .phone && !layout.stage.isLandscapeWindow ? bottomReserve : 0)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.top, safe.top + margin * 0.55)
+        .padding(.bottom, safe.bottom + margin)
+        .padding(.leading, safe.left + margin)
+        .padding(.trailing, safe.right + margin)
+    }
+
+    private var playLabel: Text {
+        if controls.playing { Text("停止自动翻页", bundle: .module) }
+        else { Text("自动翻页", bundle: .module) }
+    }
+
+    private func cleanLabel(_ month: MonthSpread?) -> Text {
+        if let month { Text("清理\(month.title)", bundle: .module) }
+        else { Text("清理相册", bundle: .module) }
     }
 }
 
-private struct DayCell: View {
-    let day: Int
-    let hasPhotos: Bool
-    let height: CGFloat
-    let action: (CGRect) -> Void
-    @State private var frame: CGRect = .zero
-
-    var body: some View {
-        Text("\(day)")
-            .font(.system(size: height * 0.4, weight: hasPhotos ? .bold : .regular))
-            .foregroundStyle(hasPhotos ? Stage.pageInk.color : Stage.pageInk.withAlpha(0.35).color)
-            .frame(maxWidth: .infinity, minHeight: height)
-            .background(hasPhotos ? Stage.favorite.withAlpha(0.18).color : .clear)
-            .background(GeometryReader { proxy in
-                Color.clear.onAppear { frame = proxy.frame(in: .global) }
-            })
-            .onTapGesture { if hasPhotos { action(frame) } }
-    }
+extension EnvironmentValues {
+    @Entry var bookFrames = false
 }
 #endif

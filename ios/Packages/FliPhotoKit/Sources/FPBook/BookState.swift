@@ -29,11 +29,9 @@ public final class BookState {
     /// book has come to rest. A touch during the flip hands control to the finger and returns early.
     public func flipTo(_ page: Int) async {
         let target = clamp(page)
-        guard target != currentPage else { return }
         if let engine {
             await engine.flip(to: target)
-        } else {
-            // No engine on screen: jump.
+        } else if target != currentPage {
             currentPage = target
         }
     }
