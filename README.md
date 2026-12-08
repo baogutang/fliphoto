@@ -14,16 +14,15 @@ FliPhoto 是一个只在手机本地运行的 Android 相册。它把每一年�
 - **照片详情**：放大看图、播放视频。
 - **时间轴**：按月列出全部照片。
 - **清理**：首页和书里都能按范围（全部、某个月）进入转盘清理。转盘会标出几张相似的照片，并给其中最清楚的一张加星。
-- **贴纸工坊**：把照片里的主体抠出来，存成透明 PNG。
 - **年历海报和视频**：把一本书做成海报或一段视频，存进相册。
 
 ## 隐私
 
-- 应用**没有网络权限**（见 `app/src/main/AndroidManifest.xml`），不联网、不上传，没有账号、广告和统计。
-- 抠图和相似照片识别用的模型打包在应用里，在手机上运行。
+- 应用**没有任何网络权限**（见 `app/src/main/AndroidManifest.xml`；连依赖库带进来的 `ACCESS_NETWORK_STATE` 也去掉了），不联网、不上传，没有账号、广告和统计。
+- 相似照片在手机上直接比较（缩略图的明暗布局和颜色），不用模型。
 - 只申请读取照片和视频的权限；Android 14 上只授权部分照片也可以用。
 - 删除照片一定经过系统的确认框，照片进系统回收站，不会被直接抹掉。
-- 应用自己存在手机上的只有：设置、封面选择和自建的书（SharedPreferences），相似照片的特征缓存（应用私有目录），导出视频时的临时文件。导出的贴纸、海报、视频存在相册的 `Pictures/FliPhoto`、`Movies/FliPhoto` 里。
+- 应用自己存在手机上的只有：设置、封面选择和自建的书（SharedPreferences），相似照片的特征缓存（应用私有目录），导出视频时的临时文件。导出的海报、视频存在相册的 `Pictures/FliPhoto`、`Movies/FliPhoto` 里。
 
 ## 构建
 
@@ -37,6 +36,8 @@ FliPhoto 是一个只在手机本地运行的 Android 相册。它把每一年�
 ```
 
 产物在 `app/build/outputs/apk/debug/app-debug.apk`。Gradle 由 Wrapper 自动下载（8.11.1），本机不需要另装。
+
+发布包用 `./gradlew :app:assembleRelease`（APK）或 `:app:bundleRelease`（AAB）：R8 压缩混淆、去掉没用到的资源；工程里没有发布签名，产物是未签名的，需要自己配签名。`perf` 构建类型是同样的发布代码、用本机 debug 签名，可以直接装到手机上量性能（`./gradlew :app:assemblePerf`，或 `FP_VARIANT=perf scripts/dev/fp ...`）。
 
 ## 安装
 
@@ -63,19 +64,19 @@ app/src/main/java/app/fliphoto/
   picker/       封面和书脊颜色选择、选照片网格
   settings/     设置、新建书
   onboarding/   权限说明页
-  studio/       贴纸工坊、年历海报和视频
+  studio/       年历海报和视频
   media/        相册读取、删除队列、相似照片索引
-  data/         数据模型、设置存储、图片加载、本地模型
+  data/         数据模型、设置存储、图片加载
   export/       视频编码、存入相册
   sensory/      翻页声音和触感
   stage/        视觉规范（颜色、字体、背景、纹理）
 app/src/debug/java/app/fliphoto/lab/   调试用的单页入口（只在 debug 包里）
-app/src/main/assets/models/            本地运行的模型
 app/src/main/res/                      字体、声音、图标、纹理
 branding/icon/                         图标原件（Android、iOS、macOS）
 scripts/dev/                           开发脚本：构建和真机调试（fp）、音效生成
+scripts/assets/                        素材生成脚本（背景音乐 make_bgm.py）
 DESIGN.md                              设计规范
-THIRD_PARTY.md                         第三方字体、声音、模型和依赖的许可证
+THIRD_PARTY.md                         第三方字体、声音和依赖的许可证，自有素材的来历
 ```
 
 ## 开发脚本
@@ -86,4 +87,4 @@ THIRD_PARTY.md                         第三方字体、声音、模型和依�
 
 FliPhoto 以 GNU General Public License v3.0（GPL-3.0）发布，全文见 [LICENSE](LICENSE)。
 
-字体、音效、模型和依赖库的来源与许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+字体、音效、贴图和依赖库的来源与许可证见 [THIRD_PARTY.md](THIRD_PARTY.md)。

@@ -28,6 +28,9 @@ import app.fliphoto.sensory.HapticEngine
 import app.fliphoto.stage.StageOrientation
 import app.fliphoto.wheel.WheelItemPose
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntSize
+import app.fliphoto.book.bookSpreadBounds
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +72,16 @@ class AppState(
 
     var orientation: StageOrientation = StageOrientation.Portrait
         internal set
+
+    /** Size of the root the screens fill (px); set by the route host. */
+    internal var rootSize: IntSize = IntSize.Zero
+
+    /** Where the open book's spread sits (root coordinates) in the current orientation. */
+    internal fun spreadBounds(): Rect? {
+        val s = rootSize
+        if (s.width <= 0 || s.height <= 0) return null
+        return bookSpreadBounds(s.width.toFloat(), s.height.toFloat(), orientation.contentRotation)
+    }
 
     /** Book states of the books on the stack (registered by the book screen). */
     internal val bookStates = HashMap<String, BookState>()
@@ -138,8 +151,9 @@ class AppState(
         autoOpenTouched = false
         val page = autoOpenPage(book)
         if (page <= 0) return
+        // Straight from the landing into the opening: no pause in between (its spreads were
+        // recorded during the flight, see BookState.openTarget).
         autoOpen = scope.launch {
-            delay(AUTO_OPEN_PAUSE_MS)
             if (autoOpenTouched) return@launch
             bookStates[book.id]?.flipTo(page)
         }
@@ -157,7 +171,6 @@ class AppState(
     }
 
     companion object {
-        const val AUTO_OPEN_PAUSE_MS = 200L
 
         /** Page the cover opens on: this year's book at this month, any other book at its first month. */
         fun autoOpenPage(book: BookCollection, now: Calendar = Calendar.getInstance()): Int {
@@ -217,9 +230,7 @@ fun openAppSettings(context: Context) {
  */
 fun preferHighRefreshRate(activity: Activity) {
     runCatching {
-        val display: Display = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else null)
-            ?: @Suppress("DEPRECATION") activity.windowManager.defaultDisplay
-            ?: return
+        val display: Display = activity.display ?: return
         val current = display.mode
         val best = display.supportedModes
             .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }

@@ -27,11 +27,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -52,6 +59,7 @@ import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.StageOrientation
 import app.fliphoto.stage.rememberStageOrientation
 import app.fliphoto.detail.VideoPlayerPool
+import app.fliphoto.timeline.TimelineModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -127,6 +135,8 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
         if (!loaded) return@LaunchedEffect
         val next = withContext(Dispatchers.Default) { PhotoRepository.buildBookShelf(items, favorites, custom) }
         app.shelf = next
+        // Ready before the timeline is first opened (its first frame would build it otherwise).
+        withContext(Dispatchers.Default) { TimelineModel.of(items) }
     }
 
     // Deletes are committed here, at the root: the wheel asks and leaves at once.
@@ -177,28 +187,33 @@ private suspend fun runTransit(app: AppState, t: Transit) {
 
 private suspend fun awaitFrames(n: Int) = repeat(n) { withFrameNanos { } }
 
+/**
+ * The book leaves the wheel on the first frame after the tap: where the open spread will land is
+ * known from the screen size alone, so nothing waits for the book screen. That screen composes a
+ * couple of frames later (its first frame is the heavy one), while the closed book is just setting
+ * off and long before the open cover fades in over it.
+ */
 private suspend fun openBook(app: AppState, t: Transit) {
     val flight = app.flight
     val id = (t.over as Route.Book).bookId
-    val book = app.book(id) ?: return
-    val index = app.bookIndex(id)
-    flight.progress.snapTo(0f)
-    flight.spreadBounds = null
-    // The book screen composes invisibly under the home screen; wait until it has been laid out
-    // and drawn once (its cover spread recorded) so the flight never waits on it mid-air.
-    var waited = 0
-    while (flight.spreadBounds == null && waited++ < 90) awaitFrames(1)
-    awaitFrames(2)
+    val book = app.book(id)
     val pose = app.home.bookPoseInRoot(app.shelf.orEmpty(), id)
-    val spread = flight.spreadBounds
-    if (pose == null || spread == null) {
+    val spread = app.spreadBounds()
+    if (book == null || pose == null || spread == null) {
+        t.overReady = true
         flight.progress.snapTo(1f)
         return
     }
+    flight.progress.snapTo(0f)
     app.rememberHomePose(id, pose)
-    flight.begin(book, index, pose, spread, app.orientation)
-    awaitFrames(1)
-    flight.fly(1f) { app.haptics.bookThud() }
+    flight.begin(book, app.bookIndex(id), pose, spread, app.orientation)
+    coroutineScope {
+        launch {
+            awaitFrames(3)
+            t.overReady = true
+        }
+        flight.fly(1f) { app.haptics.bookThud() }
+    }
     flight.end()
     app.startAutoOpen(book)
 }
@@ -211,12 +226,22 @@ private suspend fun closeBook(app: AppState, t: Transit) {
         // Back from the open book: close it on the page engine first, then fly home.
         t.underShown = false
         val state = app.bookStates[id]
-        if (state != null && state.currentPage != 0) state.flipTo(0)
+        if (state != null && state.currentPage != 0) {
+            if (PerfTrace.ENABLED) {
+                coroutineScope {
+                    val watch = launch { snapshotFlow { state.tick }.drop(1).first(); PerfTrace.moved("close riffle") }
+                    state.flipTo(0)
+                    watch.cancel()
+                }
+            } else {
+                state.flipTo(0)
+            }
+        }
         t.underShown = true
         awaitFrames(1)
         val book = app.book(id)
         val pose = app.homePoseAtRest(id)
-        val spread = flight.spreadBounds
+        val spread = app.spreadBounds()
         if (book == null || pose == null || spread == null) {
             flight.progress.snapTo(0f)
             return
@@ -253,7 +278,12 @@ private fun RouteHost(app: AppState) {
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onSizeChanged { app.rootSize = it }
+            .then(if (PerfTrace.ENABLED) Modifier.pointerInput(Unit) { traceTaps() } else Modifier),
+    ) {
         for (route in composed) {
             key(route.key) {
                 val role = when {
@@ -275,11 +305,21 @@ private fun RouteHost(app: AppState) {
     }
 }
 
+/**
+ * One screen of the stack. A screen that does not show is still placed, invisible and out of the
+ * window: taking it out of the drawing would make the render thread drop its display lists and
+ * cached layers (the home wheel keeps every book in one), and the frame that shows it again would
+ * have to rebuild them all (20–30 ms on the GPU). Out of the window it gets no touches; its
+ * semantics are cleared so accessibility and UI dumps see only the screens that show.
+ */
 @Composable
 private fun RouteFrame(role: Role, t: Transit?, content: @Composable () -> Unit) {
+    val mayHide = role == Role.Hidden || role == Role.Under
+    val hiddenNow = role == Role.Hidden || (role == Role.Under && t?.underShown == false)
     Box(
         Modifier
             .fillMaxSize()
+            .then(if (hiddenNow) Modifier.clearAndSetSemantics { } else Modifier)
             .layout { measurable, constraints ->
                 val p = measurable.measure(constraints)
                 layout(p.width, p.height) {
@@ -288,20 +328,38 @@ private fun RouteFrame(role: Role, t: Transit?, content: @Composable () -> Unit)
                         Role.Under -> t?.underShown != false
                         Role.Hidden -> false
                     }
-                    if (shown) {
-                        if (t != null && t.motion == Motion.Push && (role == Role.Over || role == Role.Under)) {
+                    if (!shown) {
+                        if (mayHide) {
                             p.placeWithLayer(0, 0) {
-                                val v = t.push.value
-                                translationX = if (role == Role.Over) (1f - v) * size.width else -0.22f * v * size.width
+                                alpha = 0f
+                                translationX = 4f * size.width
                             }
-                        } else {
-                            p.place(0, 0)
                         }
+                    } else if (t != null && t.motion == Motion.Push && (role == Role.Over || role == Role.Under)) {
+                        p.placeWithLayer(0, 0) {
+                            val v = t.push.value
+                            if (v > 0.002f && v < 0.998f) PerfTrace.moved("push")
+                            translationX = if (role == Role.Over) (1f - v) * size.width else -0.22f * v * size.width
+                        }
+                    } else {
+                        p.placeWithLayer(0, 0) { }
                     }
                 }
             },
     ) {
         content()
+    }
+}
+
+/** Perf trace only: notes when a finger leaves the screen; consumes nothing. */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.traceTaps() {
+    awaitPointerEventScope {
+        while (true) {
+            val e = awaitPointerEvent(PointerEventPass.Initial)
+            if (e.type == androidx.compose.ui.input.pointer.PointerEventType.Release) {
+                e.changes.firstOrNull()?.let { PerfTrace.up(it.uptimeMillis) }
+            }
+        }
     }
 }
 

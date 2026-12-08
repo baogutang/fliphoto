@@ -14,13 +14,12 @@ import java.io.File
 
 /**
  * 100% local persistence for book covers, jewel spine colors, custom flipbooks,
- * day covers, month notes, cleaned month stamps, favorites, and AI stickers.
+ * day covers, month notes, cleaned month stamps and favorites.
  */
 class AtelierStore(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("fliphoto_atelier_v3", Context.MODE_PRIVATE)
-    val stickersDir: File = File(context.applicationContext.filesDir, "stickers").apply { mkdirs() }
 
     var soundEnabled by mutableStateOf(prefs.getBoolean("sound_enabled", true))
         private set
@@ -36,7 +35,6 @@ class AtelierStore(context: Context) {
     val dayCovers = mutableStateMapOf<String, Long>()
     val monthNotes = mutableStateMapOf<String, String>()
     val cleanedMonths = mutableStateMapOf<String, Boolean>()
-    val stickersByPage = mutableStateMapOf<String, List<PlacedSticker>>()
     val customBooks = mutableStateListOf<CustomBookRecord>()
 
     init {
@@ -45,8 +43,10 @@ class AtelierStore(context: Context) {
         loadDayCovers()
         loadMonthNotes()
         loadCleanedMonths()
-        loadStickers()
         loadCustomBooks()
+        // Left behind by the sticker lab of earlier versions (app-private, not the user's album).
+        if (prefs.contains("stickers_json")) prefs.edit().remove("stickers_json").apply()
+        File(context.applicationContext.filesDir, "stickers").let { if (it.exists()) it.deleteRecursively() }
     }
 
     fun toggleSound() {
@@ -151,21 +151,6 @@ class AtelierStore(context: Context) {
         val key = monthNoteKey(year, month)
         if (note.isBlank()) monthNotes.remove(key) else monthNotes[key] = note.trim()
         persistMonthNotes()
-    }
-
-    fun stickersFor(pageKey: String): List<PlacedSticker> = stickersByPage[pageKey].orEmpty()
-    fun addSticker(sticker: PlacedSticker) {
-        stickersByPage[sticker.pageKey] = stickersByPage[sticker.pageKey].orEmpty() + sticker
-        persistStickers()
-    }
-    fun updateSticker(sticker: PlacedSticker) {
-        stickersByPage[sticker.pageKey] = stickersByPage[sticker.pageKey].orEmpty()
-            .map { if (it.id == sticker.id) sticker else it }
-        persistStickers()
-    }
-    fun removeSticker(pageKey: String, stickerId: String) {
-        stickersByPage[pageKey] = stickersByPage[pageKey].orEmpty().filterNot { it.id == stickerId }
-        persistStickers()
     }
 
     private fun loadFavorites() {
@@ -300,48 +285,5 @@ class AtelierStore(context: Context) {
         val arr = JSONArray()
         cleanedMonths.keys.forEach { arr.put(it) }
         prefs.edit().putString("cleaned_months_json", arr.toString()).apply()
-    }
-
-    private fun loadStickers() {
-        val raw = prefs.getString("stickers_json", null) ?: return
-        runCatching {
-            val arr = JSONArray(raw)
-            val grouped = mutableMapOf<String, MutableList<PlacedSticker>>()
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val path = o.getString("filePath")
-                if (!File(path).exists()) continue
-                val item = PlacedSticker(
-                    id = o.getString("id"),
-                    pageKey = o.getString("pageKey"),
-                    filePath = path,
-                    xFrac = o.optDouble("x", 0.72).toFloat(),
-                    yFrac = o.optDouble("y", 0.28).toFloat(),
-                    scale = o.optDouble("scale", 1.0).toFloat(),
-                    rotationDeg = o.optDouble("rot", -6.0).toFloat(),
-                )
-                grouped.getOrPut(item.pageKey) { mutableListOf() }.add(item)
-            }
-            grouped.forEach { (k, v) -> stickersByPage[k] = v }
-        }
-    }
-    private fun persistStickers() {
-        val arr = JSONArray()
-        for ((_, list) in stickersByPage) {
-            for (s in list) {
-                arr.put(
-                    JSONObject().apply {
-                        put("id", s.id)
-                        put("pageKey", s.pageKey)
-                        put("filePath", s.filePath)
-                        put("x", s.xFrac.toDouble())
-                        put("y", s.yFrac.toDouble())
-                        put("scale", s.scale.toDouble())
-                        put("rot", s.rotationDeg.toDouble())
-                    },
-                )
-            }
-        }
-        prefs.edit().putString("stickers_json", arr.toString()).apply()
     }
 }

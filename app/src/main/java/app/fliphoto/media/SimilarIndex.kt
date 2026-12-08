@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AColor
-import android.os.Build
 import android.util.Size
 import androidx.compose.runtime.Immutable
 import app.fliphoto.data.Photo
@@ -15,8 +14,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.tensorflow.lite.DataType
-import org.tensorflow.lite.Interpreter
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -24,9 +21,6 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.nio.channels.FileChannel
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -39,10 +33,12 @@ data class SimilarGroup(val ids: List<Long>, val bestId: Long)
 /**
  * Groups visually similar photos, close in time.
  *
- * Built on the same MobileNetV3 embedder and Laplacian sharpness measure as
- * `SmartEngines.analyzeCleanup`, but re-implemented here (those functions are private there) with two
- * differences: only photos taken within [WindowMs] of each other are compared (near-linear instead of
- * quadratic), and the vectors are cached on disk keyed by photo id + modified time. Videos are ignored.
+ * Each photo gets a small signature from a 16x16 thumbnail: its mean-centred luma (the layout of the
+ * picture) and a 64-bin colour histogram, weighted equally, so the cosine of two signatures is the
+ * average of their luma correlation and their colour similarity. No model is involved. Only photos
+ * taken within [WindowMs] of each other are compared (near-linear instead of quadratic), the sharpest
+ * of a group (Laplacian deviation, plus a little for resolution) is the one to keep, and the
+ * signatures are cached on disk keyed by photo id + modified time. Videos are ignored.
  */
 class SimilarIndex(context: Context) {
 
@@ -51,8 +47,6 @@ class SimilarIndex(context: Context) {
     private val groupById = ConcurrentHashMap<Long, SimilarGroup>()
     private val cache = HashMap<Long, Entry>()
     private var cacheLoaded = false
-    private var interpreter: Interpreter? = null
-    private var interpreterTried = false
 
     /** Diagnostics of the last [groupsFor] call. */
     data class Stats(val photos: Int, val computed: Int, val fromCache: Int, val groups: Int, val millis: Long)
@@ -91,8 +85,7 @@ class SimilarIndex(context: Context) {
                 }
             }
 
-            // Decode small thumbnails in parallel, run the model one at a time.
-            val embedder = getInterpreter()
+            // Decode small thumbnails in parallel, then measure them one at a time.
             var done = 0
             for (chunk in missing.chunked(DecodeBatch)) {
                 val bitmaps = coroutineScope {
@@ -103,7 +96,7 @@ class SimilarIndex(context: Context) {
                     val p = stills[idx]
                     if (bmp != null) {
                         val s = sharpness(bmp)
-                        val v = (embedder?.let { embed(it, bmp) }) ?: histogram(bmp)
+                        val v = signature(bmp)
                         bmp.recycle()
                         // Same 8-bit round trip as the disk cache, so cold and warm runs agree exactly.
                         val q = quantize(v)
@@ -191,11 +184,9 @@ class SimilarIndex(context: Context) {
     // ---------------------------------------------------------------- features
 
     private fun decodeSmall(p: Photo): Bitmap? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val t = runCatching { app.contentResolver.loadThumbnail(p.uri, Size(256, 256), null) }.getOrNull()
-            if (t != null) {
-                return if (t.config == Bitmap.Config.HARDWARE) t.copy(Bitmap.Config.ARGB_8888, false).also { t.recycle() } else t
-            }
+        val t = runCatching { app.contentResolver.loadThumbnail(p.uri, Size(256, 256), null) }.getOrNull()
+        if (t != null) {
+            return if (t.config == Bitmap.Config.HARDWARE) t.copy(Bitmap.Config.ARGB_8888, false).also { t.recycle() } else t
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { app.contentResolver.openInputStream(p.uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } }
@@ -209,62 +200,34 @@ class SimilarIndex(context: Context) {
         }.getOrNull()
     }
 
-    private fun getInterpreter(): Interpreter? {
-        if (interpreterTried) return interpreter
-        interpreterTried = true
-        interpreter = runCatching {
-            val afd = app.assets.openFd("models/mobilenet_v3_embedder.tflite")
-            val buf = FileInputStream(afd.fileDescriptor).use {
-                it.channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength)
-            }
-            Interpreter(buf, Interpreter.Options().apply { setNumThreads(4) })
-        }.getOrNull()
-        return interpreter
-    }
-
-    private fun embed(interp: Interpreter, bmp: Bitmap): FloatArray? = runCatching {
-        val inT = interp.getInputTensor(0)
-        val shape = inT.shape()
-        val h = shape[1]
-        val w = shape[2]
-        val resized = if (bmp.width == w && bmp.height == h) bmp else Bitmap.createScaledBitmap(bmp, w, h, true)
-        val pixels = IntArray(w * h)
-        resized.getPixels(pixels, 0, w, 0, 0, w, h)
-        if (resized !== bmp) resized.recycle()
-        val input: ByteBuffer = if (inT.dataType() == DataType.UINT8) {
-            ByteBuffer.allocateDirect(w * h * 3).order(ByteOrder.nativeOrder()).also { b ->
-                for (px in pixels) {
-                    b.put(((px shr 16) and 0xFF).toByte()); b.put(((px shr 8) and 0xFF).toByte()); b.put((px and 0xFF).toByte())
-                }
-                b.rewind()
-            }
-        } else {
-            ByteBuffer.allocateDirect(4 * w * h * 3).order(ByteOrder.nativeOrder()).also { b ->
-                for (px in pixels) {
-                    b.putFloat(((px shr 16) and 0xFF) / 255f)
-                    b.putFloat(((px shr 8) and 0xFF) / 255f)
-                    b.putFloat((px and 0xFF) / 255f)
-                }
-                b.rewind()
-            }
-        }
-        val n = interp.getOutputTensor(0).numElements()
-        val out = ByteBuffer.allocateDirect(4 * n).order(ByteOrder.nativeOrder())
-        interp.run(input, out)
-        out.rewind()
-        val v = FloatArray(n)
-        out.asFloatBuffer().get(v)
-        l2(v)
-    }.getOrNull()
-
-    private fun histogram(bmp: Bitmap): FloatArray {
+    /**
+     * 256 mean-centred luma values and 64 colour-histogram bins from a 16x16 thumbnail, each half
+     * normalised to length 1/sqrt(2), so the whole vector has length 1.
+     */
+    private fun signature(bmp: Bitmap): FloatArray {
+        val n = 16 * 16
         val small = Bitmap.createScaledBitmap(bmp, 16, 16, true)
-        val px = IntArray(256)
+        val px = IntArray(n)
         small.getPixels(px, 0, 16, 0, 0, 16, 16)
-        small.recycle()
-        val v = FloatArray(64)
-        for (c in px) v[((AColor.red(c) ushr 6) shl 4) or ((AColor.green(c) ushr 6) shl 2) or (AColor.blue(c) ushr 6)] += 1f
-        return l2(v)
+        if (small !== bmp) small.recycle()
+        val luma = FloatArray(n)
+        val hist = FloatArray(64)
+        var mean = 0f
+        for (i in 0 until n) {
+            val c = px[i]
+            val r = AColor.red(c)
+            val g = AColor.green(c)
+            val b = AColor.blue(c)
+            luma[i] = 0.299f * r + 0.587f * g + 0.114f * b
+            mean += luma[i]
+            hist[((r ushr 6) shl 4) or ((g ushr 6) shl 2) or (b ushr 6)] += 1f
+        }
+        mean /= n
+        for (i in 0 until n) luma[i] -= mean
+        l2(luma)
+        l2(hist)
+        val half = (1.0 / sqrt(2.0)).toFloat()
+        return FloatArray(n + 64) { if (it < n) luma[it] * half else hist[it - n] * half }
     }
 
     private fun l2(v: FloatArray): FloatArray {
@@ -307,11 +270,13 @@ class SimilarIndex(context: Context) {
         return l2(v)
     }
 
-    private fun cacheFile() = File(app.noBackupFilesDir, "similar_v1.bin")
+    private fun cacheFile() = File(app.noBackupFilesDir, "similar_v2.bin")
 
     private fun ensureCacheLoaded() {
         if (cacheLoaded) return
         cacheLoaded = true
+        // v1 held model embeddings, which are not comparable with these signatures.
+        runCatching { File(app.noBackupFilesDir, "similar_v1.bin").delete() }
         val f = cacheFile()
         if (!f.exists()) return
         runCatching {
@@ -333,7 +298,7 @@ class SimilarIndex(context: Context) {
 
     private fun saveCache() {
         runCatching {
-            val tmp = File(app.noBackupFilesDir, "similar_v1.tmp")
+            val tmp = File(app.noBackupFilesDir, "similar_v2.tmp")
             DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 1 shl 16)).use { d ->
                 d.writeInt(Magic)
                 d.writeInt(cache.size)
@@ -347,9 +312,9 @@ class SimilarIndex(context: Context) {
     }
 
     private companion object {
-        const val Magic = 0x53494D31 // "SIM1"
+        const val Magic = 0x53494D32 // "SIM2"
         const val WindowMs = 10 * 60 * 1000L
-        const val Threshold = 0.85f
+        const val Threshold = 0.88f
         const val DecodeBatch = 6
     }
 }

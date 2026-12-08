@@ -1,9 +1,7 @@
 package app.fliphoto.media
 
 import android.app.Activity
-import android.app.RecoverableSecurityException
 import android.content.Context
-import android.os.Build
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
@@ -27,7 +25,7 @@ data class DeleteResult(val count: Int, val bytes: Long)
  *
  * Marking is cheap and reversible. The whole queue is submitted at once through a
  * [DeleteCommitter]; the system shows its own confirmation and moves the items to
- * the "最近删除" (trash, recoverable for 30 days) on Android 11+.
+ * the "最近删除" (trash, recoverable for 30 days).
  */
 @Stable
 class DeleteQueue {
@@ -106,73 +104,27 @@ class DeleteCommitter internal constructor(
 ) {
     /** Items sent to the system and waiting for the user's answer. */
     private var inFlight: List<Photo> = emptyList()
-    // Android 10 and below: items still to delete one by one (a RecoverableSecurityException pauses it).
-    private var legacyRemaining: List<Photo> = emptyList()
-    private var legacyDone: MutableList<Photo> = mutableListOf()
 
+    /**
+     * The only way the app removes a photo: [MediaStore.createTrashRequest] moves the queue to the
+     * system's "最近删除" (recoverable for 30 days), after the system's own confirmation. Nothing is
+     * deleted permanently, and nothing happens without that confirmation.
+     */
     fun commit() {
         val snapshot = queue.pending
         if (snapshot.isEmpty() || inFlight.isNotEmpty()) return
-        val resolver = context.contentResolver
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                val ok = runCatching {
-                    val pi = MediaStore.createTrashRequest(resolver, snapshot.map { it.uri }, true)
-                    inFlight = snapshot
-                    launch(IntentSenderRequest.Builder(pi.intentSender).build())
-                }.isSuccess
-                if (!ok) inFlight = emptyList()
-            }
-            else -> {
-                inFlight = snapshot
-                legacyRemaining = snapshot
-                legacyDone = mutableListOf()
-                continueLegacy()
-            }
-        }
+        val ok = runCatching {
+            val pi = MediaStore.createTrashRequest(context.contentResolver, snapshot.map { it.uri }, true)
+            inFlight = snapshot
+            launch(IntentSenderRequest.Builder(pi.intentSender).build())
+        }.isSuccess
+        if (!ok) inFlight = emptyList()
     }
 
     internal fun onSystemResult(resultCode: Int) {
         val submitted = inFlight
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            inFlight = emptyList()
-            if (resultCode == Activity.RESULT_OK) settle(submitted)
-        } else {
-            // Result of a RecoverableSecurityException prompt: retry the same item once.
-            if (resultCode == Activity.RESULT_OK) continueLegacy(retryFirst = true) else finishLegacy()
-        }
-    }
-
-    private fun continueLegacy(retryFirst: Boolean = false) {
-        val resolver = context.contentResolver
-        var retry = retryFirst
-        while (legacyRemaining.isNotEmpty()) {
-            val p = legacyRemaining.first()
-            val outcome = runCatching { resolver.delete(p.uri, null, null) }
-            val e = outcome.exceptionOrNull()
-            if (e == null) {
-                legacyDone += p
-                legacyRemaining = legacyRemaining.drop(1)
-                retry = false
-            } else if (!retry && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && e is RecoverableSecurityException) {
-                runCatching { launch(IntentSenderRequest.Builder(e.userAction.actionIntent.intentSender).build()) }
-                    .onFailure { finishLegacy() }
-                return
-            } else {
-                // Cannot delete this one; skip it.
-                legacyRemaining = legacyRemaining.drop(1)
-                retry = false
-            }
-        }
-        finishLegacy()
-    }
-
-    private fun finishLegacy() {
-        val done = legacyDone.toList()
         inFlight = emptyList()
-        legacyRemaining = emptyList()
-        legacyDone = mutableListOf()
-        if (done.isNotEmpty()) settle(done)
+        if (resultCode == Activity.RESULT_OK) settle(submitted)
     }
 }
 

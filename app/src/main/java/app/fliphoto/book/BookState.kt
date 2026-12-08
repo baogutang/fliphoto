@@ -62,6 +62,12 @@ class BookState internal constructor(initialPage: Int) {
         private set
 
     /**
+     * Set by the integrator while the screen is still moving in (the flight from home): work that
+     * waits for an idle book ([awaitIdle]: recording spreads ahead) waits for this too.
+     */
+    var holdIdle by mutableStateOf(false)
+
+    /**
      * Turns to [page] (0 = cover). Several pages turn as a quick riffle. Suspends until the book
      * has come to rest. If no [BookScreen] is showing this state, jumps there directly.
      */
@@ -141,6 +147,15 @@ class BookState internal constructor(initialPage: Int) {
 
     /** Set by [BookScreen]: readies the spreads around a page (−1 to let go); bounded in time. */
     internal var prepare: (suspend (Int) -> Unit)? = null
+
+    /**
+     * The page the book will open to by itself once it has landed (−1: none). Set before the book
+     * is first shown; its spreads are recorded during the flight, so the opening follows the
+     * landing without a pause.
+     */
+    var openTarget: Int = -1
+
+    internal fun nearOpenTarget(page: Int): Boolean = openTarget >= 0 && abs(page - openTarget) <= 1
 
     private var leaves: Array<Leaf> = emptyArray()
     private val wake = Channel<Unit>(Channel.CONFLATED)

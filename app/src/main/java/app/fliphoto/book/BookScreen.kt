@@ -254,7 +254,7 @@ fun BookScreen(
         val lastPage = pages.size - 1
         val landscape = orientation.isLandscape
         val context = LocalContext.current
-        val jumpTarget = remember(state) { mutableIntStateOf(-1) }
+        val jumpTarget = remember(state) { mutableIntStateOf(state.openTarget) }
         val heading = remember(state) { mutableIntStateOf(1) }
         LaunchedEffect(state) {
             var prev = state.currentPage
@@ -280,20 +280,36 @@ fun BookScreen(
                     lo = min(lo, j - 1)
                     hi = max(hi, j + 1)
                 }
-                lo.coerceAtLeast(0)..hi.coerceAtMost(lastPage)
+                // The cover spread and its neighbour stay recorded wherever the book is open: every
+                // close riffles back to them, and it can then start on the next frame instead of
+                // waiting for them to be composed and recorded first.
+                val window = lo.coerceAtLeast(0)..hi.coerceAtMost(lastPage)
+                if (window.first <= 1) window.toList() else listOf(0, 1).filter { it <= lastPage } + window
             }
         }
+        // The first frame records only the spread on show and its neighbours (the screen's first
+        // frame is its heaviest); the rest of the window joins one per frame once the book is idle.
         val shown = remember(book.id) {
-            mutableStateOf(Snapshot.withoutReadObservation { wanted.value.toList() })
+            mutableStateOf(
+                Snapshot.withoutReadObservation {
+                    val t = state.currentPage
+                    wanted.value.filter { abs(it - t) <= 1 }
+                },
+            )
         }
         LaunchedEffect(state, wanted) {
             snapshotFlow { wanted.value }.collectLatest { want ->
-                val missing = want.filter { it !in shown.value }.sortedBy { abs(it - state.currentPage) }
+                val missing = want.filter { it !in shown.value }
+                    .sortedBy { if (state.nearOpenTarget(it)) -1 else abs(it - state.currentPage) }
                 for (p in missing) {
                     // Only the spreads on show right now may compose mid-turn; the rest wait,
                     // with their thumbnails fetched first so composing and recording follow on
-                    // from each other in a few consecutive frames.
-                    if (abs(p - state.currentPage) > 1) {
+                    // from each other in a few consecutive frames. The spreads the book is about
+                    // to open to are the exception: they come in one every other frame of the
+                    // flight, so they are ready when it lands.
+                    if (state.nearOpenTarget(p)) {
+                        prefetchThumbnails(context, pages[p], style, store)
+                    } else if (abs(p - state.currentPage) > 1) {
                         awaitIdle(state)
                         prefetchThumbnails(context, pages[p], style, store)
                         awaitIdle(state)
@@ -308,6 +324,7 @@ fun BookScreen(
         }
         DisposableEffect(state, registry, lastPage) {
             state.prepare = { target ->
+                if (target < 0) state.openTarget = -1
                 jumpTarget.intValue = target
                 if (target >= 0) {
                     val need = (target - 1..target + 1).filter { it in 0..lastPage }
@@ -480,7 +497,8 @@ private fun SpreadRecorders(
                 if (on) {
                     // On screen at start or about to show: record now. Otherwise prepare quietly.
                     val eager = remember {
-                        p in initial || abs(p - Snapshot.withoutReadObservation { state.currentPage }) <= 1
+                        p in initial || abs(p - Snapshot.withoutReadObservation { state.currentPage }) <= 1 ||
+                            state.nearOpenTarget(p)
                     }
                     SpreadRecorder(p, pages[p], style, store, quality, todayKey, registry, eager) { awaitIdle(state) }
                 }
@@ -495,11 +513,11 @@ private fun SpreadRecorders(
  */
 internal suspend fun awaitIdle(state: BookState) {
     while (true) {
-        snapshotFlow { state.active.isEmpty() && state.liftSide == 0 && !state.settling }.first { it }
+        snapshotFlow { state.active.isEmpty() && state.liftSide == 0 && !state.settling && !state.holdIdle }.first { it }
         val still = SystemClock.uptimeMillis() - state.lastMotionMs
         if (still >= IDLE_AFTER_MS) return
         delay(IDLE_AFTER_MS - still)
-        if (state.active.isEmpty() && state.liftSide == 0 && !state.settling &&
+        if (state.active.isEmpty() && state.liftSide == 0 && !state.settling && !state.holdIdle &&
             SystemClock.uptimeMillis() - state.lastMotionMs >= IDLE_AFTER_MS
         ) return
     }
@@ -587,6 +605,17 @@ class BookEntrance(
     val backdropAlpha: () -> Float,
     val chromeAlpha: () -> Float,
 )
+
+/**
+ * Root bounds of the open spread of a book screen that fills [widthPx] × [heightPx] from the root's
+ * origin, turned to [rotationDeg] (the orientation's content rotation). The same rectangle the
+ * screen reports through `onSpreadPlaced`, available before the screen has been composed.
+ */
+fun bookSpreadBounds(widthPx: Float, heightPx: Float, rotationDeg: Float): Rect {
+    val geom = BookGeometry(widthPx, heightPx)
+    val landScale = LANDSCAPE_SHORT_EDGE * widthPx / geom.visOuterH
+    return BookTransform(geom, landScale).spreadBoundsInRoot(Offset.Zero, rotationDeg)
+}
 
 /** Mutable holder so the root offset can be read from gesture callbacks without recomposing. */
 private class RootOffset {

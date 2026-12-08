@@ -5,7 +5,6 @@ import android.app.Application
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Bundle
-import android.os.Build
 import android.os.Handler
 import android.util.Log
 import android.os.Looper
@@ -132,12 +131,9 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
         quietUntil = System.currentTimeMillis() + QuietWindowMs
     }
 
-    /** Monotonic change counter of the external media volume (Android 11+), or -1. */
-    private fun generation(): Long = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    /** Monotonic change counter of the external media volume, or -1 if it cannot be read. */
+    private fun generation(): Long =
         runCatching { MediaStore.getGeneration(app, MediaStore.VOLUME_EXTERNAL) }.getOrDefault(-1L)
-    } else {
-        -1L
-    }
 
     fun close() {
         debounceJob?.cancel()

@@ -3,7 +3,6 @@ package app.fliphoto.data
 import android.content.Context
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
-import android.os.Build
 import android.util.Size
 import coil.Coil
 import coil.ImageLoader
@@ -38,9 +37,7 @@ object FastImageLoader {
                         .build()
                 }
                 .components {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        add(MediaStoreThumbFetcher.Factory(app))
-                    }
+                    add(MediaStoreThumbFetcher.Factory(app))
                     // Fallback for video content addresses when the system thumbnail is unavailable
                     // (or a larger-than-thumbnail frame is requested).
                     add(VideoFrameDecoder.Factory())
@@ -58,7 +55,6 @@ object FastImageLoader {
         private val targetPx: Int,
     ) : Fetcher {
         override suspend fun fetch(): FetchResult? {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
             val bmp = runCatching {
                 context.contentResolver.loadThumbnail(uri, Size(targetPx, targetPx), null)
             }.getOrNull() ?: return null

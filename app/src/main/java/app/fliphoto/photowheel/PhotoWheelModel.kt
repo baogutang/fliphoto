@@ -9,8 +9,6 @@ import app.fliphoto.data.Photo
 import app.fliphoto.media.SimilarGroup
 import java.util.Calendar
 import java.util.IdentityHashMap
-import java.util.Locale
-import kotlin.math.roundToInt
 
 /**
  * What one photo wheel shows.
@@ -319,15 +317,8 @@ private fun computeAutoCovers(items: List<Photo>, facts: Map<Long, PhotoFacts>):
     return best.values.mapTo(HashSet()) { it.id }
 }
 
-/** "540 KB", "1.8 MB", "101 MB", "2.3 GB". */
-internal fun compactBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 KB"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return if (kb < 10.0) String.format(Locale.US, "%.1f KB", kb) else "${kb.roundToInt()} KB"
-    val mb = kb / 1024.0
-    if (mb < 1024.0) return if (mb < 10.0) String.format(Locale.US, "%.1f MB", mb) else "${mb.roundToInt()} MB"
-    return String.format(Locale.US, "%.1f GB", mb / 1024.0)
-}
+/** "540 KB", "1.8 MB", "101 MB", "2.3 GB": the app's one size format ([PhotoRepository.humanBytes]). */
+internal fun compactBytes(bytes: Long): String = app.fliphoto.data.PhotoRepository.humanBytes(bytes)
 
 /** "0:17", "12:05", "1:02:03". */
 internal fun clockText(seconds: Long): String {

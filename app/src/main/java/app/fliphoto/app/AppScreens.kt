@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -35,7 +36,6 @@ import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.PaperBackdrop
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.animateStageRotation
-import app.fliphoto.studio.StickerLabScreen
 import app.fliphoto.studio.YearbookStudioScreen
 import app.fliphoto.timeline.TimelineScreen
 import kotlinx.coroutines.launch
@@ -49,8 +49,6 @@ internal fun RouteContent(route: Route, app: AppState) {
         Route.Timeline -> TimelineRoute(app)
         Route.Settings -> SettingsRoute(app)
         is Route.Picker -> PickerRoute(route, app)
-        Route.StickerChoose -> StickerChooser(app)
-        is Route.Sticker -> StickerRoute(route, app)
         Route.YearbookChoose -> YearbookChooser(app)
         is Route.Yearbook -> YearbookRoute(route, app)
     }
@@ -99,10 +97,23 @@ private fun BookRoute(route: Route.Book, app: AppState) {
     if (index < 0) return Gone(app)
     val book = shelf[index]
     val nav = app.nav
+    // Held back for the first frames of the opening flight (see openBook).
+    val opening = nav.transit
+    if (opening != null && opening.over == route && !opening.overReady) return
     val state = rememberBookState(book.id)
+    // Opening by flight: the page it will open to is known now, so it can be readied in flight.
+    remember(state) {
+        if (opening != null && opening.over == route && opening.opening && opening.motion == Motion.Flight) {
+            state.openTarget = AppState.autoOpenPage(book)
+        }
+    }
     DisposableEffect(book.id, state) {
         app.bookStates[book.id] = state
         onDispose { if (app.bookStates[book.id] === state) app.bookStates.remove(book.id) }
+    }
+    // Spreads recorded ahead wait until the book has landed.
+    LaunchedEffect(state) {
+        snapshotFlow { app.flight.book != null }.collect { state.holdIdle = it }
     }
     // Shown without its opening flight (restored after the process was gone): fully open.
     LaunchedEffect(Unit) {
@@ -112,6 +123,7 @@ private fun BookRoute(route: Route.Book, app: AppState) {
     Box(
         Modifier
             .fillMaxSize()
+            .traceMeasure("book screen")
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -134,7 +146,6 @@ private fun BookRoute(route: Route.Book, app: AppState) {
             onCleanMonth = { month ->
                 nav.push(Route.Wheel(WheelScope(book.id, month?.year, month?.month, null)))
             },
-            onSpreadPlaced = { app.flight.spreadBounds = it },
             entrance = app.flight.entrance,
         )
     }
@@ -267,7 +278,13 @@ private fun DetailOverlay(photo: Photo, app: AppState, onClosed: () -> Unit) {
             onClosed()
         }
     }
-    Box(Modifier.fillMaxSize().graphicsLayer { translationY = (1f - rise.value) * size.height }) {
+    Box(
+        Modifier.fillMaxSize().graphicsLayer {
+            val r = rise.value
+            if (r > 0.002f && r < 0.998f) PerfTrace.moved("timeline-detail")
+            translationY = (1f - r) * size.height
+        },
+    ) {
         PhotoDetailScreen(
             photo = photo,
             store = app.store,
@@ -296,7 +313,6 @@ private fun SettingsRoute(app: AppState) {
         store = app.store,
         libraryCount = counts,
         onBack = { app.nav.pop() },
-        onOpenStickerLab = { app.nav.push(Route.StickerChoose) },
         onOpenYearbook = { app.nav.push(Route.YearbookChoose) },
         photos = items,
     )
@@ -313,17 +329,6 @@ private fun PickerRoute(route: Route.Picker, app: AppState) {
         store = app.store,
         haptics = app.haptics,
         onDone = { app.nav.pop() },
-    )
-}
-
-@Composable
-private fun StickerRoute(route: Route.Sticker, app: AppState) {
-    val photo = remember(route.photoId, app.library.items) { app.library.items.firstOrNull { it.id == route.photoId } }
-        ?: return Gone(app)
-    StickerLabScreen(
-        photo = photo,
-        haptics = app.haptics,
-        onBack = { app.nav.pop() },
     )
 }
 

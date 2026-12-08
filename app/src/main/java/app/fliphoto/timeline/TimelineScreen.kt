@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +63,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.app.PerfTrace
+import app.fliphoto.app.traceMeasure
 import app.fliphoto.data.Photo
 import app.fliphoto.picker.PhotoThumb
 import app.fliphoto.stage.Stage
@@ -96,8 +99,19 @@ fun TimelineScreen(
     modifier: Modifier = Modifier,
 ) {
     SideEffect { TimelineDebug.screenComposes++ }
+    val traceStart = if (PerfTrace.ENABLED) System.nanoTime() else 0L
     BackHandler(onBack = onBack)
-    val model = remember(photos) { TimelineModel.build(photos) }
+    val model = remember(photos) {
+        val t0 = System.nanoTime()
+        TimelineModel.of(photos).also { if (PerfTrace.ENABLED) PerfTrace.note("timeline model ${it.entries.size} entries ${PerfTrace.since(t0)} ms") }
+    }
+    // The grid comes in on the second frame: the first one (the frame the page starts to slide in)
+    // stays light, the ~40 visible cells are composed in the next.
+    var gridIn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        gridIn = true
+    }
     val gridState = rememberLazyGridState()
     val open by rememberUpdatedState(onOpenPhoto)
     val density = LocalDensity.current
@@ -128,7 +142,7 @@ fun TimelineScreen(
                 style = Stage.title(17.sp, Stage.Paper.inkSoft),
                 modifier = Modifier.align(Alignment.Center),
             )
-        } else {
+        } else if (gridIn) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val cellPx = remember(maxWidth, density) {
                     with(density) { ((maxWidth - CellGap * (Columns - 1)) / Columns).roundToPx() }.coerceIn(96, 680)
@@ -136,7 +150,7 @@ fun TimelineScreen(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(Columns),
                     state = gridState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().traceMeasure("timeline grid"),
                     contentPadding = PaddingValues(top = barDp, bottom = navBottom + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(CellGap),
                     verticalArrangement = Arrangement.spacedBy(CellGap),
@@ -194,6 +208,7 @@ fun TimelineScreen(
             )
         }
     }
+    if (PerfTrace.ENABLED) PerfTrace.note("timeline compose ${PerfTrace.since(traceStart)} ms")
 }
 
 @Composable

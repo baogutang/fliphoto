@@ -1,7 +1,6 @@
 package app.fliphoto.studio
 
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
@@ -10,7 +9,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,7 +57,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -69,7 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.data.BookCollection
-import app.fliphoto.data.SmartEngines
+import app.fliphoto.data.decodeOrientedBitmap
 import app.fliphoto.data.YearbookTemplate
 import app.fliphoto.export.BookVideoExporter
 import app.fliphoto.export.MediaStoreSaver
@@ -103,7 +99,7 @@ fun YearbookStudioScreen(
 
     BackHandler { onBack() }
 
-    var template by remember { mutableStateOf(YearbookTemplate.EDITORIAL_DEPTH) }
+    var template by remember { mutableStateOf(YearbookTemplate.EDITORIAL) }
     var includeMusic by remember { mutableStateOf(true) }
     var exporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableFloatStateOf(0f) }
@@ -113,13 +109,6 @@ fun YearbookStudioScreen(
     val curated = remember(book.id, book.photos) {
         val clean = book.photos.filterNot { it.isScreenshot }.ifEmpty { book.photos }
         if (clean.size <= 12) clean else List(12) { i -> clean[(i * (clean.size - 1)) / 11] }
-    }
-
-    var depthOverlay by remember(curated.firstOrNull()?.id) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(curated.firstOrNull()?.id) {
-        curated.firstOrNull()?.let { hero ->
-            depthOverlay = SmartEngines.getCachedDepthOverlay(context, hero)
-        }
     }
 
     val infinite = rememberInfiniteTransition(label = "ybPreview")
@@ -189,7 +178,7 @@ fun YearbookStudioScreen(
                     .clip(RoundedCornerShape(18.dp))
                     .background(template.paperColor),
             ) {
-                if (template == YearbookTemplate.EDITORIAL_DEPTH && displayIndex == 0) {
+                if (template == YearbookTemplate.EDITORIAL && displayIndex == 0) {
                     PreviewPhoto(activePreviewPhoto, Modifier.fillMaxSize())
                     Box(
                         Modifier.fillMaxSize().background(
@@ -208,14 +197,6 @@ fun YearbookStudioScreen(
                         color = Color(0xFFFCFBF8),
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
                     )
-                    depthOverlay?.let { fg ->
-                        Image(
-                            bitmap = fg.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
                 } else {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -341,18 +322,17 @@ fun YearbookStudioScreen(
                     scope.launch {
                         statusText = "正在生成海报"
                         val saved = withContext(Dispatchers.IO) {
-                            val hero = SmartEngines.decodeOrientedBitmap(context, curated.first().uri, 1280)
+                            val hero = decodeOrientedBitmap(context, curated.first().uri, 1280)
                                 ?: return@withContext null
                             val poster = BookVideoExporter().renderPosterBitmap(
                                 context = context,
                                 heroBitmap = hero,
-                                depthOverlay = depthOverlay,
                                 template = template,
                                 title = book.title,
                                 subtitle = book.subtitle,
                             )
                             hero.recycle()
-                            val uri = MediaStoreSaver.savePngSticker(context, poster, "FliPhoto-poster-${book.title}.png")
+                            val uri = MediaStoreSaver.savePng(context, poster, "FliPhoto-poster-${book.title}.png")
                             poster.recycle()
                             uri
                         }

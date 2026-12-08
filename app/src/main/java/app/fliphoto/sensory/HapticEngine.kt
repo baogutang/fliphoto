@@ -27,12 +27,10 @@ class HapticEngine(context: Context) {
             vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK) == true
 
     private val hasTick: Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
+        vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_TICK) == true
 
     private val hasClick: Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
+        vibrator?.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_CLICK) == true
 
     private val hasThud: Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -53,7 +51,7 @@ class HapticEngine(context: Context) {
                             .compose(),
                     )
                 }
-                hasTick && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                hasTick -> {
                     v.vibrate(
                         VibrationEffect.startComposition()
                             .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, intensity.coerceIn(0.2f, 0.8f))
@@ -75,7 +73,7 @@ class HapticEngine(context: Context) {
         val s = strength.coerceIn(0f, 1f)
         runCatching {
             when {
-                hasTick && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> v.vibrate(
+                hasTick -> v.vibrate(
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_TICK, 0.3f + 0.45f * s)
                         .compose(),
@@ -96,7 +94,7 @@ class HapticEngine(context: Context) {
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, if (heavy) 0.88f else 0.62f)
                         .compose(),
                 )
-            } else if (hasClick && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            } else if (hasClick) {
                 v.vibrate(
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.75f)
@@ -113,7 +111,7 @@ class HapticEngine(context: Context) {
         if (!enabled) return
         val v = vibrator ?: return
         runCatching {
-            if (hasClick && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (hasClick) {
                 v.vibrate(
                     VibrationEffect.startComposition()
                         .addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.55f)
@@ -125,7 +123,7 @@ class HapticEngine(context: Context) {
         }
     }
 
-    /** Double celebratory pulse on completion / sticker creation. */
+    /** Double celebratory pulse when something is finished (a poster or film saved). */
     fun celebrate() {
         if (!enabled) return
         val v = vibrator ?: return
