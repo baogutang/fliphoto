@@ -42,6 +42,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-black"
+                android:maxLines="2"
+                android:ellipsize="end"
                 android:text="@string/widget_memories_title"
                 android:textColor="#FFFFFFFF"
                 android:textSize="15sp" />
@@ -51,7 +53,9 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:textColor="#FFE7E7E7"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:maxLines="2"
+                android:ellipsize="end" />
         </LinearLayout>
 
         <ImageButton

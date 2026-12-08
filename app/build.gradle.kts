@@ -13,11 +13,13 @@ android {
 
     defaultConfig {
         applicationId = "app.fliphoto"
+        // The local Apple Silicon emulator also uses arm64-v8a.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         minSdk = 30
         targetSdk = 35
         versionCode = 900
         versionName = "0.9.0"
-        manifestPlaceholders["appLabel"] = if (idSuffix != null) "fp·$idSuffix" else "FliPhoto"
+        manifestPlaceholders["appLabel"] = if (idSuffix != null) "fp·$idSuffix" else "@string/app_name"
         // Logs tap-to-motion times of the transitions (tag FpPerf). Off in release.
         buildConfigField("boolean", "PERF_TRACE", "false")
     }

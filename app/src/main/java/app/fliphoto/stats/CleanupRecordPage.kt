@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -26,9 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.R
 import app.fliphoto.cleanup.PaperListPage
-import app.fliphoto.data.PhotoRepository
 import app.fliphoto.stage.Stage
-import java.text.NumberFormat
+import app.fliphoto.stage.rememberLocalizedFormats
 import java.time.YearMonth
 
 @Composable
@@ -39,14 +39,15 @@ internal fun CleanupRecordPage(
     onBack: () -> Unit,
     onOpen: (YearMonth) -> Unit,
 ) {
+    val formats = rememberLocalizedFormats()
     val years = remember(remaining, history) { (remaining.keys + history.keys).map { it.year }.distinct().sortedDescending() }
     val count = remember(history) { history.values.sumOf { it.count } }
     PaperListPage(stringResource(R.string.cleanup_record), onBack) {
         item {
             Column(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.cleanup_total_space), style = Stage.body(14.sp, Stage.Paper.inkSoft))
-                Text(PhotoRepository.humanBytes(totalBytes), style = Stage.numeral(42.sp, Stage.Paper.ink))
-                Text(stringResource(R.string.cleanup_total_count, count), style = Stage.title(17.sp, Stage.Paper.ink))
+                Text(formats.size(totalBytes), style = Stage.numeral(42.sp, Stage.Paper.ink))
+                Text(pluralStringResource(R.plurals.cleanup_total_count, count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count), style = Stage.title(17.sp, Stage.Paper.ink))
             }
         }
         if (history.isEmpty()) {
@@ -64,7 +65,7 @@ internal fun CleanupRecordPage(
                     Box(Modifier.width(46.dp))
                     for (month in 1..12) {
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text(month.toString(), style = Stage.numeral(12.sp, Stage.Paper.inkSoft))
+                            Text(formats.digits(month), style = Stage.numeral(12.sp, Stage.Paper.inkSoft))
                         }
                     }
                 }
@@ -72,7 +73,7 @@ internal fun CleanupRecordPage(
             items(years, key = { it }) { year ->
                 Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(46.dp), contentAlignment = Alignment.CenterStart) {
-                        Text(year.toString(), style = Stage.numeral(15.sp, Stage.Paper.ink))
+                        Text(formats.digits(year), style = Stage.numeral(15.sp, Stage.Paper.ink))
                     }
                     for (month in 1..12) {
                         val key = YearMonth.of(year, month)
@@ -81,8 +82,8 @@ internal fun CleanupRecordPage(
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             if (active > 0 || cleaned > 0) {
                                 val fraction = cleanedFraction(active, cleaned)
-                                val percent = remember(fraction) { NumberFormat.getPercentInstance().format(fraction) }
-                                val label = stringResource(R.string.cleanup_heatmap_cell, year, month, percent)
+                                val percent = remember(fraction, formats) { formats.percent(fraction.toDouble()) }
+                                val label = stringResource(R.string.cleanup_heatmap_cell, formats.monthYear(year, month), percent)
                                 Box(
                                     Modifier.fillMaxWidth().height(48.dp)
                                         .semantics { contentDescription = label }

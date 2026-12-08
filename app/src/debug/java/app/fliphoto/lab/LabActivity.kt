@@ -164,7 +164,7 @@ private fun LabRoot(args: Map<String, String>) {
 
     val favSet = store.favoriteIds.keys.toSet()
     val custom = store.customBooks.toList()
-    val books = remember(loaded, favSet, custom) { PhotoRepository.buildBookShelf(loaded, favSet, custom) }
+    val books = remember(loaded, favSet, custom) { PhotoRepository.buildBookShelf(context, loaded, favSet, custom) }
     val env = LabEnv(loaded, books, store, haptics, sounds, args) { tick++ }
 
     when (screen) {

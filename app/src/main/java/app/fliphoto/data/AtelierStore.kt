@@ -127,7 +127,8 @@ class AtelierStore(context: Context) {
     fun addCustomBook(title: String, photoIds: List<Long>, spineColor: BookSpineColor): CustomBookRecord {
         val rec = CustomBookRecord(
             id = "custom:${System.currentTimeMillis()}",
-            title = title.ifBlank { "我的翻页书" },
+            // A blank title uses the current language when the book is displayed.
+            title = title.takeUnless { it.isBlank() }.orEmpty(),
             photoIds = photoIds,
             spineColor = spineColor,
         )

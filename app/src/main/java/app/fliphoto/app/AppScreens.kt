@@ -35,9 +35,11 @@ import app.fliphoto.photowheel.PhotoWheelScreen
 import app.fliphoto.picker.CoverPickerScreen
 import app.fliphoto.settings.SettingsScreen
 import app.fliphoto.stage.LocalStageOrientation
+import app.fliphoto.stage.LocalizedFormats
 import app.fliphoto.stage.PaperBackdrop
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.animateStageRotation
+import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.stats.TrashInfoPage
 import app.fliphoto.studio.YearbookStudioScreen
 import app.fliphoto.timeline.TimelineScreen
@@ -171,56 +173,59 @@ internal class WheelData(
 
 private val SoftWhite = Color(0xB3FFFFFF)
 
-internal fun wheelData(app: AppState, scope: WheelScope): WheelData? {
+internal fun wheelData(app: AppState, scope: WheelScope, formats: LocalizedFormats): WheelData? {
+    val context = app.context
+    val res = context.resources
     val category = scope.category
     if (category != null) {
         val similar = app.similarCleanup
         val data = if (category == CleanupCategory.Similar) similar?.selection else app.cleanup?.selections?.get(category)
         data ?: return null
-        val title = app.context.getString(category.title)
+        val title = context.getString(category.title)
         val groups = when (category) {
             CleanupCategory.Similar -> similar?.groups
             CleanupCategory.All -> similar?.groups?.takeIf { app.similarSource === data.items }
             else -> null
         }
-        val count = app.context.getString(R.string.cleanup_item_count, data.items.size)
+        val count = res.getQuantityString(R.plurals.cleanup_item_count, data.items.size, data.items.size)
         return WheelData(data.items, null, title, CurtainText(title, false, count, SoftWhite), groups)
     }
     if (scope.bookId == null && scope.year != null && scope.month != null && scope.month in 1..12) {
         val catalog = app.cleanup ?: return null
         val month = scope.month
         val items = catalog.months[YearMonth.of(scope.year, month)].orEmpty()
-        val title = app.context.getString(R.string.cleanup_month_title, scope.year, month)
-        return WheelData(items, null, title, CurtainText(scope.year.toString(), true, title, Stage.monthColor(month)))
+        val title = formats.monthYear(scope.year, month)
+        return WheelData(items, null, title, CurtainText(formats.digits(scope.year), true, title, Stage.monthColor(month)))
     }
     if (scope.bookId == null) {
         val all = app.library.items
-        return WheelData(all, null, "全部", CurtainText("全部照片", false, "${all.size} 项", SoftWhite))
+        val count = res.getQuantityString(R.plurals.cleanup_item_count, all.size, all.size)
+        return WheelData(all, null, context.getString(R.string.cleanup_all), CurtainText(context.getString(R.string.all_photos), false, count, SoftWhite))
     }
     val book: BookCollection = app.book(scope.bookId) ?: return null
     if (scope.month != null) {
         val m = book.months.firstOrNull { it.month == scope.month && (scope.year == null || it.year == scope.year) }
             ?: return null
-        val monthName = Stage.MonthNamesCn[m.month - 1]
+        val monthName = formats.month(m.month)
         // The wheel runs newest first: the day's first card is its newest photo.
         val start = scope.day?.let { d -> m.days[d]?.maxByOrNull { it.dateMillis }?.id }
-        val line = if (scope.day != null) "${m.month}月${scope.day}日" else monthName
+        val line = if (scope.day != null) formats.monthDay(m.month, scope.day) else monthName
         return WheelData(
             items = m.photos,
             startId = start,
             title = monthName,
-            text = CurtainText(m.year.toString(), true, line, Stage.monthColor(m.month)),
+            text = CurtainText(formats.digits(m.year), true, line, Stage.monthColor(m.month)),
         )
     }
     val year = book.year
     return WheelData(
         items = book.photos,
         startId = null,
-        title = year?.toString() ?: book.title,
+        title = book.title,
         text = if (year != null) {
-            CurtainText(year.toString(), true, "全年", SoftWhite)
+            CurtainText(book.title, true, context.getString(R.string.all_year), SoftWhite)
         } else {
-            CurtainText(book.title, false, "${book.photos.size} 项", SoftWhite)
+            CurtainText(book.title, false, res.getQuantityString(R.plurals.cleanup_item_count, book.photos.size, book.photos.size), SoftWhite)
         },
     )
 }
@@ -233,7 +238,8 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
     val shelf = app.shelf
     val catalog = app.cleanup
     val similar = app.similarCleanup
-    val data = remember(route.scope, items, shelf, catalog, similar) { wheelData(app, route.scope) }
+    val formats = rememberLocalizedFormats()
+    val data = remember(route.scope, items, shelf, catalog, similar, formats) { wheelData(app, route.scope, formats) }
     val rotation = animateStageRotation(LocalStageOrientation.current)
     // Shown without its opening (restored after the process was gone): curtain up, wheel in.
     LaunchedEffect(Unit) {

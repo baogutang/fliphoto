@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Delete
@@ -63,7 +64,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
@@ -89,6 +92,7 @@ import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.animateStageRotation
+import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.wheel.OrbitalWheel
 import app.fliphoto.wheel.WheelItemBox
 import app.fliphoto.wheel.WheelState
@@ -154,8 +158,9 @@ fun PhotoWheelScreen(
     val rotation = animateStageRotation(orientation)
     val scope = rememberCoroutineScope()
 
-    val model = remember(deleteQueue) {
-        PhotoWheelModel(request.items, Snapshot.withoutReadObservation { deleteQueue.pendingIds }, request.similarGroups)
+    val formats = rememberLocalizedFormats()
+    val model = remember(deleteQueue, formats) {
+        PhotoWheelModel(request.items, Snapshot.withoutReadObservation { deleteQueue.pendingIds }, request.similarGroups, formats)
     }
     val startIndex = remember(model) { model.indexOf(request.startPhotoId).coerceAtLeast(0) }
     // Not observed here: every list edit sets the wheel's count itself, and a delete must not
@@ -324,7 +329,7 @@ fun PhotoWheelScreen(
                 )
             } else {
                 Text(
-                    text = if (cleared) "这里已经清理完了" else "这里没有照片",
+                    text = if (cleared) stringResource(R.string.cleanup_done) else stringResource(R.string.photos_empty),
                     style = Stage.title(17.sp, Stage.Night.inkSoft),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -345,6 +350,7 @@ fun PhotoWheelScreen(
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
                     .padding(start = 14.dp, top = 10.dp)
+                    .widthIn(max = (LocalConfiguration.current.screenWidthDp - 94).coerceAtLeast(48).dp)
                     .turnInPlace(quarter) { rotation.value },
             )
             WheelSortControl(model.order, quarter, rotation = { rotation.value }) { order ->
@@ -645,8 +651,11 @@ private fun PendingPill(
     val count = queue.pending.size
     val shown = count > 0
     // While it fades out it keeps showing the last numbers.
-    val lastShown = remember { arrayOf("") }
-    if (shown) lastShown[0] = stringResource(R.string.cleanup_pending, count, compactBytes(queue.pendingBytes))
+    val formats = rememberLocalizedFormats()
+    val lastShown = remember(formats) { arrayOf("") }
+    if (shown) lastShown[0] = pluralStringResource(
+        R.plurals.cleanup_pending, count, count, formats.size(queue.pendingBytes),
+    )
     val text = lastShown[0]
     val bump = remember { Animatable(1f) }
     val lastCount = remember { intArrayOf(count) }
@@ -697,16 +706,18 @@ private fun PendingPill(
                 )
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = text, style = Stage.body(13.sp, Stage.Night.ink))
+                    Text(text = text, style = Stage.body(13.sp, Stage.Night.ink), textAlign = TextAlign.Center)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         StagePill(
-                            text = "撤销上一项",
+                            text = stringResource(R.string.cleanup_undo_last),
+                            modifier = Modifier.weight(1f, fill = false),
                             onClick = guard(onUndo),
                             atmosphere = Stage.Night,
                             icon = Icons.AutoMirrored.Outlined.Undo,
                         )
                         StagePill(
-                            text = "移到最近删除",
+                            text = stringResource(R.string.cleanup_move),
+                            modifier = Modifier.weight(2f, fill = false),
                             onClick = guard(onCommit),
                             atmosphere = Stage.Night,
                             icon = Icons.Outlined.Delete,

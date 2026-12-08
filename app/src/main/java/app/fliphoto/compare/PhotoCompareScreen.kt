@@ -34,12 +34,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.R
 import app.fliphoto.data.Photo
-import app.fliphoto.data.PhotoRepository
 import app.fliphoto.picker.UprightPage
 import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
+import app.fliphoto.stage.rememberLocalizedFormats
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 
@@ -126,7 +126,7 @@ private fun ComparePane(
     onKeep: (Photo) -> Unit,
     modifier: Modifier,
 ) {
-    val sizeLabel = PhotoRepository.humanBytes(photo.sizeBytes)
+    val sizeLabel = rememberLocalizedFormats().size(photo.sizeBytes)
     val details = when (photo.id) {
         sharper -> if (sharper == larger) R.string.cleanup_compare_both else R.string.cleanup_compare_sharper
         larger -> R.string.cleanup_compare_larger

@@ -31,7 +31,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
@@ -39,6 +41,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.cover.ClosedBook
 import app.fliphoto.cover.prefetchBookCovers
 import app.fliphoto.cover.measureCached
@@ -132,7 +135,7 @@ fun HomeWheelScreen(
 
         if (books.isEmpty()) {
             Text(
-                text = "相册里还没有照片",
+                text = stringResource(R.string.empty_library_short),
                 style = Stage.title(17.sp, Stage.Paper.inkSoft),
                 textAlign = TextAlign.Center,
                 modifier = Modifier
@@ -198,20 +201,20 @@ fun HomeWheelScreen(
         ) {
             StageIconButton(
                 icon = Icons.Outlined.PhotoLibrary,
-                contentDescription = "全部照片",
+                contentDescription = stringResource(R.string.all_photos),
                 onClick = onOpenTimeline,
                 iconRotation = { rotation.value },
             )
             StageIconButton(
                 icon = Icons.Outlined.Settings,
-                contentDescription = "设置",
+                contentDescription = stringResource(R.string.cleanup_settings),
                 onClick = onOpenSettings,
                 iconRotation = { rotation.value },
             )
         }
 
         StagePill(
-            text = "清理",
+            text = stringResource(R.string.cleanup_title),
             icon = Icons.Rounded.CleaningServices,
             onClick = onOpenCleanup,
             modifier = Modifier
@@ -241,7 +244,7 @@ private fun HomeLabel(text: String, density: Density) {
     }
     val measurer = sharedTextMeasurer()
     val layout = remember(text, style, measurer) {
-        measurer.measureCached(text, style, softWrap = false)
+        measurer.measureCached(text, style, softWrap = false, constraints = Constraints(maxWidth = (widthPx * 0.55f).toInt()))
     }
     val size = with(density) { DpSize(layout.size.width.toDp(), layout.size.height.toDp()) }
     Spacer(Modifier.size(size).drawBehind { drawText(layout) })

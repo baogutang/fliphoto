@@ -22,9 +22,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.cover.ClosedBook
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
@@ -33,7 +35,7 @@ import app.fliphoto.stage.StageIconButton
 @Composable
 internal fun YearbookChooser(app: AppState) {
     val shelf = app.shelf.orEmpty()
-    ChooserPage(title = "选一本书", hint = "做成海报或视频，存进相册", onBack = { app.nav.pop() }) {
+    ChooserPage(title = stringResource(R.string.yearbook_choose), hint = stringResource(R.string.yearbook_choose_hint), onBack = { app.nav.pop() }) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -58,7 +60,7 @@ internal fun YearbookChooser(app: AppState) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 6.dp),
                     )
-                    Text(book.subtitle, style = Stage.body(13.sp, Stage.Paper.inkSoft), maxLines = 1)
+                    Text(book.subtitle, style = Stage.body(13.sp, Stage.Paper.inkSoft), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -82,7 +84,7 @@ private fun ChooserPage(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StageIconButton(Icons.Rounded.ArrowBackIosNew, "返回", onClick = onBack)
+            StageIconButton(Icons.Rounded.ArrowBackIosNew, stringResource(R.string.cleanup_back), onClick = onBack)
         }
         Text(title, style = Stage.title(30.sp, Stage.Paper.ink), modifier = Modifier.padding(start = 24.dp, top = 12.dp))
         Text(

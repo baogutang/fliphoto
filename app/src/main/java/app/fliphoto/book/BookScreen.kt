@@ -61,10 +61,13 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import app.fliphoto.R
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.data.BookCollection
 import app.fliphoto.data.BookKind
@@ -78,6 +81,7 @@ import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.StageTexture
 import app.fliphoto.stage.animateStageRotation
+import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.stage.rememberStageTexture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -142,12 +146,13 @@ fun BookScreen(
 ) {
     BookDiagnostics.screenCompositions++
     val spine = store.coverConfigFor(book.id, bookIndexHint).spineColor
+    val formats = rememberLocalizedFormats()
     val isYearBook = book.kind == BookKind.YEAR && book.year != null
     val pages: List<PageModel> = remember(book, spine, isYearBook) {
         buildList {
             add(
                 CoverModel(
-                    title = if (isYearBook) book.year.toString() else book.title,
+                    title = book.title,
                     isYear = isYearBook,
                     color = spine.color,
                     deepColor = spine.deepColor,
@@ -212,8 +217,8 @@ fun BookScreen(
         val measurer = rememberTextMeasurer(cacheSize = 0)
         val paperTex = rememberStageTexture(StageTexture.Paper)
         val clothTex = rememberStageTexture(StageTexture.Cloth)
-        val style = remember(geom, density, measurer, paperTex, clothTex) {
-            SpreadStyle(geom, density, measurer, paperTex, clothTex)
+        val style = remember(geom, density, measurer, paperTex, clothTex, formats) {
+            SpreadStyle(geom, density, measurer, paperTex, clothTex, formats)
         }
         LaunchedEffect(style, pages) {
             val t0 = Snapshot.withoutReadObservation { state.currentPage }
@@ -421,7 +426,7 @@ fun BookScreen(
 
         val chrome: Modifier = if (entrance == null) Modifier else Modifier.graphicsLayer { alpha = entrance.chromeAlpha() }
         BookTitle(
-            text = if (isYearBook) "我的 ${book.year}" else book.title,
+            text = if (isYearBook) stringResource(R.string.my_year, book.title) else book.title,
             wPx = wPx,
             hPx = hPx,
             rotation = rotation,
@@ -438,13 +443,13 @@ fun BookScreen(
         ) {
             StageIconButton(
                 icon = Icons.Rounded.ArrowBackIosNew,
-                contentDescription = "返回",
+                contentDescription = stringResource(R.string.cleanup_back),
                 onClick = onBack,
                 iconRotation = { rotation.value },
             )
             StageIconButton(
                 icon = Icons.Rounded.PhotoLibrary,
-                contentDescription = "全部照片",
+                contentDescription = stringResource(R.string.all_photos),
                 onClick = {
                     playing = false
                     onOpenAllPhotos()
@@ -463,7 +468,7 @@ fun BookScreen(
         ) {
             StageIconButton(
                 icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.Slideshow,
-                contentDescription = if (playing) "停止自动翻页" else "自动翻页",
+                contentDescription = if (playing) stringResource(R.string.autoflip_stop) else stringResource(R.string.autoflip_start),
                 onClick = { playing = !playing },
                 iconRotation = { rotation.value },
             )
@@ -540,7 +545,9 @@ private fun CleanPill(
     }
     val page = settled.coerceIn(0, pages.size - 1)
     val month = (pages.getOrNull(page) as? MonthModel)?.spread
-    val label = if (month == null) "清理相册" else "清理" + Stage.MonthNamesCn[month.month - 1]
+    val formats = rememberLocalizedFormats()
+    val label = if (month == null) stringResource(R.string.clean_library)
+    else stringResource(R.string.clean_month, formats.month(month.month))
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(
         Modifier
@@ -586,7 +593,7 @@ private fun BookTitle(
             }
         },
     ) {
-        Text(text = text, style = style, maxLines = 1)
+        Text(text = text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

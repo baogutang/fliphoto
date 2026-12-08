@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import app.fliphoto.stage.rememberLocalizedFormats
 import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.AnnotatedString
@@ -110,6 +111,7 @@ internal class CoverLook(
     val bandColor: Color,
     val ribbonColor: Color,
     val grain: Boolean,
+    val chinese: Boolean,
 )
 
 @Composable
@@ -118,7 +120,8 @@ internal fun rememberCoverLook(photo: Photo?, spine: BookSpineColor, title: Stri
     val measurer = sharedTextMeasurer()
     val cloth = cachedTexture(StageTexture.Cloth)
     val grain = "nograin" !in app.fliphoto.wheel.WheelTrace.off
-    return remember(image, title, measurer, cloth, spine, grain) {
+    val chinese = rememberLocalizedFormats().chinese
+    return remember(image, title, measurer, cloth, spine, grain, chinese) {
         CoverLook(
             image = image,
             title = title,
@@ -128,6 +131,7 @@ internal fun rememberCoverLook(photo: Photo?, spine: BookSpineColor, title: Stri
             bandColor = lerp(BandInk, spine.deepColor, 0.20f).copy(alpha = 0.94f),
             ribbonColor = spine.color,
             grain = grain,
+            chinese = chinese,
         )
     }
 }
@@ -175,7 +179,8 @@ internal fun CacheDrawScope.buildCover(look: CoverLook, size: Size): DrawScope.(
     } else {
         measurer.measureCached(
             title,
-            Stage.title((w * 0.135f).toSp(), CoverInk),
+            Stage.title((w * 0.135f).toSp(), CoverInk, look.chinese),
+            softWrap = false,
             constraints = Constraints(maxWidth = (w - inset * 1.6f).toInt()),
         )
     }
@@ -270,7 +275,7 @@ private object CoverMeasurer {
             style = style,
             maxLines = maxLines,
             softWrap = softWrap,
-            overflow = TextOverflow.Clip,
+            overflow = TextOverflow.Ellipsis,
             constraints = constraints,
         ).also { layouts[k] = it }
     }
@@ -278,7 +283,7 @@ private object CoverMeasurer {
 
 /**
  * Lays out one line of [text] once per process and hands back the same result afterwards (the
- * wheel brings the same years and titles back all the time). Single line, clipped.
+ * wheel brings the same years and titles back all the time). Single line with ellipsis when width is constrained.
  */
 internal fun TextMeasurer.measureCached(
     text: String,

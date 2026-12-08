@@ -17,13 +17,15 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.res.ResourcesCompat
 import app.fliphoto.R
 import app.fliphoto.data.BookCollection
 import app.fliphoto.data.Photo
-import app.fliphoto.data.PhotoRepository
 import app.fliphoto.data.decodeOrientedBitmap
 import app.fliphoto.data.YearbookTemplate
+import app.fliphoto.stage.LocalizedFormats
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
@@ -47,7 +49,14 @@ class BookVideoExporter(
         val bitmap: Bitmap,
         val dateText: String,
         val caption: String,
+        val brand: String,
     )
+
+    private data class CoverCopy(val masthead: String, val title: String, val subtitle: String, val template: String)
+    private data class OutroCopy(val ending: String, val subtitle: String, val colophon: String)
+
+    private fun coverCopy(context: Context, template: YearbookTemplate, title: String, subtitle: String, formats: LocalizedFormats) =
+        CoverCopy(context.getString(R.string.yearbook), title, subtitle, context.getString(template.label).uppercase(formats.locale))
 
     suspend fun export(
         context: Context,
@@ -63,6 +72,14 @@ class BookVideoExporter(
         val picks = selectedPhotos.take(14)
         if (picks.isEmpty()) return false
 
+        val formats = LocalizedFormats(context)
+        val cover = coverCopy(context, template, title, subtitle, formats)
+        val brand = context.getString(R.string.app_name)
+        val outro = OutroCopy(
+            context.getString(R.string.yearbook_end),
+            context.resources.getQuantityString(R.plurals.yearbook_outro_count, book.photos.size, title, book.photos.size),
+            context.getString(R.string.yearbook_colophon),
+        )
         onProgress(0.03f)
         val serifType = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_regular) }.getOrNull() ?: Typeface.SERIF
         val serifItalic = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_italic) }.getOrNull() ?: Typeface.SERIF
@@ -73,11 +90,17 @@ class BookVideoExporter(
         val scenes = ArrayList<PreparedScene>(picks.size)
         for ((idx, photo) in picks.withIndex()) {
             val bmp = decodeOrientedBitmap(context, photo.uri, 1080) ?: continue
+            val date = formats.dateOf(photo.dateMillis)
             scenes += PreparedScene(
                 photo = photo,
                 bitmap = bmp,
-                dateText = PhotoRepository.formatDateShort(photo.dateMillis),
-                caption = "${PhotoRepository.monthOf(photo.dateMillis)}月 · 第${idx + 1}张",
+                dateText = formats.exportDate(date),
+                caption = context.getString(
+                    R.string.yearbook_photo_caption,
+                    if (formats.chinese) formats.digits(date.monthValue) else formats.month(date.monthValue),
+                    idx + 1,
+                ),
+                brand = brand,
             )
             onProgress(0.03f + 0.14f * (idx + 1).toFloat() / picks.size)
         }
@@ -209,7 +232,7 @@ class BookVideoExporter(
                         val angle = -easedOpen * 105f
                         canvas.save()
                         apply3DPageFlip(canvas, camera, camMatrix, bookRect(), angle)
-                        drawCoverPage(canvas, scenes.first(), template, title, subtitle, displayType, serifItalic, monoType)
+                        drawCoverIntoRect(canvas, bookRect(), scenes.first().bitmap, template, cover, displayType, serifItalic, monoType)
                         canvas.restore()
                     }
                 }
@@ -267,7 +290,7 @@ class BookVideoExporter(
                 val t = f.toFloat() / (outroFrames - 1).coerceAtLeast(1)
                 postFrame { canvas ->
                     drawBackdrop(canvas, template)
-                    drawOutroColophon(canvas, book, template, title, t, serifItalic, monoType)
+                    drawOutroColophon(canvas, outro, template, t, serifItalic, monoType)
                 }
             }
 
@@ -318,7 +341,8 @@ class BookVideoExporter(
 
         canvas.drawColor(toArgb(template.paperColor))
         val rect = RectF(64f, 64f, 1016f, 1376f)
-        drawCoverIntoRect(canvas, rect, heroBitmap, template, title, subtitle, displayType, serifItalic, monoType)
+        val cover = coverCopy(context, template, title, subtitle, LocalizedFormats(context))
+        drawCoverIntoRect(canvas, rect, heroBitmap, template, cover, displayType, serifItalic, monoType)
         return out
     }
 
@@ -371,26 +395,12 @@ class BookVideoExporter(
         }
     }
 
-    private fun drawCoverPage(
-        canvas: Canvas,
-        scene: PreparedScene,
-        template: YearbookTemplate,
-        title: String,
-        subtitle: String,
-        displayType: Typeface,
-        serifItalic: Typeface,
-        monoType: Typeface,
-    ) {
-        drawCoverIntoRect(canvas, bookRect(), scene.bitmap, template, title, subtitle, displayType, serifItalic, monoType)
-    }
-
     private fun drawCoverIntoRect(
         canvas: Canvas,
         r: RectF,
         heroBitmap: Bitmap,
         template: YearbookTemplate,
-        title: String,
-        subtitle: String,
+        copy: CoverCopy,
         displayType: Typeface,
         serifItalic: Typeface,
         monoType: Typeface,
@@ -421,15 +431,15 @@ class BookVideoExporter(
             color = Color.argb(225, 250, 232, 185)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("年度影集", r.centerX(), r.top + 108f, mastP)
+        canvas.drawFittedText(copy.masthead, r.centerX(), r.top + 108f, mastP, r.width() - 128f)
 
         val yearP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = displayType
-            textSize = if (title.length <= 4) 220f else 130f
+            textSize = if (copy.title.length <= 4) 220f else 130f
             color = Color.rgb(252, 245, 230)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText(title, r.centerX(), r.top + 310f, yearP)
+        canvas.drawFittedText(copy.title, r.centerX(), r.top + 310f, yearP, r.width() - 128f)
 
         // Left spine hinge shadow
         val spine = Paint().apply {
@@ -447,7 +457,7 @@ class BookVideoExporter(
             color = Color.rgb(248, 244, 235)
             textAlign = Paint.Align.LEFT
         }
-        canvas.drawText(subtitle, r.left + 64f, r.bottom - 96f, subP)
+        canvas.drawFittedText(copy.subtitle, r.left + 64f, r.bottom - 96f, subP, r.width() - 128f)
 
         val tagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = monoType
@@ -455,7 +465,7 @@ class BookVideoExporter(
             letterSpacing = 0.14f
             color = toArgb(template.accentColor)
         }
-        canvas.drawText(template.label.uppercase(), r.left + 64f, r.bottom - 54f, tagP)
+        canvas.drawFittedText(copy.template, r.left + 64f, r.bottom - 54f, tagP, r.width() - 128f)
         canvas.restore()
     }
 
@@ -518,7 +528,6 @@ class BookVideoExporter(
             letterSpacing = 0.16f
             color = toArgb(template.accentColor)
         }
-        canvas.drawText(scene.caption, photoRect.left, r.top + 88f, headP)
 
         val dateTopP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = monoType
@@ -526,7 +535,9 @@ class BookVideoExporter(
             color = Color.argb(150, Color.red(toArgb(template.inkColor)), Color.green(toArgb(template.inkColor)), Color.blue(toArgb(template.inkColor)))
             textAlign = Paint.Align.RIGHT
         }
-        canvas.drawText(scene.dateText, photoRect.right, r.top + 88f, dateTopP)
+        canvas.drawFittedText(scene.dateText, photoRect.right, r.top + 88f, dateTopP, photoRect.width() * 0.45f)
+        val captionWidth = photoRect.width() - dateTopP.measureText(scene.dateText).coerceAtMost(photoRect.width() * 0.45f) - 24f
+        canvas.drawFittedText(scene.caption, photoRect.left, r.top + 88f, headP, captionWidth)
 
         // Bottom typography
         val bigDate = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -534,14 +545,14 @@ class BookVideoExporter(
             textSize = 68f
             color = toArgb(template.inkColor)
         }
-        canvas.drawText(scene.dateText, photoRect.left, r.bottom - 145f, bigDate)
+        canvas.drawFittedText(scene.dateText, photoRect.left, r.bottom - 145f, bigDate, photoRect.width())
 
         val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = serifType
             textSize = 30f
             color = Color.argb(165, Color.red(toArgb(template.inkColor)), Color.green(toArgb(template.inkColor)), Color.blue(toArgb(template.inkColor)))
         }
-        canvas.drawText("FliPhoto", photoRect.left, r.bottom - 84f, subP)
+        canvas.drawText(scene.brand, photoRect.left, r.bottom - 84f, subP)
 
         // Left binding gutter crease shadow
         val gutter = Paint().apply {
@@ -557,9 +568,8 @@ class BookVideoExporter(
 
     private fun drawOutroColophon(
         canvas: Canvas,
-        book: BookCollection,
+        copy: OutroCopy,
         template: YearbookTemplate,
-        title: String,
         t: Float,
         serifItalic: Typeface,
         monoType: Typeface,
@@ -571,7 +581,7 @@ class BookVideoExporter(
             color = Color.argb(alpha, 246, 242, 234)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("完", width * 0.5f, height * 0.45f, pMain)
+        canvas.drawFittedText(copy.ending, width * 0.5f, height * 0.45f, pMain, width * 0.86f)
 
         val pSub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = monoType
@@ -580,7 +590,7 @@ class BookVideoExporter(
             color = Color.argb(alpha, Color.red(toArgb(template.accentColor)), Color.green(toArgb(template.accentColor)), Color.blue(toArgb(template.accentColor)))
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("$title · ${book.photos.size} 张", width * 0.5f, height * 0.52f, pSub)
+        canvas.drawFittedText(copy.subtitle, width * 0.5f, height * 0.52f, pSub, width * 0.86f)
 
         val pBrand = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = monoType
@@ -589,7 +599,18 @@ class BookVideoExporter(
             color = Color.argb((alpha * 0.55f).toInt(), 246, 242, 234)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("FliPhoto · 在这台手机上本地制作", width * 0.5f, height * 0.88f, pBrand)
+        canvas.drawFittedText(copy.colophon, width * 0.5f, height * 0.88f, pBrand, width * 0.86f)
+    }
+
+    private fun Canvas.drawFittedText(text: String, x: Float, y: Float, paint: Paint, maxWidth: Float) {
+        val naturalWidth = paint.measureText(text)
+        if (naturalWidth <= maxWidth) {
+            drawText(text, x, y, paint)
+            return
+        }
+        val fitted = TextPaint(paint).apply { textSize *= (maxWidth / naturalWidth).coerceAtLeast(0.55f) }
+        val label = TextUtils.ellipsize(text, fitted, maxWidth, TextUtils.TruncateAt.END)
+        drawText(label, 0, label.length, x, y, fitted)
     }
 
     private fun drawCenterCrop(canvas: Canvas, bmp: Bitmap, dst: RectF, zoom: Float) {

@@ -17,10 +17,9 @@ import app.fliphoto.R
 import app.fliphoto.app.hasMediaAccess
 import app.fliphoto.data.Photo
 import app.fliphoto.data.PhotoRepository
-import java.text.DateFormat
+import app.fliphoto.stage.LocalizedFormats
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Date
 import java.util.concurrent.Executors
 
 private const val RefreshAction = "app.fliphoto.widget.REFRESH"
@@ -43,6 +42,11 @@ class MemoryLaunch(val date: LocalDate, val monthFallback: Boolean, val photoId:
 
 class MemoriesWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_LOCALE_CHANGED) {
+            val ids = widgetIds(context)
+            if (ids.isNotEmpty()) updateAsync(context, ids)
+            return
+        }
         if (intent.action != RefreshAction) {
             super.onReceive(context, intent)
             return
@@ -104,8 +108,9 @@ class MemoriesWidget : AppWidgetProvider() {
             val fallback = memories.isEmpty()
             val candidates = if (fallback) PhotoRepository.thisMonthStills(stills, now) else memories
             val sorted = candidates.sortedBy { it.id }
+            val formats = LocalizedFormats(context)
             for (id in ids) {
-                runCatching { render(context, manager, id, today, sorted, hasAccess, fallback, advance) }
+                runCatching { render(context, manager, id, today, sorted, hasAccess, fallback, advance, formats) }
                     .onFailure { Log.w("MemoriesWidget", "Widget update failed", it) }
             }
         }
@@ -119,6 +124,7 @@ class MemoriesWidget : AppWidgetProvider() {
             hasAccess: Boolean,
             fallback: Boolean,
             advance: Boolean,
+            formats: LocalizedFormats,
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_memories)
             val prefs = prefs(context)
@@ -153,7 +159,7 @@ class MemoriesWidget : AppWidgetProvider() {
                 }
             }
             val detail = when {
-                selected != null -> DateFormat.getDateInstance(DateFormat.MEDIUM, context.resources.configuration.locales[0]).format(Date(selected.dateMillis))
+                selected != null -> formats.date(selected.dateMillis)
                 !hasAccess -> context.getString(R.string.widget_memories_permission)
                 else -> context.getString(R.string.widget_memories_empty)
             }
@@ -164,6 +170,7 @@ class MemoriesWidget : AppWidgetProvider() {
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             views.setTextViewText(R.id.memory_title, title)
             views.setTextViewText(R.id.memory_date, detail)
+            views.setContentDescription(R.id.memory_refresh, context.getString(R.string.widget_memories_refresh))
             if (bitmap != null) views.setImageViewBitmap(R.id.memory_image, bitmap)
             views.setViewVisibility(R.id.memory_image, if (bitmap == null) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.memory_shade, if (bitmap == null) View.GONE else View.VISIBLE)

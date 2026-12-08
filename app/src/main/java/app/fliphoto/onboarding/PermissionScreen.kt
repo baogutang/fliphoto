@@ -24,10 +24,12 @@ import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.cover.ClosedBook
 import app.fliphoto.cover.ClosedBookCoverFraction
 import app.fliphoto.cover.CoverShape
@@ -53,9 +55,9 @@ import java.util.Calendar
 @Composable
 fun PermissionScreen(onRequest: () -> Unit, deniedOnce: Boolean, modifier: Modifier = Modifier) {
     OnboardingPage(
-        title = "把相册变成一本本能翻的书",
-        body = if (deniedOnce) "需要相册权限才能生成翻页书。可以在系统设置里打开。" else "照片只在这台手机上处理，不会上传。",
-        actionText = if (deniedOnce) "去设置" else "允许访问相册",
+        title = stringResource(R.string.permission_title),
+        body = if (deniedOnce) stringResource(R.string.permission_settings_body) else stringResource(R.string.permission_private),
+        actionText = if (deniedOnce) stringResource(R.string.permission_settings) else stringResource(R.string.permission_allow),
         onAction = onRequest,
         modifier = modifier,
     )
@@ -65,7 +67,7 @@ fun PermissionScreen(onRequest: () -> Unit, deniedOnce: Boolean, modifier: Modif
 @Composable
 fun EmptyLibraryScreen(modifier: Modifier = Modifier) {
     OnboardingPage(
-        title = "相册里还没有照片。",
+        title = stringResource(R.string.empty_library),
         body = null,
         actionText = null,
         onAction = {},

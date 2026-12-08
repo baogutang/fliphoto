@@ -55,20 +55,23 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
 import app.fliphoto.app.PerfTrace
 import app.fliphoto.app.traceMeasure
 import app.fliphoto.data.Photo
 import app.fliphoto.picker.PhotoThumb
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
+import app.fliphoto.stage.rememberLocalizedFormats
 import kotlinx.coroutines.channels.Channel
 import kotlin.math.roundToInt
 
@@ -138,7 +141,7 @@ fun TimelineScreen(
     Box(modifier.fillMaxSize().background(Stage.Paper.bg)) {
         if (model.entries.isEmpty()) {
             Text(
-                "相册里还没有照片。",
+                stringResource(R.string.empty_library),
                 style = Stage.title(17.sp, Stage.Paper.inkSoft),
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -191,7 +194,7 @@ fun TimelineScreen(
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StageIconButton(Icons.Rounded.ChevronLeft, "返回", onClick = onBack)
+            StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), onClick = onBack)
             val g = pinned
             if (g >= 0) {
                 Box(Modifier.padding(start = 12.dp)) { MonthTitle(model.groupYear[g], model.groupMonth[g]) }
@@ -233,7 +236,9 @@ private fun PhotoCell(photo: Photo, cellPx: Int, onOpen: (Photo) -> Unit) {
                     .background(Color(0x99000000))
                     .padding(horizontal = 7.dp, vertical = 2.dp),
             ) {
-                Text(formatDuration(photo.durationMs), style = Stage.body(11.sp, Color.White))
+                val formats = rememberLocalizedFormats()
+                val duration = remember(formats, photo.durationMs) { formats.duration(photo.durationMs / 1000L) }
+                Text(duration, style = Stage.body(11.sp, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -242,19 +247,25 @@ private fun PhotoCell(photo: Photo, cellPx: Int, onOpen: (Photo) -> Unit) {
 /** "2026 年 8 月": the numbers in the heavy serif (the month in its month colour), the rest in bold sans. */
 @Composable
 private fun MonthTitle(year: Int, month: Int, modifier: Modifier = Modifier, ink: Color = Stage.Paper.ink) {
-    val text = remember(year, month, ink) {
+    val formats = rememberLocalizedFormats()
+    val text = remember(year, month, ink, formats) {
+        val label = formats.monthYear(year, month)
+        val yearLabel = formats.digits(year)
+        val monthLabel = if (formats.chinese) formats.digits(month) else formats.month(month)
         buildAnnotatedString {
+            append(label)
             val numeral = SpanStyle(fontFamily = Stage.NumeralFamily, fontWeight = FontWeight.Black, fontSize = 26.sp)
-            withStyle(numeral.copy(color = ink)) { append(year.toString()) }
-            append(" 年 ")
-            withStyle(numeral.copy(color = Stage.monthColor(month))) { append(month.toString()) }
-            append(" 月")
+            val yearStart = label.indexOf(yearLabel)
+            if (yearStart >= 0) addStyle(numeral.copy(color = ink), yearStart, yearStart + yearLabel.length)
+            val monthStart = label.lastIndexOf(monthLabel)
+            if (monthStart >= 0) addStyle(numeral.copy(color = Stage.monthColor(month)), monthStart, monthStart + monthLabel.length)
         }
     }
     Text(
         text = text,
         style = Stage.title(16.sp, ink).copy(lineHeight = 32.sp),
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier,
     )
 }
@@ -285,6 +296,11 @@ private fun FastScroller(
 
     LaunchedEffect(state) { for (i in jump) state.scrollToItem(i) }
 
+    val formats = rememberLocalizedFormats()
+    val bubbleLabels = remember(model, formats) {
+        List(model.groupCount) { formats.monthYear(model.groupYear[it], model.groupMonth[it], short = true) }
+    }
+
     fun listProgress(): Float {
         val visible = state.layoutInfo.visibleItemsInfo.size
         val maxFirst = (total - visible).coerceAtLeast(1)
@@ -311,7 +327,7 @@ private fun FastScroller(
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 val g = bubbleGroup.coerceIn(0, model.groupCount - 1)
-                Text("${model.groupYear[g]} 年 ${model.groupMonth[g]} 月", style = Stage.title(14.sp, Color.White), maxLines = 1)
+                Text(bubbleLabels[g], style = Stage.title(14.sp, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box(
@@ -356,12 +372,4 @@ private fun FastScroller(
             )
         }
     }
-}
-
-private fun formatDuration(ms: Long): String {
-    val s = (ms / 1000).coerceAtLeast(0)
-    val h = s / 3600
-    val m = (s % 3600) / 60
-    val sec = s % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
 }

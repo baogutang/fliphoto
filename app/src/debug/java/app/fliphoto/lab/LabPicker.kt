@@ -60,7 +60,7 @@ fun LabPicker(env: LabEnv) {
             ) {
                 ClosedBook(book, env.store, index, Modifier.width(240.dp).height(292.dp))
                 val c = env.store.coverConfigFor(book.id, index)
-                Text("书脊 ${c.spineColor.label} · 封面 ${c.customPhotoId ?: "自动"}", style = Stage.body(14.sp, Stage.Paper.inkSoft))
+                Text("书脊 ${androidx.compose.ui.res.stringResource(c.spineColor.label)} · 封面 ${c.customPhotoId ?: "自动"}", style = Stage.body(14.sp, Stage.Paper.inkSoft))
                 StagePill("重新打开", onClick = { open = true })
             }
         }

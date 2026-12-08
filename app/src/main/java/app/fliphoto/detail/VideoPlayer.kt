@@ -46,6 +46,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,8 +60,10 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import app.fliphoto.R
 import app.fliphoto.data.Photo
 import app.fliphoto.stage.Stage
+import app.fliphoto.stage.rememberLocalizedFormats
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
@@ -346,6 +350,9 @@ private fun Modifier.layoutOffsetFromRotation(
 
 @Composable
 private fun VideoControlBar(controller: VideoController, modifier: Modifier = Modifier) {
+    val formats = rememberLocalizedFormats()
+    val remaining = controller.remainingSeconds
+    val countdown = remember(formats, remaining) { formats.duration(remaining, showHours = false) }
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -364,7 +371,7 @@ private fun VideoControlBar(controller: VideoController, modifier: Modifier = Mo
         ) {
             Icon(
                 imageVector = if (controller.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = if (controller.isPlaying) "暂停" else "播放",
+                contentDescription = if (controller.isPlaying) stringResource(R.string.video_pause) else stringResource(R.string.video_play),
                 tint = Stage.Night.ink,
                 modifier = Modifier.size(22.dp),
             )
@@ -395,15 +402,11 @@ private fun VideoControlBar(controller: VideoController, modifier: Modifier = Mo
                 },
         )
         Text(
-            text = "-" + formatClock(controller.remainingSeconds),
+            text = stringResource(R.string.video_remaining, countdown),
             style = Stage.body(12.sp, Stage.Night.inkSoft),
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.width(52.dp).padding(start = 8.dp),
         )
     }
-}
-
-internal fun formatClock(seconds: Long): String {
-    val s = seconds.coerceAtLeast(0L)
-    return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
 }

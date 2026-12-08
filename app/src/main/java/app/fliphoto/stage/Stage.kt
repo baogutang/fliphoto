@@ -1,7 +1,10 @@
 package app.fliphoto.stage
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.DeviceFontFamilyName
 import androidx.compose.ui.text.font.Font
@@ -102,13 +105,6 @@ object Stage {
 
     fun monthColor(month1to12: Int): Color = MonthColors[(month1to12 - 1).coerceIn(0, 11)]
 
-    val MonthNamesCn: List<String> = listOf(
-        "一月", "二月", "三月", "四月", "五月", "六月",
-        "七月", "八月", "九月", "十月", "十一月", "十二月",
-    )
-
-    val WeekdayNamesCn: List<String> = listOf("一", "二", "三", "四", "五", "六", "日")
-
     // --- Type ---
     /** Heavy serif numerals: years, dates ("8.30"), month numbers ("08"). */
     val NumeralFamily: FontFamily = PlayfairDisplay
@@ -145,9 +141,16 @@ object Stage {
         deviceSans(FontWeight.Black),
     )
 
-    /** Chinese titles and labels: system sans, heavy. */
-    fun title(size: TextUnit, color: Color = Color.Unspecified): TextStyle = TextStyle(
-        fontFamily = SansFamily,
+    @Composable
+    fun title(size: TextUnit, color: Color = Color.Unspecified): TextStyle {
+        val locales = LocalConfiguration.current.locales
+        val chinese = remember(locales) { LocalizedFormats.localeOf(locales).language == "zh" }
+        return title(size, color, chinese)
+    }
+
+    /** Titles use the heavy display face in English and the system sans in Chinese. */
+    internal fun title(size: TextUnit, color: Color = Color.Unspecified, chinese: Boolean): TextStyle = TextStyle(
+        fontFamily = if (chinese) SansFamily else PlayfairDisplay,
         fontWeight = FontWeight.ExtraBold,
         fontSize = size,
         lineHeight = size * 1.2f,

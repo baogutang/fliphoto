@@ -71,7 +71,7 @@ fun LabDetail(env: LabEnv) {
 
     val committer = rememberDeleteCommitter(queue, library, env.store) { r ->
         lastResult = r
-        say("系统确认：移走 ${r.count} 项，${PhotoRepository.humanBytes(r.bytes)}")
+        say("系统确认：移走 ${r.count} 项，${app.fliphoto.stage.LocalizedFormats(context).size(r.bytes)}")
     }
 
     LaunchedEffect(Unit) { library.reload() }
@@ -117,7 +117,7 @@ fun LabDetail(env: LabEnv) {
         val expectBytes = sample[0].sizeBytes + sample[1].sizeBytes
         val ok = r.count == 2 && r.bytes == expectBytes && removed == setOf(sample[0].id, sample[1].id) &&
             bytes == expectBytes && fq.pending.map { it.id } == listOf(sample[2].id)
-        say("确认后处理自检（假数据）：$ok  移走 ${r.count} 项 ${PhotoRepository.humanBytes(r.bytes)}，队列剩 ${fq.pending.size}")
+        say("确认后处理自检（假数据）：$ok  移走 ${r.count} 项 ${app.fliphoto.stage.LocalizedFormats(context).size(r.bytes)}，队列剩 ${fq.pending.size}")
     }
 
     suspend fun runSimilar(clear: Boolean, all: Boolean = false) {
@@ -199,7 +199,7 @@ fun LabDetail(env: LabEnv) {
                         style = Stage.body(11.sp, Color.White),
                     )
                     Text(
-                        "图片 ${st.images} 视频 ${st.videos} 重复id ${st.duplicateIds} · items ${items.size} · 读取 ${library.reloadCount} 次 · 待删 ${queue.pending.size} (${PhotoRepository.humanBytes(queue.pendingBytes)})",
+                        "图片 ${st.images} 视频 ${st.videos} 重复id ${st.duplicateIds} · items ${items.size} · 读取 ${library.reloadCount} 次 · 待删 ${queue.pending.size} (${app.fliphoto.stage.LocalizedFormats(context).size(queue.pendingBytes)})",
                         style = Stage.body(11.sp, Color.White),
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {

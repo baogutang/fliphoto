@@ -26,12 +26,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import app.fliphoto.data.MonthSpread
 import app.fliphoto.data.Photo
+import app.fliphoto.stage.LocalizedFormats
 import app.fliphoto.stage.Stage
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
@@ -64,7 +66,7 @@ internal class HeaderLayout(
     val indexCenters: FloatArray,
     val indexWidths: FloatArray,
     val numeralX: Float,
-    /** 0 = regular sizes; 1 = smaller index; 2 = smaller index and month name (long names). */
+    /** 0 = regular sizes; 1 = smaller index; 2–3 = smaller index and progressively smaller month names. */
     val compact: Int,
 )
 
@@ -80,6 +82,7 @@ internal class SpreadStyle(
     private val measurer: TextMeasurer,
     paperTex: ImageBitmap,
     private val clothTex: ImageBitmap,
+    private val formats: LocalizedFormats,
 ) {
     val w = geom.width
     val s = geom.spreadW
@@ -99,8 +102,9 @@ internal class SpreadStyle(
 
     private fun sp(px: Float) = with(density) { px.toSp() }
 
-    private val monthStyle = Stage.title(sp(0.066f * w))
-    private val monthCompactStyle = Stage.title(sp(0.057f * w))
+    private val monthStyle = Stage.title(sp(0.066f * w), chinese = formats.chinese)
+    private val monthCompactStyle = Stage.title(sp(0.057f * w), chinese = formats.chinese)
+    private val monthSmallStyle = Stage.title(sp(0.048f * w), chinese = formats.chinese)
     private val yearStyle = Stage.numeral(sp(0.027f * w))
     private val indexStyle = Stage.body(sp(0.0122f * w))
     private val indexCompactStyle = Stage.body(sp(0.0102f * w))
@@ -111,7 +115,7 @@ internal class SpreadStyle(
     private val dayStyle = sans(0.0245f * w, FontWeight.Medium)
     private val badgeStyle = sans(0.0135f * w, FontWeight.Bold)
     private val coverYearStyle = Stage.numeral(sp(0.235f * w))
-    private val coverTitleStyle = Stage.title(sp(0.085f * w)).copy(textAlign = TextAlign.Center)
+    private val coverTitleStyle = Stage.title(sp(0.085f * w), chinese = formats.chinese).copy(textAlign = TextAlign.Center)
 
     private fun sans(px: Float, weight: FontWeight) =
         TextStyle(fontFamily = Stage.SansFamily, fontWeight = weight, fontSize = sp(px))
@@ -123,7 +127,7 @@ internal class SpreadStyle(
             measurer.measure(value, style, softWrap = false, maxLines = 1)
         }
 
-    fun dayText(day: Int) = text('d', day.toString(), dayStyle)
+    fun dayText(day: Int) = text('d', formats.digits(day), dayStyle)
 
     /** Paper with grain baked in: one bitmap-shader fill, no per-draw blending. */
     val paperBrush: Brush = ShaderBrush(
@@ -165,28 +169,28 @@ internal class SpreadStyle(
      */
     fun prewarm(months: List<MonthSpread>) {
         for (d in 1..31) dayText(d)
-        for (c in 0 until 7) text('w', Stage.WeekdayNamesCn[c], weekStyle)
+        for (c in 0 until 7) text('w', formats.weekdays[c], weekStyle)
         for (m in months) {
             val hl = header(m.month, m.year)
             monthText(m.month, hl.compact)
             indexText(m.month, hl.compact, strong = true)
         }
-        for (b in 2..99) text('b', b.toString(), badgeStyle)
+        for (b in 2..99) text('b', formats.digits(b), badgeStyle)
     }
 
     fun header(month: Int, year: Int): HeaderLayout = headerCache.getOrPut(year * 100L + month) {
-        val yr = text('y', year.toString(), yearStyle)
-        val num = text('n', month.toString().padStart(2, '0'), numeralStyle)
+        val yr = text('y', formats.digits(year), yearStyle)
+        val num = text('n', formats.digits(month, 2), numeralStyle)
         val nameX = marginX + 0.003f * s
         val numeralX = s - marginX - num.size.width - 0.002f * s
         val gap = 0.016f * w
         var result: HeaderLayout? = null
-        for (compact in 0..2) {
+        for (compact in 0..3) {
             val name = monthText(month, compact)
             val yearX = nameX + name.size.width + 0.012f * w
             val x0 = yearX + yr.size.width + 0.02f * w
             val x1 = numeralX - 0.02f * w
-            val widths = FloatArray(12) { indexText(it + 1, compact).size.width.toFloat() }
+            val widths = FloatArray(12) { indexText(it + 1, compact, strong = it + 1 == month).size.width.toFloat() }
             val centers = FloatArray(12)
             val minGap = spreadIndex(widths, centers, x0, h - gap, h + gap, x1)
             result = HeaderLayout(nameX, yearX, centers, widths, numeralX, compact)
@@ -196,15 +200,18 @@ internal class SpreadStyle(
     }
 
     private fun monthText(month: Int, compact: Int) =
-        if (compact >= 2) text('M', Stage.MonthNamesCn[month - 1], monthCompactStyle)
-        else text('m', Stage.MonthNamesCn[month - 1], monthStyle)
+        when (compact) {
+            0, 1 -> text('m', formats.month(month), monthStyle)
+            2 -> text('M', formats.month(month), monthCompactStyle)
+            else -> text('q', formats.month(month), monthSmallStyle)
+        }
 
     private fun indexText(month: Int, compact: Int, strong: Boolean = false): TextLayoutResult {
         val small = compact >= 1
         val tag = if (small) (if (strong) 'J' else 'j') else (if (strong) 'I' else 'i')
         val style = if (small) (if (strong) indexStrongCompactStyle else indexCompactStyle)
         else (if (strong) indexStrongStyle else indexStyle)
-        return text(tag, Stage.MonthNamesCn[month - 1], style)
+        return text(tag, formats.month(month, short = true), style)
     }
 
     /**
@@ -278,7 +285,7 @@ internal class SpreadStyle(
         if (vis(hl.nameX, hl.nameX + name.size.width)) {
             drawText(name, theme, topLeft = Offset(hl.nameX, 0.168f * p - name.firstBaseline))
         }
-        val yr = text('y', m.year.toString(), yearStyle)
+        val yr = text('y', formats.digits(m.year), yearStyle)
         if (vis(hl.yearX, hl.yearX + yr.size.width)) {
             drawText(yr, theme.copy(alpha = 0.62f), topLeft = Offset(hl.yearX, 0.158f * p - yr.firstBaseline))
         }
@@ -289,7 +296,7 @@ internal class SpreadStyle(
             if (!vis(l, l + t.size.width)) continue
             drawText(t, if (current) theme else Stage.Paper.inkFaint, topLeft = Offset(l, 0.150f * p - t.firstBaseline))
         }
-        val num = text('n', m.month.toString().padStart(2, '0'), numeralStyle)
+        val num = text('n', formats.digits(m.month, 2), numeralStyle)
         if (vis(hl.numeralX, hl.numeralX + num.size.width)) {
             drawText(num, theme, topLeft = Offset(hl.numeralX, 0.163f * p - num.firstBaseline))
         }
@@ -308,7 +315,7 @@ internal class SpreadStyle(
                 size = Size(colW - 2 * chipGap, chipH),
                 cornerRadius = CornerRadius(chipH * 0.34f),
             )
-            val t = text('w', Stage.WeekdayNamesCn[c], weekStyle)
+            val t = text('w', formats.weekdays[c], weekStyle)
             drawText(
                 t,
                 theme,
@@ -393,7 +400,7 @@ internal class SpreadStyle(
         var x = r.left + 0.0075f * w
         val bottom = r.bottom - 0.0065f * w
         if (cover.count > 1) {
-            val t = text('b', cover.count.toString(), badgeStyle)
+            val t = text('b', formats.digits(cover.count), badgeStyle)
             val padX = 0.0055f * w
             val bh = t.size.height * 0.92f
             val bw = max(t.size.width + 2 * padX, bh)
@@ -467,6 +474,7 @@ internal class SpreadStyle(
                 c.title,
                 coverTitleStyle,
                 maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
                 constraints = Constraints(maxWidth = (s * 0.8f).roundToInt()),
             )
             drawText(t, Color.White.copy(alpha = 0.92f), topLeft = Offset((s - t.size.width) / 2f, (p - t.size.height) / 2f))
