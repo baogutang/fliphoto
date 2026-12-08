@@ -96,7 +96,7 @@ Tap a day, a month, or your whole library to enter a pure-black photo wheel buil
 - **Detail view.** Pinch to zoom, play videos inline, and inspect capture metadata.
 - **Timeline.** A fast-scrolling grid of your entire library when you just want to jump across months.
 - **Annual keepsakes (Android).** Export a year's book into a poster or video saved directly to your device gallery (`Pictures/FliPhoto` and `Movies/FliPhoto`).
-- **Home screen widget (Android).** An **On This Day** widget that brings past years quietly onto your home screen.
+- **Home screen widget (Android, iPhone, iPad).** An **On This Day** widget that brings past years quietly onto your home screen.
 - **Landscape-aware.** Turn your phone sideways and the book and photo wheel rotate upright automatically.
 
 ## Privacy and safe deletion
