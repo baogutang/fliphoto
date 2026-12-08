@@ -45,7 +45,9 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.fliphoto.R
 import app.fliphoto.data.AtelierStore
+import app.fliphoto.data.MemoryBookLabels
 import app.fliphoto.data.PhotoRepository
 import app.fliphoto.home.rememberHomeWheelState
 import app.fliphoto.media.DeleteQueue
@@ -60,6 +62,10 @@ import app.fliphoto.stage.StageOrientation
 import app.fliphoto.stage.rememberStageOrientation
 import app.fliphoto.detail.VideoPlayerPool
 import app.fliphoto.timeline.TimelineModel
+import app.fliphoto.widget.MemoriesWidget
+import app.fliphoto.widget.MemoryLaunch
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -71,7 +77,7 @@ import kotlinx.coroutines.withContext
  * (debug lab: `fp launch app orient left`).
  */
 @Composable
-fun FliPhotoApp(forcedOrientation: StageOrientation? = null) {
+fun FliPhotoApp(forcedOrientation: StageOrientation? = null, memoryLaunch: MemoryLaunch? = null) {
     val context = LocalContext.current
     val orientation = rememberStageOrientation(forcedOrientation)
     CompositionLocalProvider(LocalStageOrientation provides orientation) {
@@ -96,6 +102,8 @@ fun FliPhotoApp(forcedOrientation: StageOrientation? = null) {
             onPauseOrDispose { }
         }
 
+        LaunchedEffect(access) { MemoriesWidget.refreshInstalled(context) }
+
         if (!access) {
             SystemBarIcons(night = false)
             PermissionScreen(
@@ -103,13 +111,13 @@ fun FliPhotoApp(forcedOrientation: StageOrientation? = null) {
                 deniedOnce = deniedOnce,
             )
         } else {
-            AppContent(store, haptics, sounds)
+            AppContent(store, haptics, sounds, memoryLaunch)
         }
     }
 }
 
 @Composable
-private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookSoundEngine) {
+private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookSoundEngine, memoryLaunch: MemoryLaunch?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val library = remember { MediaLibrary(context, scope) }
@@ -131,16 +139,53 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
     val items = library.items
     val favorites = store.favoriteIds.keys.toSet()
     val custom = store.customBooks.toList()
-    LaunchedEffect(loaded, items, favorites, custom) {
+    var savedMemoryDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var savedMemoryFallback by rememberSaveable { mutableStateOf(false) }
+    var handledMemory by remember { mutableStateOf<MemoryLaunch?>(null) }
+    val pendingMemory = memoryLaunch?.takeUnless { it === handledMemory }
+    val widgetBookOpen = nav.stack.any { it is Route.Book && it.initialPage > 0 } ||
+        (nav.transit?.over as? Route.Book)?.initialPage?.let { it > 0 } == true
+    val memoryDay = pendingMemory?.date?.toEpochDay() ?: savedMemoryDay.takeIf { widgetBookOpen }
+    val memoryFallback = pendingMemory?.monthFallback ?: (widgetBookOpen && savedMemoryFallback)
+    LaunchedEffect(loaded, items, favorites, custom, memoryDay, memoryFallback, memoryLaunch) {
         if (!loaded) return@LaunchedEffect
-        val next = withContext(Dispatchers.Default) { PhotoRepository.buildBookShelf(items, favorites, custom) }
+        val memoryDate = memoryDay?.let(LocalDate::ofEpochDay)
+        val now = memoryDate?.atStartOfDay(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
+            ?: System.currentTimeMillis()
+        val labels = memoryDate?.let {
+            MemoryBookLabels(
+                context.getString(R.string.widget_memories_title),
+                context.getString(R.string.widget_memories_short),
+                context.getString(R.string.widget_memories_subtitle, it.monthValue, it.dayOfMonth),
+            )
+        }
+        val next = withContext(Dispatchers.Default) {
+            PhotoRepository.buildBookShelf(items, favorites, custom, now, memoryFallback, labels)
+        }
         app.shelf = next
+        if (pendingMemory != null) {
+            handledMemory = pendingMemory
+            savedMemoryDay = memoryDay
+            savedMemoryFallback = memoryFallback
+            app.cancelAutoOpen()
+            app.flight.end()
+            app.curtain.gateOpen = false
+            val book = next.firstOrNull { it.id == PhotoRepository.OnThisDayBookId }
+            if (book != null) {
+                val index = book.months.indexOfFirst { month -> month.photos.any { it.id == pendingMemory.photoId } }
+                nav.resetTo(Route.Book(book.id, (index + 1).coerceAtLeast(1)))
+            } else {
+                nav.resetTo()
+            }
+        }
         // Ready before the timeline is first opened (its first frame would build it otherwise).
         withContext(Dispatchers.Default) { TimelineModel.of(items) }
     }
 
+    PrepareCleanup(app, loaded)
+
     // Deletes are committed here, at the root: the wheel asks and leaves at once.
-    app.committer = rememberDeleteCommitter(deleteQueue, library, store, monthKey = app.commitMonthKey)
+    app.committer = rememberDeleteCommitter(deleteQueue, library, store)
     app.timelineCommitter = rememberDeleteCommitter(app.timelineQueue, library, store)
 
     nav.runner = remember(app) { { t -> runTransit(app, t) } }

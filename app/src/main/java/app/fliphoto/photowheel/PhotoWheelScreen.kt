@@ -4,6 +4,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -11,16 +12,20 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
@@ -28,7 +33,6 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,7 +40,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,10 +64,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.R
+import app.fliphoto.compare.Comparison
+import app.fliphoto.compare.PhotoCompareScreen
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.detail.DetailActionBar
 import app.fliphoto.detail.DetailInfoCard
@@ -80,7 +87,6 @@ import app.fliphoto.sensory.BookSoundEngine
 import app.fliphoto.sensory.HapticEngine
 import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.Stage
-import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.animateStageRotation
 import app.fliphoto.wheel.OrbitalWheel
@@ -149,7 +155,7 @@ fun PhotoWheelScreen(
     val scope = rememberCoroutineScope()
 
     val model = remember(deleteQueue) {
-        PhotoWheelModel(request.items, Snapshot.withoutReadObservation { deleteQueue.pendingIds })
+        PhotoWheelModel(request.items, Snapshot.withoutReadObservation { deleteQueue.pendingIds }, request.similarGroups)
     }
     val startIndex = remember(model) { model.indexOf(request.startPhotoId).coerceAtLeast(0) }
     // Not observed here: every list edit sets the wheel's count itself, and a delete must not
@@ -166,6 +172,7 @@ fun PhotoWheelScreen(
 
     val currentOnBack by rememberUpdatedState(onBack)
     val currentOnCommit by rememberUpdatedState(onCommitDeletes)
+    var comparison by remember { mutableStateOf<Comparison?>(null) }
     var left by remember { mutableStateOf(false) }
     fun leave() {
         if (left) return
@@ -177,10 +184,11 @@ fun PhotoWheelScreen(
     // ------------------------------------------------------------ list upkeep
 
     /** Applies a list change and keeps the same photo selected (or the one after it). */
-    fun editKeepingSelection(edit: () -> Unit) {
+    fun editKeepingSelection(animate: Boolean = false, preferred: Long? = null, edit: () -> Unit) {
         val before = model.entries
         val at = wheel.nearestIndex
-        val selected = before.getOrNull(at)?.id
+        val selected = preferred ?: before.getOrNull(at)?.id
+        val position = wheel.position
         edit()
         val after = model.entries
         wheel.itemCount = after.size
@@ -191,11 +199,22 @@ fun PhotoWheelScreen(
             k = (at until before.size).firstNotNullOfOrNull { j -> model.indexOf(before[j].id).takeIf { it >= 0 } }
                 ?: (after.size - 1)
         }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { wheel.snapToIndex(k) }
+        val offsets = if (animate && before != after) {
+            val previous = before.mapIndexed { i, entry -> entry.id to (wheel.displayIndex(i) - position) }.toMap()
+            FloatArray(after.size) { i ->
+                val old = previous[after[i].id] ?: (i - k).toFloat()
+                if (i == k) 0f else (old - (i - k)).coerceIn(-6f, 6f)
+            }
+        } else null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (offsets != null) stage.muteListEditDetents()
+            wheel.snapToIndex(k)
+            if (offsets != null) wheel.animateShift(offsets)
+        }
     }
 
     suspend fun awaitIdle() {
-        snapshotFlow { !wheel.isMoving && stage.isIdle }.first { it }
+        snapshotFlow { !wheel.isMoving && stage.isIdle && comparison == null }.first { it }
     }
 
     // Photos marked elsewhere (or before) stay off the wheel. Unmarking elsewhere does not bring
@@ -210,15 +229,15 @@ fun PhotoWheelScreen(
     }
 
     // A new range from the caller (the library changed), then the similar groups for it.
-    LaunchedEffect(model, request.items) {
+    LaunchedEffect(model, request.items, request.similarGroups) {
         if (request.items !== model.source) {
             awaitIdle()
             editKeepingSelection { model.replaceSource(request.items) }
         }
         if (PhotoWheelDebug.skipSimilar) return@LaunchedEffect
-        val groups = runCatching { similar.groupsFor(request.items) }.getOrNull() ?: return@LaunchedEffect
+        val groups = request.similarGroups ?: similar.groupsFor(request.items)
         awaitIdle()
-        editKeepingSelection { model.applyGroups(groups) }
+        editKeepingSelection(animate = true) { model.applyGroups(groups) }
         PhotoWheelDebug.similarGroups = groups.size
         if (PhotoWheelDebug.trace) Log.i("FpWheel", "similar groups=${groups.size} sizes=${groups.take(8).map { it.ids.size }}")
     }
@@ -251,7 +270,7 @@ fun PhotoWheelScreen(
     val pillRect = remember { arrayOf(Rect.Zero) }
     val rootOrigin = remember { arrayOf(Offset.Zero) }
 
-    BackHandler {
+    BackHandler(enabled = comparison == null) {
         when {
             stage.infoShown -> stage.infoShown = false
             stage.phase == DetailPhase.Opening || stage.phase == DetailPhase.Open -> stage.closeDetail()
@@ -328,19 +347,23 @@ fun PhotoWheelScreen(
                     .padding(start = 14.dp, top = 10.dp)
                     .turnInPlace(quarter) { rotation.value },
             )
-            SortControl(
-                model = model,
-                rotation = { rotation.value },
-                onToggle = { newestFirst ->
-                    if (stage.isIdle && !model.entries.isEmpty()) {
-                        haptics.tapClick()
-                        editKeepingSelection {
-                            model.changeOrder(if (newestFirst) PhotoWheelOrder.OldestFirst else PhotoWheelOrder.NewestFirst)
-                        }
-                        true
-                    } else {
-                        false
-                    }
+            WheelSortControl(model.order, quarter, rotation = { rotation.value }) { order ->
+                if (stage.isIdle && model.entries.isNotEmpty()) {
+                    haptics.tapClick()
+                    editKeepingSelection(animate = true) { model.changeOrder(order) }
+                }
+            }
+
+            CompareControl(
+                wheel, model, stage, quarter, rotation = { rotation.value },
+                modifier = Modifier.align(Alignment.CenterStart).offset(
+                    x = if (quarter) 16.dp else 48.dp,
+                    y = if (quarter) 62.dp else 61.dp,
+                ),
+                onCompare = {
+                    pillExpanded = false
+                    haptics.tapClick()
+                    comparison = it
                 },
             )
 
@@ -371,6 +394,26 @@ fun PhotoWheelScreen(
         }
 
         LiftedLayers(stage, store, decor, haptics, rotation = { rotation.value }, quarter = quarter)
+        val pair = comparison
+        var lastPair by remember { mutableStateOf<Comparison?>(null) }
+        SideEffect { if (pair != null) lastPair = pair }
+        AnimatedVisibility(
+            visible = pair != null,
+            enter = slideInHorizontally(spring(0.9f, 300f)) { it },
+            exit = slideOutHorizontally(spring(0.92f, 340f)) { it },
+        ) {
+            (pair ?: lastPair)?.let { shown ->
+                PhotoCompareScreen(shown, onBack = { comparison = null }, active = pair != null) { keep ->
+                    if (comparison != null) {
+                        val remove = if (keep.id == shown.first.id) shown.second else shown.first
+                        comparison = null
+                        if (request.items.any { it.id == remove.id }) {
+                            editKeepingSelection(animate = true, preferred = keep.id) { stage.markFromComparison(remove) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -397,39 +440,34 @@ private fun LiftedLayers(
     }
 }
 
-/** Sort button (top right) and its "从旧到新" hint. [onToggle] gets the current order and says whether it changed. */
 @Composable
-private fun BoxScope.SortControl(model: PhotoWheelModel, rotation: () -> Float, onToggle: (newestFirst: Boolean) -> Boolean) {
-    var sortHint by remember { mutableIntStateOf(0) }
-    val newestFirst = model.order == PhotoWheelOrder.NewestFirst
-    val flip by animateFloatAsState(
-        targetValue = if (newestFirst) 0f else 180f,
-        animationSpec = spring(0.8f, 380f),
-        label = "sortFlip",
-    )
-    Box(
-        Modifier
-            .align(Alignment.TopEnd)
-            .statusBarsPadding()
-            .padding(end = 14.dp, top = 10.dp),
-    ) {
-        StageIconButton(
-            icon = Icons.Rounded.SwapVert,
-            contentDescription = if (newestFirst) "从新到旧" else "从旧到新",
-            onClick = { if (onToggle(newestFirst)) sortHint++ },
+private fun CompareControl(
+    wheel: WheelState,
+    model: PhotoWheelModel,
+    stage: CardStage,
+    quarter: Boolean,
+    rotation: () -> Float,
+    modifier: Modifier,
+    onCompare: (Comparison) -> Unit,
+) {
+    val available by remember(wheel, model, stage) {
+        derivedStateOf {
+            stage.isIdle && !wheel.isMoving && (model.entries.getOrNull(wheel.nearestIndex)?.similarCount ?: 0) >= 2
+        }
+    }
+    if (available) {
+        StagePill(
+            stringResource(R.string.cleanup_compare_action),
+            onClick = {
+                val id = model.entries.getOrNull(wheel.nearestIndex)?.id
+                id?.let(model::comparisonOf)?.let { (first, second, group) ->
+                    onCompare(Comparison(first, second, group.sharpnessById))
+                }
+            },
             atmosphere = Stage.Night,
-            iconRotation = { rotation() + flip },
+            modifier = modifier.turnInPlace(quarter, rotation),
         )
     }
-    SortHint(
-        trigger = sortHint,
-        text = if (newestFirst) "从新到旧" else "从旧到新",
-        rotation = rotation,
-        modifier = Modifier
-            .align(Alignment.TopEnd)
-            .statusBarsPadding()
-            .padding(end = 14.dp, top = 70.dp),
-    )
 }
 
 // ---------------------------------------------------------------------------- wheel
@@ -578,7 +616,7 @@ private fun Modifier.markAt(fx: Float, fy: Float, sizeW: Float): Modifier = layo
  * Lays the child out at its natural size and turns it a quarter in place when [quarter]; the
  * reported bounds swap with it, so it stays inside its padding. [angle] is the animated turn.
  */
-private fun Modifier.turnInPlace(quarter: Boolean, angle: () -> Float): Modifier = layout { m, c ->
+internal fun Modifier.turnInPlace(quarter: Boolean, angle: () -> Float): Modifier = layout { m, c ->
     val p = m.measure(Constraints(maxWidth = c.maxWidth.coerceAtLeast(c.maxHeight), maxHeight = c.maxWidth.coerceAtLeast(c.maxHeight)))
     val w = if (quarter) p.height else p.width
     val h = if (quarter) p.width else p.height
@@ -589,28 +627,8 @@ private fun Modifier.turnInPlace(quarter: Boolean, angle: () -> Float): Modifier
 
 // ---------------------------------------------------------------------------- chrome
 
-/** "从旧到新" for a moment under the sort button after it was pressed. */
-@Composable
-private fun SortHint(trigger: Int, text: String, rotation: () -> Float, modifier: Modifier) {
-    if (trigger == 0) return
-    val alpha = remember { Animatable(0f) }
-    LaunchedEffect(trigger) {
-        alpha.animateTo(1f, tween(140))
-        delay(900)
-        alpha.animateTo(0f, tween(260))
-    }
-    Text(
-        text = text,
-        style = Stage.body(13.sp, Stage.Night.inkSoft),
-        modifier = modifier.graphicsLayer {
-            this.alpha = alpha.value
-            rotationZ = rotation()
-        },
-    )
-}
-
 /**
- * "待删 3 项 · 12 MB" while the queue is not empty; a tap opens it into 撤销上一项 and the red
+ * "待删 3 项 · 将腾出 12 MB" while the queue is not empty; a tap opens it into 撤销上一项 and the red
  * 移到最近删除. The count gives a small bump whenever it grows.
  */
 @Composable
@@ -628,7 +646,7 @@ private fun PendingPill(
     val shown = count > 0
     // While it fades out it keeps showing the last numbers.
     val lastShown = remember { arrayOf("") }
-    if (shown) lastShown[0] = "待删 $count 项 · ${compactBytes(queue.pendingBytes)}"
+    if (shown) lastShown[0] = stringResource(R.string.cleanup_pending, count, compactBytes(queue.pendingBytes))
     val text = lastShown[0]
     val bump = remember { Animatable(1f) }
     val lastCount = remember { intArrayOf(count) }
@@ -678,21 +696,24 @@ private fun PendingPill(
                     icon = Icons.Outlined.Delete,
                 )
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StagePill(
-                        text = "撤销上一项",
-                        onClick = guard(onUndo),
-                        atmosphere = Stage.Night,
-                        icon = Icons.AutoMirrored.Outlined.Undo,
-                    )
-                    StagePill(
-                        text = "移到最近删除",
-                        onClick = guard(onCommit),
-                        atmosphere = Stage.Night,
-                        icon = Icons.Outlined.Delete,
-                        fill = Stage.Delete,
-                        ink = Color.White,
-                    )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(text = text, style = Stage.body(13.sp, Stage.Night.ink))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StagePill(
+                            text = "撤销上一项",
+                            onClick = guard(onUndo),
+                            atmosphere = Stage.Night,
+                            icon = Icons.AutoMirrored.Outlined.Undo,
+                        )
+                        StagePill(
+                            text = "移到最近删除",
+                            onClick = guard(onCommit),
+                            atmosphere = Stage.Night,
+                            icon = Icons.Outlined.Delete,
+                            fill = Stage.Delete,
+                            ink = Color.White,
+                        )
+                    }
                 }
             }
         }

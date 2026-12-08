@@ -1,4 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FliPhoto</string>
+    <string name="cleanup_settings">设置</string>
+    <string name="cleanup_back">返回</string>
+    <string name="cleanup_title">清理</string>
+    <string name="cleanup_all">全部</string>
+    <string name="cleanup_similar">相似照片</string>
+    <string name="cleanup_screenshots">截图</string>
+    <string name="cleanup_long_videos">长视频</string>
+    <string name="cleanup_large_files">大文件</string>
+    <string name="cleanup_bursts">连拍</string>
+    <string name="cleanup_empty_all">相册里还没有照片或视频</string>
+    <string name="cleanup_empty_similar">没有找到相似照片</string>
+    <string name="cleanup_empty_screenshots">没有找到截图</string>
+    <string name="cleanup_empty_long_videos">没有 60 秒及以上的视频</string>
+    <string name="cleanup_empty_large_files">没有 20 MB 及以上的文件</string>
+    <string name="cleanup_empty_bursts">没有找到连拍照片</string>
+    <string name="cleanup_scanning">正在查找</string>
+    <string name="cleanup_reclaimable">可腾出 %1$s</string>
+    <string name="cleanup_item_count">%1$d 项</string>
+    <string name="cleanup_sort">排序</string>
+    <string name="cleanup_sort_date">按日期</string>
+    <string name="cleanup_sort_size">按大小</string>
+    <string name="cleanup_sort_recommended">推荐</string>
+    <string name="cleanup_record">清理记录</string>
+    <string name="cleanup_record_link">查看腾出的空间和每月进度</string>
+    <string name="cleanup_total_space">累计已腾出</string>
+    <string name="cleanup_total_count">已清理 %1$d 项</string>
+    <string name="cleanup_record_empty_action">挑一个月开始清理。</string>
+    <string name="cleanup_record_empty_hint">移到最近删除后，这里会记下清理进度。</string>
+    <string name="cleanup_heatmap_hint">颜色越深，清理的比例越高。点一个月份继续清理。</string>
+    <string name="cleanup_heatmap_cell">%1$d 年 %2$d 月，已清理 %3$s</string>
+    <string name="cleanup_month_title">%1$d 年 %2$d 月</string>
+    <string name="cleanup_pending">待删 %1$d 项 · 将腾出 %2$s</string>
+    <string name="cleanup_compare">对比相似照片</string>
+    <string name="cleanup_compare_action">对比</string>
+    <string name="cleanup_compare_photo">照片 %1$d</string>
+    <string name="cleanup_compare_sharper">更清晰</string>
+    <string name="cleanup_compare_larger">文件更大</string>
+    <string name="cleanup_compare_both">更清晰 · 文件更大</string>
+    <string name="cleanup_compare_keep">留这张</string>
+    <string name="cleanup_compare_kept">另一张已加入待删列表</string>
+    <string name="cleanup_trash_title">回收站</string>
+    <string name="cleanup_trash_link">了解如何恢复照片</string>
+    <string name="cleanup_trash_move">移到系统相册的最近删除</string>
+    <string name="cleanup_trash_restore">30 天内可以在系统相册里恢复。</string>
+    <string name="cleanup_trash_no_permanent">FliPhoto 没有永久删除功能。</string>
+    <string name="widget_memories_title">那年今日</string>
+    <string name="widget_memories_short">今日</string>
+    <string name="widget_memories_subtitle">%1$d月%2$d日</string>
+    <string name="widget_memories_description">在桌面看往年今天的照片</string>
+    <string name="widget_memories_fallback">本月照片</string>
+    <string name="widget_memories_empty">往年今天和本月都没有照片</string>
+    <string name="widget_memories_permission">点这里允许访问相册</string>
+    <string name="widget_memories_refresh">换一张</string>
+    <plurals name="cleanup_wheel_group_count">
+        <item quantity="other">%1$d 张相似</item>
+    </plurals>
+    <plurals name="widget_memories_years">
+        <item quantity="other">%1$d 年前的今天</item>
+    </plurals>
 </resources>

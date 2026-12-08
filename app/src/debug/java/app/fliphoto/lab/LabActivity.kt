@@ -57,6 +57,7 @@ import kotlinx.coroutines.withContext
  *   adb shell am start -S -n <pkg>/app.fliphoto.lab.LabActivity -e screen <name> [-e orient left|right] [-e <key> <value> ...]
  *
  * Screens: home | book | detail | wheel | picker | misc | sound | app (the whole app, e.g. with orient)
+ * | cleanup | cleanupRecord | trashInfo | compare | widgetMemories
  * | settle (self-check of the after-confirm delete logic on fake photos).
  * Each task owns one Lab*.kt file.
  * Extra string arguments are passed through as [LabEnv.args].
@@ -144,7 +145,8 @@ private fun LabRoot(args: Map<String, String>) {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result -> granted = result.values.any { it } }
 
-    LaunchedEffect(Unit) { if (!granted) launcher.launch(mediaPermissions()) }
+    val staticPage = screen == "trashInfo" || (screen == "widgetMemories" && args["state"] != "photo")
+    LaunchedEffect(screen) { if (!granted && !staticPage) launcher.launch(mediaPermissions()) }
     LaunchedEffect(granted, tick) {
         if (granted) photos = withContext(Dispatchers.IO) { PhotoRepository.load(context) }
     }
@@ -152,8 +154,8 @@ private fun LabRoot(args: Map<String, String>) {
         if (photos != null) { delay(1500); VideoPlayerPool.prewarm(context) }
     }
 
-    val loaded = photos
-    if (!granted || loaded == null) {
+    val loaded = if (staticPage) emptyList() else photos
+    if (loaded == null || (!granted && !staticPage)) {
         Box(Modifier.fillMaxSize().background(Stage.Paper.bg), contentAlignment = Alignment.Center) {
             Text(if (!granted) "需要相册权限" else "读取相册…", style = Stage.body(15.sp, Stage.Paper.inkSoft))
         }
@@ -173,6 +175,7 @@ private fun LabRoot(args: Map<String, String>) {
         "picker" -> LabPicker(env)
         "misc" -> LabMisc(env)
         "sound" -> LabSound(env)
+        "cleanup", "cleanupRecord", "trashInfo", "compare", "widgetMemories" -> LabCleanup(env, screen) { screen = "menu" }
         else -> Column(
             Modifier.fillMaxSize().background(Stage.Paper.bg),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),

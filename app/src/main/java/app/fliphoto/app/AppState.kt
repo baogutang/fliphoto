@@ -15,6 +15,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.fliphoto.book.BookState
+import app.fliphoto.cleanup.CleanupCatalog
+import app.fliphoto.cleanup.SimilarSelection
+import app.fliphoto.data.Photo
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.data.BookCollection
 import app.fliphoto.data.BookKind
@@ -67,8 +70,9 @@ class AppState(
     /** True while the photo detail opened from the timeline is up (night stage). */
     var detailNight: Boolean by mutableStateOf(false)
 
-    /** Month key ("2026-8") the next confirmed delete is recorded under, or null. */
-    var commitMonthKey: String? by mutableStateOf(null)
+    internal var cleanup by mutableStateOf<CleanupCatalog?>(null)
+    internal var similarCleanup by mutableStateOf<SimilarSelection?>(null)
+    internal var similarSource: List<Photo>? = null
 
     var orientation: StageOrientation = StageOrientation.Portrait
         internal set
@@ -127,10 +131,7 @@ class AppState(
     fun bookIndex(id: String): Int = shelf?.indexOfFirst { it.id == id } ?: -1
 
     /** The wheel's queue goes to the system confirmation (it raises its own dialog). */
-    fun commitDeletes(monthKey: String?) {
-        commitMonthKey = monthKey
-        committer?.commit()
-    }
+    fun commitDeletes() { committer?.commit() }
 
     /** Delete from the timeline detail: this one photo, straight to the system confirmation. */
     fun deleteFromTimeline(photo: app.fliphoto.data.Photo) {

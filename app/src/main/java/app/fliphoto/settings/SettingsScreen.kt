@@ -38,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import app.fliphoto.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,6 +71,8 @@ fun SettingsScreen(
     onManageCustomBooks: () -> Unit = {},
     modifier: Modifier = Modifier,
     photos: List<Photo> = emptyList(),
+    onOpenCleanupRecord: (() -> Unit)? = null,
+    onOpenTrashInfo: (() -> Unit)? = null,
 ) {
     var creating by remember { mutableStateOf(false) }
     BackHandler(enabled = !creating, onBack = onBack)
@@ -81,6 +85,8 @@ fun SettingsScreen(
             onBack = onBack,
             onNew = { creating = true },
             onOpenYearbook = onOpenYearbook,
+            onOpenCleanupRecord = onOpenCleanupRecord,
+            onOpenTrashInfo = onOpenTrashInfo,
         )
         AnimatedVisibility(
             visible = creating,
@@ -106,6 +112,8 @@ private fun SettingsList(
     onBack: () -> Unit,
     onNew: () -> Unit,
     onOpenYearbook: () -> Unit,
+    onOpenCleanupRecord: (() -> Unit)?,
+    onOpenTrashInfo: (() -> Unit)?,
 ) {
     val context = LocalContext.current
     val version = remember {
@@ -181,6 +189,13 @@ private fun SettingsList(
             Box(Modifier.padding(start = 20.dp, top = 12.dp)) {
                 StagePill("新建", onClick = onNew, icon = Icons.Rounded.Add)
             }
+        }
+
+        if (onOpenCleanupRecord != null) item(key = "cleanupRecord", contentType = "row") {
+            LinkRow(stringResource(R.string.cleanup_record), stringResource(R.string.cleanup_record_link), onOpenCleanupRecord)
+        }
+        if (onOpenTrashInfo != null) item(key = "trashInfo", contentType = "row") {
+            LinkRow(stringResource(R.string.cleanup_trash_title), stringResource(R.string.cleanup_trash_link), onOpenTrashInfo)
         }
 
         item(key = "more", contentType = "section") { SectionTitle("更多") }

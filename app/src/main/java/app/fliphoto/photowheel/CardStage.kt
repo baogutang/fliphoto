@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.lerp
 import app.fliphoto.data.AtelierStore
+import app.fliphoto.data.Photo
 import app.fliphoto.detail.DetailLayout
 import app.fliphoto.detail.ZoomableState
 import app.fliphoto.detail.detailMediaFrame
@@ -309,6 +310,16 @@ internal class CardStage(
         flyOut(vx)
     }
 
+    fun muteListEditDetents() {
+        muteDetentsUntil = SystemClock.uptimeMillis() + 200L
+    }
+
+    fun markFromComparison(photo: Photo) {
+        queue.mark(photo)
+        model.hide(photo.id)
+        feedbackDelete()
+    }
+
     private fun feedbackDelete() {
         haptics.bookThud(heavy = true)
         sounds.playTrashWhoosh()
@@ -322,7 +333,7 @@ internal class CardStage(
         queue.mark(entry.photo)
         model.hide(entry.id)
         val n = model.entries.size
-        muteDetentsUntil = SystemClock.uptimeMillis() + 200L
+        muteListEditDetents()
         wheel.itemCount = n
         if (n > 0) {
             if (index >= n) {
@@ -390,7 +401,7 @@ internal class CardStage(
         if (k < 0) return
         val n = model.entries.size
         val p = wheel.nearestIndex
-        muteDetentsUntil = SystemClock.uptimeMillis() + 200L
+        muteListEditDetents()
         wheel.itemCount = n
         if (k == p) {
             // Back where it was taken from: the photo that moved up slides back down.

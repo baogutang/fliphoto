@@ -197,6 +197,7 @@ class WheelState internal constructor(initialIndex: Int, itemCount: Int) {
 
     /** Items at or after [shiftFrom] are drawn [shiftAmount] items further along (see [animateShift]). */
     private var shiftFrom: Int = Int.MAX_VALUE
+    private var shiftsByIndex: FloatArray? = null
     private var shiftAmount by mutableFloatStateOf(0f)
     private var shiftJob: Job? = null
 
@@ -206,6 +207,8 @@ class WheelState internal constructor(initialIndex: Int, itemCount: Int) {
      */
     internal fun displayIndex(index: Int): Float {
         val s = shiftAmount
+        val shifts = shiftsByIndex
+        if (shifts != null) return index + s * (shifts.getOrNull(index) ?: 0f)
         return if (index >= shiftFrom) index + s else index.toFloat()
     }
 
@@ -223,13 +226,21 @@ class WheelState internal constructor(initialIndex: Int, itemCount: Int) {
      * [itemCount]); then no frame shows the new list without it. A new edit replaces a running
      * one (carrying over what is left of it when [fromIndex] is the same).
      */
-    suspend fun animateShift(fromIndex: Int, initialShift: Float) = coroutineScope {
+    suspend fun animateShift(fromIndex: Int, initialShift: Float) {
+        val carried = if (shiftsByIndex == null && fromIndex == shiftFrom) shiftAmount else 0f
+        settleShift(fromIndex, initialShift + carried, offsets = null)
+    }
+
+    /** Same list-edit spring for a reorder, with one offset per new index. */
+    suspend fun animateShift(offsets: FloatArray) = settleShift(Int.MAX_VALUE, 1f, offsets)
+
+    private suspend fun settleShift(fromIndex: Int, initialShift: Float, offsets: FloatArray?) = coroutineScope {
         val me = coroutineContext.job
-        val carried = if (fromIndex == shiftFrom) shiftAmount else 0f
         shiftJob?.cancel()
         shiftJob = me
         shiftFrom = fromIndex
-        shiftAmount = initialShift + carried
+        shiftsByIndex = offsets
+        shiftAmount = initialShift
         try {
             androidx.compose.animation.core.animate(
                 initialValue = shiftAmount,
@@ -244,6 +255,7 @@ class WheelState internal constructor(initialIndex: Int, itemCount: Int) {
             if (shiftJob === me) {
                 shiftJob = null
                 shiftFrom = Int.MAX_VALUE
+                shiftsByIndex = null
                 shiftAmount = 0f
             }
         }

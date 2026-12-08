@@ -41,6 +41,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
+import app.fliphoto.R
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
@@ -380,17 +382,20 @@ internal fun WheelCardItem(
 }
 
 /**
- * The label beside a card: "8.22" in the heavy serif and, under it, the file size — or
- * "3 张相似" on the first photo of a similar group. One node, drawn from cached layouts.
+ * Date and file size beside a card, drawn from cached layouts.
  */
 @Composable
 internal fun WheelLabelItem(entry: WheelEntry, decor: WheelDecor, stage: CardStage) {
     if (WheelTrace.enabled) SideEffect { WheelTrace.content++ }
     val line1 = decor.text(entry.dateText, decor.dateStyle)
-    val line2 = decor.text(entry.secondLine, decor.subStyle)
+    val line2 = decor.text(entry.sizeText, decor.subStyle)
+    val group = if (entry.groupLead) {
+        val text = pluralStringResource(R.plurals.cleanup_wheel_group_count, entry.similarCount, entry.similarCount)
+        decor.text(text, decor.subStyle)
+    } else null
     val gap = decor.labelGap
-    val w = max(line1.size.width, line2.size.width)
-    val h = line1.size.height + gap + line2.size.height
+    val w = maxOf(line1.size.width, line2.size.width, group?.size?.width ?: 0)
+    val h = line1.size.height + gap + line2.size.height + (group?.let { gap + it.size.height } ?: 0f)
     val density = LocalDensity.current
     val id = entry.id
     Spacer(
@@ -400,6 +405,10 @@ internal fun WheelLabelItem(entry: WheelEntry, decor: WheelDecor, stage: CardSta
             .drawBehind {
                 drawText(line1, topLeft = Offset((size.width - line1.size.width) / 2f, 0f))
                 drawText(line2, topLeft = Offset((size.width - line2.size.width) / 2f, line1.size.height + gap))
+                if (group != null) {
+                    val y = line1.size.height + line2.size.height + 2 * gap
+                    drawText(group, topLeft = Offset((size.width - group.size.width) / 2f, y))
+                }
             },
     )
 }
