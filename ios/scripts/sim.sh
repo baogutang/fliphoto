@@ -10,16 +10,28 @@
 #        -demo 1 -screen stats [-empty 1]
 #        -demo 1 -screen compare [-start demo/0] [-orient left]
 #        -demo 1 -screen trash
+#   ios/scripts/sim.sh ipad <cmd> [args...]          run any command on iPad Pro (sets FP_SIM_FAMILY=ipad)
+#        e.g. ios/scripts/sim.sh ipad run -demo 1 -screen home
 #   ios/scripts/sim.sh shot <name>                   screenshot → ios/.shots/<name>.png
 #   ios/scripts/sim.sh record <name> <seconds>       screen recording → ios/.shots/<name>.mov
 #   ios/scripts/sim.sh log [minutes]                 the app's log lines (subsystem app.fliphoto)
 #   ios/scripts/sim.sh test                          swift test of FliPhotoKit (macOS)
 #   ios/scripts/sim.sh devices                       simulators that can be used
 #
+# Language override (pass as app launch arguments):
+#   ios/scripts/sim.sh launch -AppleLanguages '(zh-Hans)' -demo 1 -screen book -page 8
+#   ios/scripts/sim.sh launch -AppleLanguages '(en)' -demo 1 -screen book -page 8
+#
 # Environment:
-#   FP_SIM_DEVICE   simulator name or UDID (default: first available iPhone)
+#   FP_SIM_DEVICE   simulator name or UDID (overrides automatic selection)
+#   FP_SIM_FAMILY   iphone | ipad (default: iphone; ipad prefers iPad Pro)
 #   FP_SHOT_DELAY   seconds between launch and the automatic screenshot (default 3; 0 = none)
 #   FP_CONFIG       Debug | Release (default Debug)
+#
+# Device selection priority:
+#   1. FP_SIM_DEVICE (exact UDID or name match)
+#   2. Already-booted simulator matching FP_SIM_FAMILY
+#   3. Simulator matching FP_SIM_FAMILY on the newest installed iOS runtime
 #
 # Nothing is downloaded: if no simulator runtime is installed, `run` stops and says so
 # (install one in Xcode › Settings › Components yourself).
@@ -44,20 +56,68 @@ build() {
 }
 
 device() {
-  if [[ -n "${FP_SIM_DEVICE:-}" ]]; then
-    local id
-    id="$(xcrun simctl list devices available | grep -F "${FP_SIM_DEVICE}" | head -1 | grep -oE '[0-9A-F-]{36}' || true)"
-    [[ -n "$id" ]] || die "no available simulator matches '$FP_SIM_DEVICE' (see: sim.sh devices)"
-    echo "$id"
-    return
-  fi
+  local json
+  json="$(xcrun simctl list devices available -j)"
   local id
-  id="$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | grep -oE '[0-9A-F-]{36}' || true)"
+  id="$(FP_SIM_DEVICE="${FP_SIM_DEVICE:-}" FP_SIM_FAMILY="${FP_SIM_FAMILY:-iphone}" python3 -c '
+import json, os, re, sys
+
+data = json.load(sys.stdin)
+wanted = os.environ.get("FP_SIM_DEVICE", "").strip()
+family = os.environ.get("FP_SIM_FAMILY", "iphone").strip().lower()
+
+def runtime_version(rt):
+    m = re.search(r"iOS-(\d+)(?:-(\d+))?(?:-(\d+))?", rt)
+    if not m:
+        return ()
+    return tuple(int(x) for x in m.groups() if x is not None)
+
+def model_rank(name):
+    nums = [int(n) for n in re.findall(r"\d+", name)]
+    pro = 1 if "Pro" in name else 0
+    return (pro, nums, name)
+
+candidates = []
+for rt, devs in data.get("devices", {}).items():
+    ver = runtime_version(rt)
+    if not ver:
+        continue
+    for d in devs:
+        if not d.get("isAvailable", True):
+            continue
+        candidates.append((d, ver))
+
+if wanted:
+    exact = [(d, v) for d, v in candidates if d.get("udid") == wanted or d.get("name") == wanted]
+    matches = exact or [(d, v) for d, v in candidates if wanted.lower() in d.get("name", "").lower() or wanted.lower() in d.get("udid", "").lower()]
+    if matches:
+        matches.sort(key=lambda item: (item[0].get("state") == "Booted", item[1], model_rank(item[0].get("name", ""))), reverse=True)
+        print(matches[0][0]["udid"])
+    sys.exit(0)
+
+if family == "ipad":
+    pro = [(d, v) for d, v in candidates if "iPad Pro" in d.get("name", "")]
+    pool = pro or [(d, v) for d, v in candidates if "iPad" in d.get("name", "")]
+else:
+    pool = [(d, v) for d, v in candidates if "iPhone" in d.get("name", "")]
+
+if not pool:
+    sys.exit(0)
+
+booted = [(d, v) for d, v in pool if d.get("state") == "Booted"]
+chosen_pool = booted or pool
+chosen_pool.sort(key=lambda item: (item[1], model_rank(item[0].get("name", ""))), reverse=True)
+print(chosen_pool[0][0]["udid"])
+' <<<"$json")"
+
   if [[ -z "$id" ]]; then
+    if [[ -n "${FP_SIM_DEVICE:-}" ]]; then
+      die "no available simulator matches '$FP_SIM_DEVICE' (see: sim.sh devices)"
+    fi
     if ! xcrun simctl list runtimes | grep -q iOS; then
       die "no iOS simulator runtime is installed. Install one in Xcode › Settings › Components, then rerun."
     fi
-    die "no iPhone simulator exists. Create one in Xcode › Window › Devices and Simulators, or set FP_SIM_DEVICE."
+    die "no ${FP_SIM_FAMILY:-iphone} simulator exists. Create one in Xcode › Window › Devices and Simulators, or set FP_SIM_DEVICE."
   fi
   echo "$id"
 }
@@ -101,6 +161,12 @@ record() {
 
 cmd="${1:-help}"
 shift || true
+if [[ "$cmd" == "ipad" ]]; then
+  export FP_SIM_FAMILY="ipad"
+  cmd="${1:-help}"
+  shift || true
+fi
+
 case "$cmd" in
   build) build ;;
   run)
@@ -119,5 +185,5 @@ case "$cmd" in
     ;;
   test) (cd "$IOS/Packages/FliPhotoKit" && swift test) ;;
   devices) xcrun simctl list devices available ;;
-  *) sed -n '2,20p' "$0" ;;
+  *) sed -n '2,36p' "$0" ;;
 esac

@@ -117,7 +117,13 @@ import Testing
         let wide = TimelineGeometry(width: 760, columns: TimelineGeometry.columns(for: 760),
                                     headerHeight: 40, counts: [1, 9, 4_800])
         #expect(wide.columns > narrow.columns)
+        #expect((100...170).contains(wide.cellSide))
         #expect(wide.contentHeight < narrow.contentHeight)
+        for width: CGFloat in [393, 744, 1024, 1366] {
+            let cols = TimelineGeometry.columns(for: width)
+            let side = TimelineGeometry(width: width, columns: cols, headerHeight: 40, counts: [1]).cellSide
+            if width > 400 { #expect(cols > 4 && (100...170).contains(side)) }
+        }
         #expect(TimelineGeometry(width: 320, columns: 4, headerHeight: 40, counts: []).monthIndex(at: 0) == nil)
     }
 }

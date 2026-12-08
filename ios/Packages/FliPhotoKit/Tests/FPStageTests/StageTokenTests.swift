@@ -44,8 +44,11 @@ struct StageTokenTests {
         #expect(Stage.monthColor(12).argb == 0xFF3E_8FA3)
         #expect(Stage.monthColor(0) == Stage.monthColor(1))
         #expect(Stage.monthColor(13) == Stage.monthColor(12))
-        #expect(Stage.monthName(3) == "三月")
-        #expect(Stage.weekdayNames.first == "一")
+        let zh = Locale(identifier: "zh-Hans"), en = Locale(identifier: "en")
+        #expect(Stage.monthName(3, locale: zh) == "三月")
+        #expect(Stage.weekdayNames(locale: zh).first == "一")
+        #expect(Stage.monthName(3, locale: en) == "March")
+        #expect(Stage.weekdayNames(locale: en).first == "Mon")
     }
 
     @Test func spineColoursComeFromCore() {

@@ -69,6 +69,14 @@ final class SpreadCache {
 
     func ready(_ page: Int) -> Bool { entries[page]?.installed == true }
 
+    func reinstall(pages: Set<Int>) {
+        for page in pages {
+            if let entry = entries[page], entry.installed {
+                onInstall(page, entry.spread)
+            }
+        }
+    }
+
     func configure(content: BookContent, raster: SpreadRaster) {
         reset()
         self.content = content
@@ -99,8 +107,15 @@ final class SpreadCache {
         let pageBytes = 2 * ((px.width * 4 + 63) / 64 * 64) * px.height
         let capacity = max(1, min(Self.pageLimit, Self.byteLimit / max(pageBytes, 1)))
         var seen: Set<Int> = []
-        order = Array(pages.lazy.filter { $0 >= 0 && $0 <= content.book.months.count && seen.insert($0).inserted }
-            .prefix(capacity))
+        var nextOrder: [Int] = []
+        nextOrder.reserveCapacity(capacity)
+        let maxPage = content.book.months.count
+        for page in pages {
+            guard page >= 0, page <= maxPage, seen.insert(page).inserted else { continue }
+            nextOrder.append(page)
+            if nextOrder.count == capacity { break }
+        }
+        order = nextOrder
         if let page = basePage, !order.contains(page) {
             baseTask?.cancel()
             baseTask = nil

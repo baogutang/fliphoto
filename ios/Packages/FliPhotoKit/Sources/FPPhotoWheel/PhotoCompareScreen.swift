@@ -32,7 +32,7 @@ public struct PhotoCompareScreen: View {
     public var body: some View {
         GeometryReader { proxy in
             let layout = StageLayout(size: proxy.size).rotated(for: orientation)
-            let sideBySide = layout.width > layout.height || layout.sizeClass != .phone
+            let sideBySide = Self.usesSideBySide(layout: layout, firstAspect: first.aspectRatio, secondAspect: second.aspectRatio)
             StageUpright(orientation) {
                 VStack(spacing: 8) {
                     HStack {
@@ -93,6 +93,21 @@ public struct PhotoCompareScreen: View {
         if let bytes { Text(verbatim: StageFormat.bytes(bytes, decimal: true)) }
         if clearer { Text("更清晰", bundle: .module).bold() }
         if larger { Text("文件更大", bundle: .module).bold() }
+    }
+
+    private static func usesSideBySide(layout: StageLayout, firstAspect: Double, secondAspect: Double) -> Bool {
+        if layout.sizeClass == .phone { return layout.width > layout.height }
+        let chromeHeight: CGFloat = 148
+        let horizontalPane = CGSize(width: max(1, (layout.width - 36) / 2), height: max(1, layout.height - chromeHeight))
+        let verticalPane = CGSize(width: max(1, layout.width - 24), height: max(1, (layout.height - chromeHeight - 80) / 2))
+        func fittedArea(_ aspect: Double, in pane: CGSize) -> CGFloat {
+            let a = max(0.2, CGFloat(aspect))
+            let w = min(pane.width, pane.height * a)
+            return w * (w / a)
+        }
+        let horizontalArea = fittedArea(firstAspect, in: horizontalPane) + fittedArea(secondAspect, in: horizontalPane)
+        let verticalArea = fittedArea(firstAspect, in: verticalPane) + fittedArea(secondAspect, in: verticalPane)
+        return horizontalArea >= verticalArea
     }
 }
 
@@ -223,9 +238,11 @@ private final class ComparisonImageView: UIView {
         super.init(frame: .zero)
         zoom.attach(self, leading: leading)
         clipsToBounds = true
-        backgroundColor = Stage.night.chromeFill.uiColor
+        backgroundColor = .clear
         layer.cornerRadius = 8
         bitmap.contentsGravity = .resizeAspect
+        bitmap.cornerRadius = 8
+        bitmap.masksToBounds = true
         layer.addSublayer(bitmap)
         unavailable.text = wheelString("本机没有可显示的图像")
         unavailable.textAlignment = .center

@@ -43,7 +43,7 @@ public struct TimelineScreen: View {
                         .clipped()
                 }
             }
-            .frame(width: layout.pagesContentWidth)
+            .frame(width: layout.width, height: layout.height, alignment: .top)
         }
         .accessibilityAction(.escape, onBack)
     }

@@ -43,7 +43,8 @@ public struct PhotoWheelLab: View {
             scopeTitle: month?.title ?? (stressTest ? wheelString("全部照片") : book?.coverTitle() ?? ""),
             monthKey: month?.monthKey
         )
-        Group {
+        ZStack {
+            Stage.night.bg.color.ignoresSafeArea()
             if let similar {
                 PhotoWheelScreen(request: request, store: store, media: media, sensory: sensory, similar: similar,
                                  onBack: { Self.log.info("onBack") },
@@ -54,7 +55,7 @@ public struct PhotoWheelLab: View {
             frames: options.bool("frames") == true,
             similarity: options.bool("similar") ?? !stressTest
         ))
-        .onAppear {
+        .task {
             if similar == nil {
                 similar = media.isDemo ? DemoSimilarIndex() : VisionSimilarIndex(thumbnails: media.thumbnails)
             }
@@ -99,6 +100,8 @@ public struct PhotoDetailLab: View {
                 StagePill(Text("打开详情", bundle: .module)) { showingDetail = true }
             }
             .stageAtmosphere(Stage.night)
+        } else {
+            Stage.night.bg.color.ignoresSafeArea()
         }
     }
 }

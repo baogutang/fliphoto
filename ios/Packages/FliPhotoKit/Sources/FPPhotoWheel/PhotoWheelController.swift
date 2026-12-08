@@ -238,13 +238,13 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         wheel.frame = view.bounds
         detail?.view.frame = view.bounds
         interaction.frame = view.bounds
-        let rect = layout.stageRect
-        let unit = layout.unit
+        let unit = wheelUnit
+        let stageOriginX = (view.bounds.width - unit) / 2
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         glow.frame = CGRect(x: view.bounds.width - unit * 0.46, y: 0, width: unit * 0.46, height: view.bounds.height)
         let side = unit * 0.072
-        let mark = CGRect(x: rect.minX + unit * 0.915 - side / 2, y: view.bounds.midY - side / 2, width: side, height: side)
+        let mark = CGRect(x: stageOriginX + unit * 0.915 - side / 2, y: view.bounds.midY - side / 2, width: side, height: side)
         trash.frame = mark
         keep.frame = mark
         trash.setAffineTransform(CGAffineTransform(rotationAngle: orientation.contentRotation))
@@ -257,6 +257,11 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         publishSafeInsets()
+    }
+
+    private var wheelUnit: CGFloat {
+        guard layout.sizeClass != .phone else { return layout.unit }
+        return min(layout.width * 0.92, layout.height / 1.55)
     }
 
     private func publishSafeInsets() {
@@ -278,7 +283,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         self.layout = layout
         self.orientation = orientation
         self.reduceMotion = reduceMotion
-        if wheel.unitOverride != layout.unit { wheel.unitOverride = layout.unit }
+        let targetUnit = wheelUnit
+        if wheel.unitOverride != targetUnit { wheel.unitOverride = targetUnit }
         if changedMotion {
             orientationTask?.cancel()
             if !reduceMotion, phase == .idle { wheel.alpha = 1 }

@@ -17,7 +17,6 @@ public struct HomeWheelLab: View {
     @State private var state: HomeWheelState
     @State private var trace = HomeWheelTrace()
     @State private var lastOpenedPose: WheelItemPose?
-    @Environment(\.stageOrientation) private var orientation
 
     public init(options: LaunchOptions, store: AtelierStore, media: MediaServices, sensory: Sensory) {
         self.options = options
@@ -52,7 +51,6 @@ public struct HomeWheelLab: View {
         screen.labStartID = start ?? options["book"]
 
         return screen
-            .stageOrientation(options.orient.flatMap(StageOrientation.init(launchValue:)) ?? orientation)
             .overlay {
                 if let pose = lastOpenedPose {
                     GeometryReader { proxy in

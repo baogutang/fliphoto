@@ -205,6 +205,6 @@ struct TimelineGeometry: Sendable {
     }
 
     static func columns(for width: CGFloat) -> Int {
-        min(max(Int((width + gap) / 96), 4), 9)
+        min(max(Int((width + gap) / 122), 4), 12)
     }
 }

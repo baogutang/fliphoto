@@ -11,7 +11,18 @@ struct BookLayout: Equatable {
 
     init(stage: StageLayout) {
         self.stage = stage
-        geometry = BookGeometry(unit: stage.unit, center: CGPoint(x: stage.bounds.midX, y: stage.bounds.midY))
+        let bookUnit: CGFloat
+        switch stage.sizeClass {
+        case .phone:
+            bookUnit = stage.unit
+        case .medium, .large:
+            let safeW = stage.safeRect.width > 0 ? stage.safeRect.width : stage.width
+            let safeH = stage.safeRect.height > 0 ? stage.safeRect.height : stage.height
+            let fitWidth = safeW / 1.06
+            let fitHeight = max(0, safeH - 160) / 0.88
+            bookUnit = max(stage.unit, min(fitWidth, fitHeight))
+        }
+        geometry = BookGeometry(unit: bookUnit, center: CGPoint(x: stage.bounds.midX, y: stage.bounds.midY))
     }
 
     var chromeInset: CGFloat {

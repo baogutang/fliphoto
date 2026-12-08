@@ -190,7 +190,7 @@ private struct BookChrome: View {
                     controls.engine?.stopAutoplay()
                     onCleanMonth(month)
                 }
-                .frame(width: capsuleWidth)
+                .fixedSize(horizontal: true, vertical: false)
                 .rotationEffect(orientation.contentAngle)
             }
             .padding(.bottom, layout.stage.sizeClass == .phone && !layout.stage.isLandscapeWindow ? bottomReserve : 0)

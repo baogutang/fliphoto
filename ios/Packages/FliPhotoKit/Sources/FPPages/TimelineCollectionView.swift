@@ -48,7 +48,7 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
 
     init() {
         super.init(frame: .zero)
-        collection.backgroundColor = .clear
+        collection.backgroundColor = Stage.paper.bg.uiColor
         collection.contentInsetAdjustmentBehavior = .never
         collection.showsVerticalScrollIndicator = false
         collection.register(TimelineCell.self, forCellWithReuseIdentifier: Self.cellID)
@@ -183,7 +183,7 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
         let config = UICollectionViewCompositionalLayoutConfiguration()
         config.contentInsetsReference = .none
         let layout = UICollectionViewCompositionalLayout(sectionProvider: { _, _ in
-            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .absolute(metrics.cellSide),
+            let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(metrics.columns)),
                                                                heightDimension: .fractionalHeight(1)))
             let row = NSCollectionLayoutGroup.horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1),
                                                                            heightDimension: .absolute(metrics.cellSide)),
