@@ -68,7 +68,7 @@ public struct StageIconButton: View {
     }
 }
 
-/// Pill button (Android `StagePill`): optional SF Symbol and a one-line title.
+/// Pill button (Android `StagePill`): optional SF Symbol and support for longer titles.
 public struct StagePill: View {
     private let title: Text
     private let systemImage: String?
@@ -76,6 +76,7 @@ public struct StagePill: View {
     private let ink: StageColor?
     private let height: CGFloat
     private let minWidth: CGFloat?
+    private let allowsWrapping: Bool
     private let action: () -> Void
 
     @Environment(\.stageAtmosphere) private var atmosphere
@@ -87,6 +88,7 @@ public struct StagePill: View {
         ink: StageColor? = nil,
         height: CGFloat = 44,
         minWidth: CGFloat? = nil,
+        allowsWrapping: Bool = false,
         action: @escaping () -> Void
     ) {
         self.title = title
@@ -95,6 +97,7 @@ public struct StagePill: View {
         self.ink = ink
         self.height = height
         self.minWidth = minWidth
+        self.allowsWrapping = allowsWrapping
         self.action = action
     }
 
@@ -108,10 +111,11 @@ public struct StagePill: View {
                 }
                 title
                     .stageScaledText(StageType.title(size: 15), maximumScale: 1.2)
-                    .lineLimit(1)
+                    .lineLimit(allowsWrapping ? 2 : 1)
             }
             .foregroundStyle(ink)
             .padding(.horizontal, 16)
+            .padding(.vertical, allowsWrapping ? 6 : 0)
             .frame(minWidth: minWidth, minHeight: height)
             .background(Capsule().fill(fill ?? atmosphere.chromeFill))
             .stageChromeShadow(atmosphere)

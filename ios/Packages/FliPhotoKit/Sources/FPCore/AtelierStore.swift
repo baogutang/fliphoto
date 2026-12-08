@@ -22,6 +22,8 @@ public final class AtelierStore {
     /// (Default on. Everything else only ever uses what is on the device.)
     public private(set) var iCloudOriginalsEnabled: Bool
     public private(set) var totalBytesCleaned: Int64
+    public private(set) var cleaningHistory: [String: CleaningMonthRecord]
+    public var totalItemsCleaned: Int { cleaningHistory.values.reduce(0) { $0 + $1.count } }
     public private(set) var coverConfigs: [String: BookCoverConfig]
     /// "2026-8-22" → photo id.
     public private(set) var dayCovers: [String: String]
@@ -42,6 +44,7 @@ public final class AtelierStore {
         hapticsEnabled = doc.hapticsEnabled
         iCloudOriginalsEnabled = doc.iCloudOriginalsEnabled
         totalBytesCleaned = doc.totalBytesCleaned
+        cleaningHistory = doc.cleaningHistory
         coverConfigs = doc.coverConfigs
         dayCovers = doc.dayCovers
         cleanedMonths = Set(doc.cleanedMonths)
@@ -95,6 +98,24 @@ public final class AtelierStore {
             changed = true
         }
         if changed { commit() }
+    }
+
+    /// Records one confirmed batch using capture dates, regardless of the route that submitted it.
+    public func recordCleaned(_ photos: [Photo], byteSizes: [String: Int64],
+                              countsBefore: [CleaningMonth: Int], calendar: PhotoCalendar = .current) {
+        var seen = Set<String>()
+        let months = Dictionary(grouping: photos.filter { seen.insert($0.id).inserted }) {
+            CleaningMonth($0.date, calendar: calendar)
+        }
+        guard !months.isEmpty else { return }
+        for (month, items) in months {
+            let bytes = items.reduce(Int64(0)) { $0 + max(0, byteSizes[$1.id] ?? 0) }
+            cleaningHistory[month.key, default: CleaningMonthRecord()]
+                .add(count: items.count, bytes: bytes, visibleBefore: countsBefore[month, default: 0])
+            cleanedMonths.insert(month.key)
+            totalBytesCleaned += bytes
+        }
+        commit()
     }
 
     public func isMonthCleaned(year: Int, month: Int) -> Bool { cleanedMonths.contains("\(year)-\(month)") }
@@ -201,7 +222,8 @@ public final class AtelierStore {
             coverConfigs: coverConfigs,
             dayCovers: dayCovers,
             cleanedMonths: cleanedMonths.sorted(),
-            customBooks: customBooks
+            customBooks: customBooks,
+            cleaningHistory: cleaningHistory
         )
     }
 }
@@ -209,7 +231,8 @@ public final class AtelierStore {
 /// The persisted form of [AtelierStore]. Versioned JSON; unknown or missing fields fall back to
 /// defaults (so a field can be added or dropped without a migration).
 public struct AtelierDocument: Codable, Equatable, Sendable {
-    public var version: Int = 1
+    public static let currentVersion = 2
+    public var version: Int = Self.currentVersion
     public var soundEnabled: Bool = true
     public var hapticsEnabled: Bool = true
     public var iCloudOriginalsEnabled: Bool = true
@@ -218,11 +241,13 @@ public struct AtelierDocument: Codable, Equatable, Sendable {
     public var dayCovers: [String: String] = [:]
     public var cleanedMonths: [String] = []
     public var customBooks: [CustomBookRecord] = []
+    public var cleaningHistory: [String: CleaningMonthRecord] = [:]
 
     public init(
         soundEnabled: Bool = true, hapticsEnabled: Bool = true, iCloudOriginalsEnabled: Bool = true,
         totalBytesCleaned: Int64 = 0, coverConfigs: [String: BookCoverConfig] = [:], dayCovers: [String: String] = [:],
-        cleanedMonths: [String] = [], customBooks: [CustomBookRecord] = []
+        cleanedMonths: [String] = [], customBooks: [CustomBookRecord] = [],
+        cleaningHistory: [String: CleaningMonthRecord] = [:]
     ) {
         self.soundEnabled = soundEnabled
         self.hapticsEnabled = hapticsEnabled
@@ -232,10 +257,11 @@ public struct AtelierDocument: Codable, Equatable, Sendable {
         self.dayCovers = dayCovers
         self.cleanedMonths = cleanedMonths
         self.customBooks = customBooks
+        self.cleaningHistory = cleaningHistory
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, soundEnabled, hapticsEnabled, iCloudOriginalsEnabled, totalBytesCleaned, coverConfigs, dayCovers, cleanedMonths, customBooks
+        case version, soundEnabled, hapticsEnabled, iCloudOriginalsEnabled, totalBytesCleaned, coverConfigs, dayCovers, cleanedMonths, customBooks, cleaningHistory
     }
 
     public init(from decoder: any Decoder) throws {
@@ -249,6 +275,11 @@ public struct AtelierDocument: Codable, Equatable, Sendable {
         dayCovers = (try? c.decode([String: String].self, forKey: .dayCovers)) ?? [:]
         cleanedMonths = (try? c.decode([String].self, forKey: .cleanedMonths)) ?? []
         customBooks = (try? c.decode([CustomBookRecord].self, forKey: .customBooks)) ?? []
+        cleaningHistory = ((try? c.decode([String: CleaningMonthRecord].self, forKey: .cleaningHistory)) ?? [:])
+            .filter { key, record in
+                CleaningMonth(key: key)?.key == key && record.count > 0
+                    && record.bytes >= 0 && record.originalCount >= record.count
+            }
     }
 }
 

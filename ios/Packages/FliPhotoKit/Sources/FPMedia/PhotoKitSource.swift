@@ -89,6 +89,7 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
         let options = PHFetchOptions()
         options.predicate = NSPredicate(format: "mediaType == %d || mediaType == %d",
                                         PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+        options.includeAllBurstAssets = true
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let fetch = PHAsset.fetchAssets(with: options)
         let items = Self.map(fetch)
@@ -298,9 +299,13 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
     public func delete(_ ids: [String]) async throws -> Bool {
         guard !ids.isEmpty else { return true }
         guard currentAccess().canRead else { throw MediaError.notAuthorized }
+        let unique = Set(ids)
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: Array(unique), options: nil)
+        guard assets.count == unique.count else { throw MediaError.unavailable }
+        let snapshot = UncheckedSendable(assets)
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.deleteAssets(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil))
+                PHAssetChangeRequest.deleteAssets(snapshot.value)
             }
             return true
         } catch let error as NSError where error.domain == PHPhotosErrorDomain && error.code == PHPhotosError.Code.userCancelled.rawValue {
@@ -347,7 +352,8 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
             kind: a.mediaType == .video ? .video : .image,
             duration: a.mediaType == .video ? a.duration : 0,
             isScreenshot: a.mediaSubtypes.contains(.photoScreenshot),
-            isFavorite: a.isFavorite
+            isFavorite: a.isFavorite,
+            burstID: a.burstIdentifier
         )
     }
 

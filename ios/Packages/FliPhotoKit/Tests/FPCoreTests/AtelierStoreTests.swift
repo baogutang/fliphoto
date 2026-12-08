@@ -175,3 +175,54 @@ struct ObservationWatchTests {
         #expect(seen == [2, 3])
     }
 }
+
+@MainActor
+@Suite("Cleanup history")
+struct CleanupHistoryTests {
+    @Test func confirmedBatchesUseCaptureMonthsAndKeepTheirBaseline() throws {
+        let disk = MemoryAtelierPersistence()
+        let store = AtelierStore(persistence: disk)
+        let july = CleaningMonth(year: 2026, month: 7)
+        let august = CleaningMonth(year: 2026, month: 8)
+        let earlier = photo("earlier", 2026, 7, 16)
+        let later = photo("later", 2026, 8, 1)
+        store.recordCleaned([earlier, later, earlier], byteSizes: ["earlier": 4_000],
+                            countsBefore: [july: 8, august: 2], calendar: utc)
+        store.recordCleaned([photo("another", 2026, 7, 2)], byteSizes: ["another": 3_000],
+                            countsBefore: [july: 2], calendar: utc)
+        let restored = AtelierStore(persistence: disk)
+        #expect(restored.totalItemsCleaned == 3)
+        #expect(restored.totalBytesCleaned == 7_000)
+        #expect(restored.cleaningHistory[july.key] == CleaningMonthRecord(count: 2, bytes: 7_000, originalCount: 8))
+        #expect(restored.cleaningHistory[august.key] == CleaningMonthRecord(count: 1, originalCount: 2))
+        #expect(restored.snapshot().version == 2)
+        #expect(restored.isMonthCleaned(year: 2026, month: 7))
+
+        restored.recordCleaned([photo("new", 2026, 7, 31)], byteSizes: [:],
+                               countsBefore: [july: 9], calendar: utc)
+        #expect(restored.cleaningHistory[july.key]?.originalCount == 11)
+    }
+
+    @Test func legacyBytesAndMonthMarkersSurviveWithoutInventingCounts() throws {
+        let json = Data(#"{"version":1,"totalBytesCleaned":42000,"cleanedMonths":["2026-8"]}"#.utf8)
+        let document = try JSONDecoder().decode(AtelierDocument.self, from: json)
+        let store = AtelierStore(persistence: MemoryAtelierPersistence(document))
+        #expect(store.totalBytesCleaned == 42_000)
+        #expect(store.totalItemsCleaned == 0)
+        #expect(store.cleaningHistory.isEmpty)
+        #expect(store.isMonthCleaned(year: 2026, month: 8))
+        #expect(store.snapshot().version == 2)
+    }
+
+    @Test func heatLevelsAndEmptyMonths() {
+        #expect(CleaningMonthRecord().heatLevel(remaining: 0) == nil)
+        #expect(CleaningMonthRecord().heatLevel(remaining: 3) == 0)
+        let levels = [1, 2, 3, 4, 5, 6, 7, 8].map {
+            CleaningMonthRecord(count: $0, originalCount: 8).heatLevel(remaining: 8 - $0)
+        }
+        #expect(levels == [1, 1, 2, 2, 3, 3, 4, 4])
+        #expect(CleaningMonthRecord(count: 8, originalCount: 8).heatLevel(remaining: 0) == 4)
+        #expect(CleaningMonthRecord(count: 8, originalCount: 8).heatLevel(remaining: 24) == 1)
+        #expect(CleaningMonth(key: "2026-13") == nil)
+    }
+}

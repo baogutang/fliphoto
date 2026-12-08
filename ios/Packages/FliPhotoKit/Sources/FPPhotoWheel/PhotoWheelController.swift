@@ -8,6 +8,12 @@ import FPWheel
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
+struct WheelComparison: Hashable {
+    let first: Photo
+    let second: Photo
+    let group: SimilarGroup
+}
+
 @MainActor
 final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, OrbitalWheelDelegate, UIGestureRecognizerDelegate {
     private let store: AtelierStore
@@ -42,6 +48,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         var revision: Int
         var pending: Set<String>
         var order: PhotoWheelOrder
+        var sortSizes: [String: Int64]
+        var sortGroups: [String: SimilarGroup]
     }
 
     private var dataset: Dataset?
@@ -300,11 +308,14 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         }
     }
 
-    func update(request: PhotoWheelRequest, revision: Int, pending: Set<String>, order: PhotoWheelOrder) {
+    func update(request: PhotoWheelRequest, revision: Int, pending: Set<String>, order: PhotoWheelOrder,
+                sortSizes: [String: Int64], sortGroups: [String: SimilarGroup]) {
         loadViewIfNeeded()
-        let next = Dataset(request: request, revision: revision, pending: pending, order: order)
+        let next = Dataset(request: request, revision: revision, pending: pending, order: order,
+                           sortSizes: order == .newestFirst || order == .oldestFirst ? [:] : sortSizes,
+                           sortGroups: sortGroups)
         guard next != dataset else { deferredDataset = nil; return }
-        if phase != .idle || wheel.isMoving {
+        if phase != .idle || wheel.isMoving || controls.comparison != nil {
             deferredDataset = next
         } else {
             apply(next)
@@ -318,7 +329,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         queueRefresh()
     }
 
-    private func apply(_ next: Dataset, selecting explicitID: String? = nil) {
+    private func apply(_ next: Dataset, selecting explicitID: String? = nil, animatingEdit: Bool = false) {
         let previous = dataset
         let selected = explicitID ?? selectedPhoto?.id ?? next.request.startPhotoID
         let sourceChanged = previous?.request != next.request || previous?.revision != next.revision
@@ -333,12 +344,19 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
             }
             buildDates()
         }
-        if sourceChanged || previous?.order != next.order { orderedSource = next.order.sorted(source) }
-        items = orderedSource.filter { !next.pending.contains($0.id) }
+        let sortChanged = previous?.order != next.order || previous?.sortSizes != next.sortSizes
+            || previous?.sortGroups != next.sortGroups
+        if sourceChanged || sortChanged {
+            orderedSource = next.order.sorted(source, sizes: next.sortSizes, groups: next.sortGroups)
+        }
+        let updated = orderedSource.filter { !next.pending.contains($0.id) }
+        let animateReorder = previous != nil && (sortChanged || animatingEdit) && !reduceMotion
+            && updated.map(\.id) != items.map(\.id)
+        items = updated
         prefetchIndex = nil
         indices.removeAll(keepingCapacity: true)
         for (index, photo) in items.enumerated() { indices[photo.id] = index }
-        wheel.reloadData(selecting: selected.map(AnyHashable.init))
+        wheel.reloadData(selecting: selected.map(AnyHashable.init), animatingReorder: animateReorder)
         hasHadItems = hasHadItems || !items.isEmpty || !source.isEmpty
         updateControls()
         queueRefresh()
@@ -433,12 +451,16 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         frameCount += 1
     }
 
-    func wheel(_ wheel: OrbitalWheelView, didTapSelected index: Int) { openDetail(at: index) }
+    func wheel(_ wheel: OrbitalWheelView, didTapSelected index: Int) {
+        if let label = wheel.slot(at: index)?.labelView,
+           label.bounds.contains(wheel.tapRecognizer.location(in: label)), openComparison() { return }
+        openDetail(at: index)
+    }
 
     func wheel(_ wheel: OrbitalWheelView, didLongPressSelected index: Int) { openDetail(at: index) }
 
     private func applyDeferredIfIdle() {
-        guard phase == .idle, !wheel.isMoving, let next = deferredDataset else { return }
+        guard phase == .idle, !wheel.isMoving, controls.comparison == nil, let next = deferredDataset else { return }
         apply(next)
     }
 
@@ -467,17 +489,18 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
             let group = groups[photo.id]
             let bytes = media.sizes.size(of: photo.id)
             let secondary: String
-            if let group {
-                secondary = String(localized: "\(group.ids.count) 张相似", bundle: .module)
-            } else if let bytes {
-                secondary = StageFormat.bytes(bytes)
+            if let bytes {
+                secondary = StageFormat.bytes(bytes, decimal: true)
             } else {
                 secondary = sizeUnavailable.contains(photo.id) ? wheelString("大小未知") : wheelString("计算中")
                 resolveSize(photo.id)
             }
+            let comparable = comparison(for: photo) != nil
+            let comparisonLabel = comparable
+                ? String(localized: "对比 \(group?.ids.count ?? 2) 张相似照片", bundle: .module) : nil
             let isCover = (covers[date.key] ?? automaticCovers[date.key]) == photo.id
             art.prepare(unit: wheel.unit, scale: scale, labelSize: labelSize, metadata: .init(
-                date: date.label, secondary: secondary, cover: isCover ? wheelString("封面") : nil,
+                date: date.label, secondary: secondary, comparison: comparisonLabel, cover: isCover ? wheelString("封面") : nil,
                 star: photo.isFavorite || group?.bestID == photo.id,
                 duration: photo.isVideo && photo.duration.isFinite && photo.duration < Double(Int.max) ? StageFormat.duration(photo.duration) : nil
             ), thumbnails: media.thumbnails)
@@ -528,8 +551,9 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         facts.append(photo.isVideo ? wheelString("视频") : wheelString("照片"))
         if let group = groups[photo.id] {
             facts.append(String(localized: "\(group.ids.count) 张相似", bundle: .module))
-        } else if let size = media.sizes.size(of: photo.id) {
-            facts.append(StageFormat.bytes(size))
+        }
+        if let size = media.sizes.size(of: photo.id) {
+            facts.append(StageFormat.bytes(size, decimal: true))
         }
         if photo.isFavorite { facts.append(wheelString("收藏")) }
         if groups[photo.id]?.bestID == photo.id { facts.append(wheelString("组内最清晰")) }
@@ -540,16 +564,61 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
             facts.append(wheelString("封面"))
         }
         accessibilityItem.accessibilityValue = facts.joined(separator: ", ")
-        if accessibilityItem.accessibilityCustomActions?.isEmpty != false {
-            accessibilityItem.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: wheelString("打开详情")) { [weak self] _ in self?.accessibilityOpen() ?? false },
-                UIAccessibilityCustomAction(name: wheelString("标记待删")) { [weak self] _ in
-                    guard let self, self.liftSelected() else { return false }
-                    self.deleteLifted(velocity: 0)
-                    return true
-                },
-            ]
+        var actions = [
+            UIAccessibilityCustomAction(name: wheelString("打开详情")) { [weak self] _ in self?.accessibilityOpen() ?? false },
+            UIAccessibilityCustomAction(name: wheelString("标记待删")) { [weak self] _ in
+                guard let self, self.liftSelected() else { return false }
+                self.deleteLifted(velocity: 0)
+                return true
+            },
+        ]
+        if comparison(for: photo) != nil {
+            actions.append(UIAccessibilityCustomAction(name: wheelString("对比相似照片")) { [weak self] _ in
+                self?.openComparison() ?? false
+            })
         }
+        accessibilityItem.accessibilityCustomActions = actions
+    }
+
+    private func comparison(for photo: Photo) -> WheelComparison? {
+        guard let group = groups[photo.id] else { return nil }
+        let peerID = group.bestID != photo.id && indices[group.bestID] != nil
+            ? group.bestID : group.ids.first { $0 != photo.id && indices[$0] != nil }
+        guard let peerID, let index = indices[peerID] else { return nil }
+        return WheelComparison(first: photo, second: items[index], group: group)
+    }
+
+    private func openComparison() -> Bool {
+        guard phase == .idle, !wheel.isMoving, !media.deleter.isCommitting,
+              let selectedPhoto, let pair = comparison(for: selectedPhoto) else { return false }
+        controls.comparison = pair
+        return true
+    }
+
+    func closeComparison() {
+        controls.comparison = nil
+        applyDeferredIfIdle()
+    }
+
+    func keepCompared(_ kept: Photo) {
+        guard let pair = controls.comparison, !media.deleter.isCommitting,
+              kept.id == pair.first.id || kept.id == pair.second.id else { return }
+        let other = kept.id == pair.first.id ? pair.second : pair.first
+        guard let photo = media.library.photo(id: other.id),
+              media.library.photo(id: kept.id) != nil, var next = dataset else { closeComparison(); return }
+        let deferred = deferredDataset
+        media.deleteQueue.mark(photo)
+        sensory.sound.playDelete()
+        sensory.haptics.bookThud(heavy: true)
+        next.pending = media.deleteQueue.pendingIDs
+        controls.comparison = nil
+        apply(next, selecting: kept.id, animatingEdit: true)
+        deferredDataset = deferred.map { value in
+            var updated = value
+            updated.pending = next.pending
+            return updated
+        }
+        applyDeferredIfIdle()
     }
 
     fileprivate func accessibilityOpen() -> Bool {
@@ -638,7 +707,9 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
                 let itemPoint = slot.itemView.convert(point, from: view)
                 let labelPoint = slot.labelView.convert(point, from: view)
                 if card?.contains(itemPoint) == true || slot.labelView.bounds.contains(labelPoint) {
-                    if index == focus { openDetail(at: focus) }
+                    if index == focus {
+                        if !slot.labelView.bounds.contains(labelPoint) || !openComparison() { openDetail(at: focus) }
+                    }
                     else { advance(to: index) }
                     return
                 }

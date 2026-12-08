@@ -29,13 +29,30 @@ public final class ByteSizeIndex {
         return value
     }
 
-    /// Resolves all of [ids] (in parallel); returns the sum of the known ones.
+    /// Resolves a scope with bounded concurrency. Unavailable sizes are omitted.
+    public func resolveKnown(_ ids: [String]) async -> [String: Int64] {
+        guard !Task.isCancelled else { return [:] }
+        var remaining = ids.makeIterator()
+        return await withTaskGroup(of: (String, Int64?).self) { group in
+            for _ in 0..<min(8, ids.count) {
+                guard let id = remaining.next() else { break }
+                group.addTask { (id, await self.resolve(id)) }
+            }
+            var known: [String: Int64] = [:]
+            for await (id, bytes) in group {
+                if let bytes { known[id] = bytes }
+                if !Task.isCancelled, let next = remaining.next() {
+                    group.addTask { (next, await self.resolve(next)) }
+                }
+            }
+            return known
+        }
+    }
+
+    /// Resolves all of [ids]; returns the sum of the known ones.
     @discardableResult
     public func resolveAll(_ ids: [String]) async -> Int64 {
-        let tasks = ids.map { id in Task { await self.resolve(id) } }
-        var total: Int64 = 0
-        for task in tasks { total += await task.value ?? 0 }
-        return total
+        await resolveKnown(ids).values.reduce(0, +)
     }
 
     /// Starts resolving [ids] without waiting.
@@ -141,8 +158,8 @@ public final class DeleteQueue {
 ///
 /// ``commit(monthKey:)`` resolves the sizes first (the items are gone afterwards), then calls
 /// `PHAssetChangeRequest.deleteAssets` through the source; iOS asks the user. Confirmed: the
-/// library drops the items from memory (no re-read), the store records the freed bytes (and the
-/// month as cleaned), the queue forgets them. Cancelled: nothing changes.
+/// library drops the items from memory (no re-read), the store records the counts and known bytes
+/// by capture month, and the queue forgets the submitted items. Cancelled: nothing changes.
 @MainActor
 @Observable
 public final class DeleteCommitter {
@@ -159,22 +176,37 @@ public final class DeleteCommitter {
     }
 
     /// Passing IDs submits only those queued photos. Other marks stay available for a later commit.
+    /// The legacy month key is accepted for callers that still pass one. History uses capture dates.
     /// - Returns: the result, or nil if there was nothing to do, a commit is already running, or the
     ///   user cancelled the system dialog.
     @discardableResult
-    public func commit(monthKey: String? = nil, limitingTo ids: Set<String>? = nil) async throws -> DeleteResult? {
-        let snapshot = ids.map { ids in queue.pending.filter { ids.contains($0.id) } } ?? queue.pending
-        guard !snapshot.isEmpty, !isCommitting else { return nil }
+    public func commit(monthKey _: String? = nil, limitingTo ids: Set<String>? = nil) async throws -> DeleteResult? {
+        let queued = ids.map { ids in queue.pending.filter { ids.contains($0.id) } } ?? queue.pending
+        guard !queued.isEmpty, !isCommitting else { return nil }
         isCommitting = true
         defer { isCommitting = false }
-        await queue.sizes.resolveAll(snapshot.map(\.id))
+        await queue.sizes.resolveAll(queued.map(\.id))
+        let snapshot = library.reloadCount == 0 ? queued : queued.compactMap { library.photo(id: $0.id) }
+        let submittedIDs = Set(snapshot.map(\.id))
+        queue.removeAll(Set(queued.map(\.id)).subtracting(submittedIDs))
+        guard !snapshot.isEmpty else { return nil }
+
+        let calendar = PhotoCalendar.current
+        let months = Set(snapshot.map { CleaningMonth($0.date, calendar: calendar) })
+        var countsBefore: [CleaningMonth: Int] = [:]
+        for photo in library.items {
+            let month = CleaningMonth(photo.date, calendar: calendar)
+            if months.contains(month) { countsBefore[month, default: 0] += 1 }
+        }
         let confirmed = try await library.source.delete(snapshot.map(\.id))
         guard confirmed else { return nil }
-        let store = store
+        let sizes = queue.sizes.sizes
         return queue.settleConfirmed(
             submitted: snapshot,
             removeLocally: { library.removeLocally($0) },
-            recordCleanedBytes: { store.recordCleanedBytes($0, monthKey: monthKey) }
+            recordCleanedBytes: { _ in
+                store.recordCleaned(snapshot, byteSizes: sizes, countsBefore: countsBefore, calendar: calendar)
+            }
         )
     }
 }

@@ -171,3 +171,31 @@ private struct FixedFeatureExtractor: SimilarFeatureExtracting {
         SimilarClustering.cosine(a, b) >= 0.95
     }
 }
+
+@Suite("Cleanup order")
+struct CleanupOrderTests {
+    @Test func rankingUsesLocalSignalsAndBreaksTiesByDate() {
+        func make(_ id: String, time: Double, video: Bool = false, duration: Double = 0, shot: Bool = false) -> Photo {
+            Photo(id: id, date: Date(timeIntervalSince1970: time), pixelWidth: 20, pixelHeight: 20,
+                  kind: video ? .video : .image, duration: duration, isScreenshot: shot)
+        }
+        let best = make("best", time: 7)
+        let similar = make("similar", time: 1)
+        let shot = make("shot", time: 2, shot: true)
+        let long = make("long", time: 3, video: true, duration: 60)
+        let big = make("big", time: 4)
+        let ordinary = make("ordinary", time: 6)
+        let group = SimilarGroup(ids: [best.id, similar.id], bestID: best.id)
+        let groups = [best.id: group, similar.id: group]
+        let sizes: [String: Int64] = [big.id: 24_000_000, long.id: 40_000_000, shot.id: 800_000]
+        let photos = [ordinary, big, similar, best, shot, long]
+        #expect(PhotoWheelOrder.recommendationScore(for: best, byteSize: nil, group: group) == 0)
+        #expect(PhotoWheelOrder.recommendationScore(for: long, byteSize: sizes[long.id], group: nil) == 3)
+        #expect(PhotoWheelOrder.recommended.sorted(photos, sizes: sizes, groups: groups).map(\.id) ==
+                ["similar", "shot", "long", "big", "best", "ordinary"])
+        #expect(PhotoWheelOrder.largestFirst.sorted(photos, sizes: sizes).map(\.id) ==
+                ["long", "big", "shot", "best", "ordinary", "similar"])
+        #expect(PhotoWheelOrder.newestFirst.sorted(photos).map(\.id) ==
+                ["best", "ordinary", "big", "long", "shot", "similar"])
+    }
+}

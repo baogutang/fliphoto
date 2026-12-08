@@ -251,7 +251,9 @@ struct DeleteTests {
         let store = AtelierStore.inMemory()
         let media = MediaServices.demo(store: store, count: 30, now: demoNow)
         await media.library.reload()
-        let victims = Array(media.library.items.prefix(4))
+        let originals = media.library.items
+        let calendar = PhotoCalendar.current
+        let victims = Array(originals.prefix(3)) + Array(originals.suffix(1))
         for v in victims { media.deleteQueue.mark(v) }
         let result = try #require(try await media.deleter.commit(monthKey: "2026-8"))
         #expect(result.count == 4)
@@ -259,7 +261,15 @@ struct DeleteTests {
         #expect(media.library.items.count == 26)
         #expect(media.deleteQueue.isEmpty)
         #expect(store.totalBytesCleaned == result.bytes)
-        #expect(store.isMonthCleaned(year: 2026, month: 8))
+        let months = Dictionary(grouping: victims) { CleaningMonth($0.date, calendar: calendar) }
+        #expect(months.count > 1)
+        #expect(store.totalItemsCleaned == 4)
+        for (month, items) in months {
+            let record = try #require(store.cleaningHistory[month.key])
+            #expect(record.count == items.count)
+            #expect(record.bytes == items.reduce(0) { $0 + DemoSource.byteSize($1) })
+            #expect(record.originalCount == originals.filter { CleaningMonth($0.date, calendar: calendar) == month }.count)
+        }
         #expect(try await media.deleter.commit() == nil) // nothing left
         await drain()
         #expect(media.library.items.count == 26)
@@ -418,3 +428,43 @@ final class SilentSource: MediaSource, @unchecked Sendable {
 
 import AVFoundation
 import ImageIO
+
+@MainActor
+@Suite("Cleanup categories")
+struct CleanupCategoryTests {
+    @Test func usesMediaFactsAndInclusiveThresholds() {
+        let date = Date(timeIntervalSince1970: 0)
+        let burst = Photo(id: "burst", date: date, pixelWidth: 10, pixelHeight: 10, burstID: "b1")
+        let shot = Photo(id: "shot", date: date, pixelWidth: 10, pixelHeight: 10, isScreenshot: true)
+        let short = Photo(id: "short", date: date, pixelWidth: 10, pixelHeight: 10, kind: .video, duration: 59.99)
+        let long = Photo(id: "long", date: date, pixelWidth: 10, pixelHeight: 10, kind: .video, duration: 60)
+        #expect(CleanupCategory.all.matches(shot))
+        #expect(CleanupCategory.bursts.matches(burst.withID("copy").withFavorite(true)))
+        #expect(!CleanupCategory.bursts.matches(shot))
+        #expect(CleanupCategory.screenshots.matches(shot))
+        #expect(!CleanupCategory.screenshots.matches(long))
+        #expect(!CleanupCategory.longVideos.matches(short))
+        #expect(CleanupCategory.longVideos.matches(long))
+        #expect(!CleanupCategory.largeFiles.matches(burst))
+        #expect(!CleanupCategory.largeFiles.matches(burst, byteSize: 19_999_999))
+        #expect(CleanupCategory.largeFiles.matches(burst, byteSize: 20_000_000))
+        #expect(CleanupCategory.similar.matches(burst, isSimilar: true))
+        #expect(!CleanupCategory.similar.matches(burst))
+    }
+
+    @Test func repeatedDemoSuppliesAllCleanupScopes() async {
+        let media = MediaServices.demo(store: .inMemory(), count: 240, now: demoNow, repeatCount: 2)
+        await media.library.reload()
+        let items = media.library.items
+        let sizes = await media.sizes.resolveKnown(items.map(\.id))
+        let groups = await DemoSimilarIndex().groups(for: items) { _ in }
+        let ids = Set(groups.flatMap(\.ids))
+        for category in CleanupCategory.allCases {
+            #expect(items.contains {
+                category.matches($0, byteSize: sizes[$0.id], isSimilar: ids.contains($0.id))
+            })
+        }
+        #expect(sizes.count == items.count)
+        #expect(groups.contains { $0.ids.contains { $0.hasSuffix("#r1") } })
+    }
+}

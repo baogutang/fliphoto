@@ -107,14 +107,18 @@ public enum StageFormat {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
-    /// "1.8 MB" — binary units like Android's `humanBytes` ("0 B" for 0 or less).
-    public static func bytes(_ bytes: Int64) -> String {
+    /// "1.8 MB" in binary units, matching the existing photo detail and Android.
+    public static func bytes(_ bytes: Int64) -> String { Self.bytes(bytes, decimal: false) }
+
+    /// Decimal units match the storage thresholds in cleanup.
+    public static func bytes(_ bytes: Int64, decimal: Bool) -> String {
         if bytes <= 0 { return "0 B" }
         let units = ["B", "KB", "MB", "GB", "TB"]
         var v = Double(bytes)
         var i = 0
-        while v >= 1024, i < units.count - 1 {
-            v /= 1024
+        let base: Double = decimal ? 1000 : 1024
+        while v >= base, i < units.count - 1 {
+            v /= base
             i += 1
         }
         return i == 0 ? "\(bytes) B" : String(format: "%.1f %@", v, units[i])

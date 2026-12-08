@@ -11,17 +11,22 @@ public struct SettingsScreen: View {
     let appVersion: String
     let onBack: () -> Void
     let onManageLimitedAccess: (() -> Void)?
+    let onOpenCleanupStats: (() -> Void)?
+    let onOpenRecentlyDeleted: (() -> Void)?
 
     @State private var creatingBook = false
 
     public init(store: AtelierStore, library: MediaLibrary, thumbnails: ThumbnailLoader, appVersion: String,
-                onBack: @escaping () -> Void, onManageLimitedAccess: (() -> Void)? = nil) {
+                onBack: @escaping () -> Void, onManageLimitedAccess: (() -> Void)? = nil,
+                onOpenCleanupStats: (() -> Void)? = nil, onOpenRecentlyDeleted: (() -> Void)? = nil) {
         self.store = store
         self.library = library
         self.thumbnails = thumbnails
         self.appVersion = appVersion
         self.onBack = onBack
         self.onManageLimitedAccess = onManageLimitedAccess
+        self.onOpenCleanupStats = onOpenCleanupStats
+        self.onOpenRecentlyDeleted = onOpenRecentlyDeleted
     }
 
     public var body: some View {
@@ -75,12 +80,17 @@ public struct SettingsScreen: View {
                                isOn: Binding(get: { store.iCloudOriginalsEnabled }, set: store.setICloudOriginalsEnabled))
                     }
 
-                    section(Text("已腾出的空间", bundle: .module)) {
-                        Text(verbatim: StageFormat.bytes(store.totalBytesCleaned))
-                            .stageScaledText(StageType.numeral(size: 50), color: Stage.paper.ink, maximumScale: 2)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.5)
-                        note(Text("删除的照片会先进系统的最近删除，30 天内可以恢复", bundle: .module))
+                    if onOpenCleanupStats != nil || onOpenRecentlyDeleted != nil {
+                        section(Text("清理", bundle: .module)) {
+                            if let onOpenCleanupStats {
+                                StagePill(Text("清理记录", bundle: .module), systemImage: "chart.bar.xaxis",
+                                          action: onOpenCleanupStats)
+                            }
+                            if let onOpenRecentlyDeleted {
+                                StagePill(Text("最近删除", bundle: .module), systemImage: "trash",
+                                          action: onOpenRecentlyDeleted)
+                            }
+                        }
                     }
 
                     section(Text("相册", bundle: .module)) {

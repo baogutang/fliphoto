@@ -9,11 +9,12 @@ import UIKit
 
 struct RouteHost: UIViewControllerRepresentable {
     let model: AppModel
+    var initialRoute: Route? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageOrientation) private var orientation
 
     func makeUIViewController(context: Context) -> RouteHostController {
-        RouteHostController(model: model, reduceMotion: reduceMotion, orientation: orientation)
+        RouteHostController(model: model, reduceMotion: reduceMotion, orientation: orientation, initialRoute: initialRoute)
     }
 
     func updateUIViewController(_ controller: RouteHostController, context: Context) {
@@ -49,6 +50,7 @@ final class RouteEntry {
 @MainActor
 final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     private let model: AppModel
+    private let initialRoute: Route?
     private var reduceMotion: Bool
     private var orientation: StageOrientation
     private var stack: [RouteEntry] = []
@@ -61,8 +63,9 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.step(frame.delta) ?? false }
     private let reverseButton = UIHostingController(rootView: AnyView(EmptyView()))
 
-    init(model: AppModel, reduceMotion: Bool, orientation: StageOrientation) {
+    init(model: AppModel, reduceMotion: Bool, orientation: StageOrientation, initialRoute: Route?) {
         self.model = model
+        self.initialRoute = initialRoute
         self.reduceMotion = reduceMotion
         self.orientation = orientation
         super.init(nibName: nil, bundle: nil)
@@ -83,6 +86,13 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         stack = [home]
         insert(home)
         mount(home)
+        if let initialRoute {
+            let entry = RouteEntry(initialRoute)
+            stack.append(entry)
+            home.surface.isHidden = true
+            insert(entry)
+            mount(entry)
+        }
 
         addChild(reverseButton)
         reverseButton.safeAreaRegions = []

@@ -122,6 +122,57 @@
         }
       }
     },
+    "0 项 · 没有符合条件的项目": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0 items · No matches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0 项 · 没有符合条件的项目"
+          }
+        }
+      }
+    },
+    "30 天内，可在系统相册的「最近删除」中恢复。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can recover them in Recently Deleted in Apple Photos within 30 days."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30 天内，可在系统相册的「最近删除」中恢复。"
+          }
+        }
+      }
+    },
+    "FliPhoto 没有永久删除功能。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FliPhoto cannot permanently delete photos or videos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FliPhoto 没有永久删除功能。"
+          }
+        }
+      }
+    },
     "下载由系统照片服务完成。关闭后，放大时仅使用本机已有的版本。": {
       "extractionState": "manual",
       "localizations": {
@@ -203,6 +254,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "允许访问相册"
+          }
+        }
+      }
+    },
+    "全部": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
           }
         }
       }
@@ -309,23 +377,6 @@
         }
       }
     },
-    "删除的照片会先进系统的最近删除，30 天内可以恢复": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deleted photos go to Recently Deleted, where you can recover them for 30 days."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除的照片会先进系统的最近删除，30 天内可以恢复"
-          }
-        }
-      }
-    },
     "原图": {
       "extractionState": "manual",
       "localizations": {
@@ -360,6 +411,23 @@
         }
       }
     },
+    "可腾出 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free up %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可腾出 %@"
+          }
+        }
+      }
+    },
     "声音": {
       "extractionState": "manual",
       "localizations": {
@@ -373,6 +441,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "声音"
+          }
+        }
+      }
+    },
+    "大小未知": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Size unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大小未知"
+          }
+        }
+      }
+    },
+    "大文件（≥ 20 MB）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Large Files (≥ 20 MB)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大文件（≥ 20 MB）"
           }
         }
       }
@@ -394,19 +496,65 @@
         }
       }
     },
-    "已腾出的空间": {
+    "已清理 %lld 项": {
       "extractionState": "manual",
       "localizations": {
         "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Space Freed"
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld item cleaned"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld items cleaned"
+                }
+              }
+            }
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已腾出的空间"
+            "value": "已清理 %lld 项"
+          }
+        }
+      }
+    },
+    "已清理 %lld 项，共 %lld 项": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$lld items cleaned"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清理 %lld 项，共 %lld 项"
+          }
+        }
+      }
+    },
+    "开始清理相册": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start cleaning your library"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始清理相册"
           }
         }
       }
@@ -445,6 +593,23 @@
         }
       }
     },
+    "截图": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshots"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图"
+          }
+        }
+      }
+    },
     "所有处理都在这台设备上完成。FliPhoto 自己不联网。": {
       "extractionState": "manual",
       "localizations": {
@@ -479,6 +644,23 @@
         }
       }
     },
+    "打开该月开始清理": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open this month to start cleaning"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开该月开始清理"
+          }
+        }
+      }
+    },
     "把相册变成一本本能翻的书": {
       "extractionState": "manual",
       "localizations": {
@@ -509,6 +691,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "按月快速滚动"
+          }
+        }
+      }
+    },
+    "按月清理": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monthly Cleanup"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按月清理"
           }
         }
       }
@@ -632,6 +831,23 @@
         }
       }
     },
+    "最近删除": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Deleted"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近删除"
+          }
+        }
+      }
+    },
     "朱红": {
       "extractionState": "manual",
       "localizations": {
@@ -683,6 +899,91 @@
         }
       }
     },
+    "正在统计大小": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calculating sizes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在统计大小"
+          }
+        }
+      }
+    },
+    "正在统计数量": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Counting items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在统计数量"
+          }
+        }
+      }
+    },
+    "没有已知的大文件，部分大小未知。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No known large files. Some sizes are unavailable."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有已知的大文件，部分大小未知。"
+          }
+        }
+      }
+    },
+    "清理": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clean Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理"
+          }
+        }
+      }
+    },
+    "清理记录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleanup History"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理记录"
+          }
+        }
+      }
+    },
     "照片只在这台设备上处理，不会上传。": {
       "extractionState": "manual",
       "localizations": {
@@ -730,6 +1031,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "版本 %@"
+          }
+        }
+      }
+    },
+    "相似照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Similar Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相似照片"
           }
         }
       }
@@ -819,6 +1137,57 @@
         }
       }
     },
+    "确认后，照片和视频会移到系统相册的「最近删除」。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After you confirm, photos and videos move to Recently Deleted in Apple Photos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认后，照片和视频会移到系统相册的「最近删除」。"
+          }
+        }
+      }
+    },
+    "确认移到最近删除后，这里会显示清理进度。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your progress appears here after you confirm a move to Recently Deleted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认移到最近删除后，这里会显示清理进度。"
+          }
+        }
+      }
+    },
+    "累计已腾出": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Total space freed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "累计已腾出"
+          }
+        }
+      }
+    },
     "给这本书起个名字": {
       "extractionState": "manual",
       "localizations": {
@@ -883,6 +1252,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "自定义"
+          }
+        }
+      }
+    },
+    "至少可腾出 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free at least %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "至少可腾出 %@"
           }
         }
       }
@@ -1023,6 +1409,23 @@
         }
       }
     },
+    "连拍": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bursts"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连拍"
+          }
+        }
+      }
+    },
     "选一张作封面": {
       "extractionState": "manual",
       "localizations": {
@@ -1154,6 +1557,23 @@
         }
       }
     },
+    "长视频（≥ 60 秒）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Long Videos (≥ 60 s)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长视频（≥ 60 秒）"
+          }
+        }
+      }
+    },
     "需要相册权限才能生成翻页书。可以在系统设置里打开。": {
       "extractionState": "manual",
       "localizations": {
@@ -1167,6 +1587,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "需要相册权限才能生成翻页书。可以在系统设置里打开。"
+          }
+        }
+      }
+    },
+    "颜色越深，该月已清理的比例越高。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Darker cells show a higher share cleaned that month."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "颜色越深，该月已清理的比例越高。"
           }
         }
       }
