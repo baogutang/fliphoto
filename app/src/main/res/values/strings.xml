@@ -48,6 +48,8 @@
     <string name="widget_memories_empty">No photos from past years or this month</string>
     <string name="widget_memories_permission">Tap to allow photo access</string>
     <string name="widget_memories_refresh">Show another photo</string>
+    <string name="widget_memories_preview_title">3 years ago today</string>
+    <string name="widget_memories_preview_date">Aug 22, 2023</string>
     <plurals name="cleanup_wheel_group_count">
         <item quantity="one">%1$d similar photo</item>
         <item quantity="other">%1$d similar photos</item>

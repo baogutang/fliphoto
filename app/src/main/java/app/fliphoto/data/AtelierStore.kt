@@ -9,11 +9,12 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.fliphoto.stats.CleanedItem
+import app.fliphoto.stats.CleanedMonth
 import app.fliphoto.stats.CleanupHistoryKey
-import app.fliphoto.stats.accumulateHistory
-import app.fliphoto.stats.cleanupBatch
-import app.fliphoto.stats.decodeCleanupHistory
-import app.fliphoto.stats.encodeCleanupHistory
+import app.fliphoto.stats.decodeCleanupHistoryState
+import app.fliphoto.stats.encodeCleanupHistoryState
+import app.fliphoto.stats.recordCleanedItems
+import java.time.YearMonth
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -36,8 +37,10 @@ class AtelierStore(context: Context) {
     var totalBytesCleaned by mutableLongStateOf(prefs.getLong("total_bytes_cleaned", 0L))
         private set
 
-    internal var cleanupHistory by mutableStateOf(decodeCleanupHistory(prefs.getString(CleanupHistoryKey, null)))
-        private set
+    private var cleanupState by mutableStateOf(decodeCleanupHistoryState(prefs.getString(CleanupHistoryKey, null)))
+
+    internal val cleanupHistory: Map<YearMonth, CleanedMonth>
+        get() = cleanupState.months
 
     val favoriteIds = mutableStateMapOf<Long, Boolean>()
     val coverConfigs = mutableStateMapOf<String, BookCoverConfig>()
@@ -68,15 +71,16 @@ class AtelierStore(context: Context) {
         prefs.edit().putBoolean("haptics_enabled", hapticsEnabled).apply()
     }
 
-    internal fun recordCleanup(photos: List<CleanedItem>, bytes: Long) {
+    internal fun recordCleanup(photos: List<CleanedItem>, bytes: Long = photos.sumOf { it.sizeBytes.coerceAtLeast(0L) }) {
         if (photos.isEmpty()) return
-        val batch = cleanupBatch(photos)
-        cleanupHistory = accumulateHistory(cleanupHistory, batch)
-        totalBytesCleaned += bytes.coerceAtLeast(0L)
-        for (month in batch.keys) cleanedMonths["${month.year}-${month.monthValue}"] = true
+        val delta = recordCleanedItems(cleanupState, photos)
+        if (delta.addedCount == 0) return
+        cleanupState = delta.state
+        totalBytesCleaned += delta.addedBytes
+        for (month in delta.addedMonths) cleanedMonths["${month.year}-${month.monthValue}"] = true
         prefs.edit()
             .putLong("total_bytes_cleaned", totalBytesCleaned)
-            .putString(CleanupHistoryKey, encodeCleanupHistory(cleanupHistory))
+            .putString(CleanupHistoryKey, encodeCleanupHistoryState(cleanupState))
             .putString("cleaned_months_json", JSONArray(cleanedMonths.keys.toList()).toString())
             .apply()
     }

@@ -94,24 +94,31 @@ class MemoriesWidget : AppWidgetProvider() {
         }
 
         private fun widgetIds(context: Context): IntArray =
-            AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, MemoriesWidget::class.java))
+            AppWidgetManager.getInstance(context)
+                ?.getAppWidgetIds(ComponentName(context, MemoriesWidget::class.java))
+                ?: IntArray(0)
 
         private fun prefs(context: Context) = context.getSharedPreferences("fliphoto_memories_widget", Context.MODE_PRIVATE)
 
         private fun updateWidgets(context: Context, ids: IntArray, advance: Boolean) {
-            val manager = AppWidgetManager.getInstance(context)
+            val manager = AppWidgetManager.getInstance(context) ?: return
             val hasAccess = hasMediaAccess(context)
-            val today = LocalDate.now()
-            val now = today.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
             val stills = if (hasAccess) PhotoRepository.load(context, includeVideos = false) else emptyList()
-            val memories = PhotoRepository.onThisDay(stills, now)
-            val fallback = memories.isEmpty()
-            val candidates = if (fallback) PhotoRepository.thisMonthStills(stills, now) else memories
-            val sorted = candidates.sortedBy { it.id }
+            val selection = selectMemoryCandidates(
+                items = stills,
+                today = today,
+                zone = zone,
+                idOf = Photo::id,
+                dateMillisOf = Photo::dateMillis,
+                isVideoOf = Photo::isVideo,
+            )
             val formats = LocalizedFormats(context)
             for (id in ids) {
-                runCatching { render(context, manager, id, today, sorted, hasAccess, fallback, advance, formats) }
-                    .onFailure { Log.w("MemoriesWidget", "Widget update failed", it) }
+                runCatching {
+                    render(context, manager, id, today, selection.items, hasAccess, selection.isMonthFallback, advance, formats)
+                }.onFailure { Log.w("MemoriesWidget", "Widget update failed", it) }
             }
         }
 
@@ -154,7 +161,7 @@ class MemoriesWidget : AppWidgetProvider() {
                 selected == null -> context.getString(R.string.widget_memories_title)
                 fallback -> context.getString(R.string.widget_memories_fallback)
                 else -> {
-                    val years = today.year - PhotoRepository.yearOf(selected.dateMillis)
+                    val years = (today.year - PhotoRepository.yearOf(selected.dateMillis)).coerceAtLeast(1)
                     context.resources.getQuantityString(R.plurals.widget_memories_years, years, years)
                 }
             }
@@ -174,7 +181,7 @@ class MemoriesWidget : AppWidgetProvider() {
             if (bitmap != null) views.setImageViewBitmap(R.id.memory_image, bitmap)
             views.setViewVisibility(R.id.memory_image, if (bitmap == null) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.memory_shade, if (bitmap == null) View.GONE else View.VISIBLE)
-            views.setViewVisibility(R.id.memory_refresh, if (candidates.size > 1) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.memory_refresh, if (selected != null && candidates.size > 1) View.VISIBLE else View.GONE)
             views.setOnClickPendingIntent(android.R.id.background, PendingIntent.getActivity(context, id, click, flags))
             val refresh = Intent(context, MemoriesWidget::class.java).setAction(RefreshAction)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
@@ -185,19 +192,22 @@ class MemoriesWidget : AppWidgetProvider() {
 
         private fun fitRemoteBitmap(bitmap: Bitmap): Bitmap {
             val edge = maxOf(bitmap.width, bitmap.height)
+            if (edge <= 0) return bitmap
             val fitted = if (edge <= 512) bitmap else {
                 val w = (512L * bitmap.width / edge).toInt().coerceAtLeast(1)
                 val h = (512L * bitmap.height / edge).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(bitmap, w, h, true).also { bitmap.recycle() }
+                Bitmap.createScaledBitmap(bitmap, w, h, true).also { if (it !== bitmap) bitmap.recycle() }
             }
             if (fitted.config == Bitmap.Config.ARGB_8888 || fitted.config == Bitmap.Config.RGB_565) return fitted
             return fitted.copy(Bitmap.Config.ARGB_8888, false)?.also { fitted.recycle() } ?: fitted
         }
 
-        private fun thumbnailSize(context: Context, options: Bundle): Size {
-            val density = context.resources.displayMetrics.density
-            val width = (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 320) * density).toInt().coerceAtLeast(1)
-            val height = (options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 160) * density).toInt().coerceAtLeast(1)
+        private fun thumbnailSize(context: Context, options: Bundle?): Size {
+            val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+            val maxWidthDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 0)?.takeIf { it > 0 } ?: 320
+            val maxHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)?.takeIf { it > 0 } ?: 160
+            val width = (maxWidthDp * density).toInt().coerceAtLeast(1)
+            val height = (maxHeightDp * density).toInt().coerceAtLeast(1)
             // At most 512×512 ARGB pixels for each RemoteViews update, including on dense launchers.
             val scale = minOf(1f, 512f / maxOf(width, height))
             return Size((width * scale).toInt().coerceAtLeast(1), (height * scale).toInt().coerceAtLeast(1))

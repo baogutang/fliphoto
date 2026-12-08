@@ -7,6 +7,25 @@ import androidx.exifinterface.media.ExifInterface
 import app.fliphoto.R
 import app.fliphoto.stage.LocalizedFormats
 import java.util.Calendar
+import java.util.Locale
+
+private val AppExportRelativeDirs = arrayOf("pictures/fliphoto", "movies/fliphoto")
+
+/**
+ * True when [relativePath] (MediaStore `RELATIVE_PATH`) points to a file saved by FliPhoto
+ * itself (`Pictures/FliPhoto` or `Movies/FliPhoto`, matching [app.fliphoto.export.MediaStoreSaver.FOLDER]).
+ */
+internal fun isAppExportRelativePath(relativePath: String?): Boolean {
+    if (relativePath.isNullOrBlank()) return false
+    val normalized = relativePath
+        .replace('\\', '/')
+        .trim()
+        .trim('/')
+        .lowercase(Locale.ROOT)
+    return AppExportRelativeDirs.any { dir ->
+        normalized == dir || normalized.startsWith("$dir/")
+    }
+}
 
 object PhotoRepository {
 
@@ -88,6 +107,8 @@ object PhotoRepository {
             val iDur = if (isVideo) c.getColumnIndex(MediaStore.Video.VideoColumns.DURATION) else -1
 
             while (c.moveToNext()) {
+                val relativePath = if (iPath >= 0) c.getString(iPath) ?: "" else ""
+                if (isAppExportRelativePath(relativePath)) continue
                 val id = c.getLong(iId)
                 val taken = if (iTaken >= 0) c.getLong(iTaken) else 0L
                 val modified = if (iMod >= 0) c.getLong(iMod) else 0L
@@ -120,7 +141,7 @@ object PhotoRepository {
                         width = w,
                         height = h,
                         name = if (iName >= 0) c.getString(iName) ?: "" else "",
-                        bucket = if (iPath >= 0) c.getString(iPath) ?: "" else "",
+                        bucket = relativePath,
                         mimeType = if (iMime >= 0) c.getString(iMime) ?: defaultMime else defaultMime,
                         durationMs = if (iDur >= 0) c.getLong(iDur) else 0L,
                         modifiedMillis = modified * 1000L,
@@ -165,15 +186,22 @@ object PhotoRepository {
             }
         }
 
-        // 2. On This Day special book
+        // 2. On This Day special book (or this-month fallback when launched from the widget)
         val onThisDayPhotos = if (useThisMonthForMemories) thisMonthStills(photos, nowMillis) else onThisDay(photos, nowMillis)
         if (onThisDayPhotos.isNotEmpty()) {
+            val nowDate = formats.dateOf(nowMillis)
             books += BookCollection(
                 id = OnThisDayBookId,
                 kind = BookKind.ON_THIS_DAY,
-                title = context.getString(R.string.widget_memories_title),
+                title = context.getString(
+                    if (useThisMonthForMemories) R.string.widget_memories_fallback else R.string.widget_memories_title,
+                ),
                 wheelLabel = context.getString(R.string.widget_memories_short),
-                subtitle = formats.monthDay(formats.dateOf(nowMillis)),
+                subtitle = if (useThisMonthForMemories) {
+                    formats.monthYear(nowDate.year, nowDate.monthValue)
+                } else {
+                    formats.monthDay(nowDate)
+                },
                 year = null,
                 photos = onThisDayPhotos,
                 months = buildSpreadsForMixed(onThisDayPhotos),

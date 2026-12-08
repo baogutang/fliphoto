@@ -49,6 +49,7 @@ import app.fliphoto.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.fliphoto.app.openAppSettings
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.data.CustomBookRecord
 import app.fliphoto.data.Photo
@@ -216,7 +217,8 @@ private fun SettingsList(
                 .replaceFirstChar { it.titlecase(formats.locale) }
             if (Build.VERSION.SDK_INT >= 33) {
                 LinkRow(title, current) {
-                    context.startActivity(Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                    val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    if (runCatching { context.startActivity(intent) }.isFailure) openAppSettings(context)
                 }
             } else {
                 Column(

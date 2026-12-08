@@ -25,8 +25,11 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Formatters and calendar labels for the language of the app's resources. */
-internal class LocalizedFormats(private val context: Context) {
-    val locale = localeOf(context.resources.configuration.locales)
+internal class LocalizedFormats(
+    private val context: Context,
+    locales: LocaleList = context.resources.configuration.locales,
+) {
+    val locale = localeOf(locales)
     val chinese = locale.language == "zh"
 
     private val digits = DecimalStyle.of(locale)
@@ -146,5 +149,5 @@ internal class LocalizedFormats(private val context: Context) {
 internal fun rememberLocalizedFormats(): LocalizedFormats {
     val context = LocalContext.current
     val locales = LocalConfiguration.current.locales
-    return remember(context, locales) { LocalizedFormats(context) }
+    return remember(context, locales) { LocalizedFormats(context, locales) }
 }

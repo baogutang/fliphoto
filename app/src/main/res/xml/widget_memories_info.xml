@@ -2,6 +2,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_memories_description"
     android:initialLayout="@layout/widget_memories"
+    android:previewImage="@drawable/widget_memories_preview_photo"
     android:previewLayout="@layout/widget_memories_preview"
     android:minWidth="110dp"
     android:minHeight="110dp"
