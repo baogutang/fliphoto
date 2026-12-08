@@ -25,12 +25,15 @@ public struct PhotoWheelLab: View {
 
     public var body: some View {
         let books = BookShelf.build(photos: media.library.items, customBooks: store.customBooks)
-        let book = books.first { $0.isYearBook }
+        let start = options.string("start")
+        let book = start.flatMap { id in books.first { $0.isYearBook && $0.photos.contains { $0.id == id } } }
+            ?? books.first { $0.isYearBook }
         let month = options.int("month").flatMap { m in book?.months.first { $0.month == m } }
+        let stressTest = month == nil && (options.int("repeat") ?? 1) > 1
         let request = PhotoWheelRequest(
-            items: month?.photos ?? book?.photos ?? [],
-            startPhotoID: options.string("start"),
-            scopeTitle: month?.title ?? book?.coverTitle() ?? "",
+            items: month?.photos ?? (stressTest ? media.library.items : book?.photos ?? []),
+            startPhotoID: start,
+            scopeTitle: month?.title ?? (stressTest ? wheelString("全部照片") : book?.coverTitle() ?? ""),
             monthKey: month?.monthKey
         )
         Group {
@@ -40,6 +43,10 @@ public struct PhotoWheelLab: View {
                                  onCommitDeletes: { Self.log.info("onCommitDeletes pending=\(media.deleteQueue.count)") })
             }
         }
+        .environment(\.photoWheelDiagnostics, PhotoWheelDiagnostics(
+            frames: options.bool("frames") == true,
+            similarity: options.bool("similar") ?? !stressTest
+        ))
         .onAppear { if similar == nil { similar = VisionSimilarIndex(thumbnails: media.thumbnails) } }
     }
 }
@@ -51,6 +58,7 @@ public struct PhotoDetailLab: View {
     let store: AtelierStore
     let media: MediaServices
     let sensory: Sensory
+    @State private var showingDetail = true
     private static let log = Logger(subsystem: "app.fliphoto", category: "lab")
 
     public init(options: LaunchOptions, store: AtelierStore, media: MediaServices, sensory: Sensory) {
@@ -64,15 +72,21 @@ public struct PhotoDetailLab: View {
         let items = media.library.items
         let wantVideo = options.bool("video") ?? false
         let photo = options.string("id").flatMap { media.library.photo(id: $0) } ?? items.first { $0.isVideo == wantVideo } ?? items.first
-        if let photo {
+        if let photo, showingDetail {
             PhotoDetailScreen(photo: photo, store: store, media: media, sensory: sensory,
                               isMarkedForDelete: media.deleteQueue.contains(photo.id),
-                              onDismiss: { Self.log.info("onDismiss") },
-                              onKeep: { Self.log.info("onKeep") },
+                              onDismiss: { showingDetail = false; Self.log.info("onDismiss") },
+                              onKeep: { showingDetail = false; Self.log.info("onKeep") },
                               onDelete: {
                                   if media.deleteQueue.contains(photo.id) { media.deleteQueue.unmark(photo.id) } else { media.deleteQueue.mark(photo) }
                                   Self.log.info("onDelete pending=\(media.deleteQueue.count)")
                               })
+        } else if photo != nil {
+            ZStack {
+                Stage.night.bg.color.ignoresSafeArea()
+                StagePill(Text("打开详情", bundle: .module)) { showingDetail = true }
+            }
+            .stageAtmosphere(Stage.night)
         }
     }
 }
