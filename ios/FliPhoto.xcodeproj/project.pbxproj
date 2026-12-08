@@ -8,19 +8,55 @@
 
 /* Begin PBXBuildFile section */
 		F1A000000000000000000011 /* FliPhotoKit in Frameworks */ = {isa = PBXBuildFile; productRef = F1A000000000000000000060 /* FliPhotoKit */; };
+		F1B000000000000000000011 /* FliPhotoWidgetKit in Frameworks */ = {isa = PBXBuildFile; productRef = F1B000000000000000000060 /* FliPhotoWidgetKit */; };
+		F1B000000000000000000012 /* FliPhotoWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F1B000000000000000000001 /* FliPhotoWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		F1B000000000000000000071 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F1A000000000000000000070 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F1B000000000000000000030;
+			remoteInfo = FliPhotoWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		F1B000000000000000000034 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				F1B000000000000000000012 /* FliPhotoWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		F1A000000000000000000001 /* FliPhoto.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FliPhoto.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1B000000000000000000001 /* FliPhotoWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FliPhotoWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		F1A000000000000000000020 /* Exceptions for "FliPhoto" folder in "FliPhoto" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				FliPhoto.entitlements,
 				Info.plist,
 			);
 			target = F1A000000000000000000030 /* FliPhoto */;
+		};
+		F1B000000000000000000020 /* Exceptions for "FliPhotoWidget" folder in "FliPhotoWidget" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				FliPhotoWidget.entitlements,
+				Info.plist,
+			);
+			target = F1B000000000000000000030 /* FliPhotoWidget */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -31,6 +67,14 @@
 				F1A000000000000000000020 /* Exceptions for "FliPhoto" folder in "FliPhoto" target */,
 			);
 			path = FliPhoto;
+			sourceTree = "<group>";
+		};
+		F1B000000000000000000021 /* FliPhotoWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F1B000000000000000000020 /* Exceptions for "FliPhotoWidget" folder in "FliPhotoWidget" target */,
+			);
+			path = FliPhotoWidget;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -44,6 +88,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F1B000000000000000000031 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F1B000000000000000000011 /* FliPhotoWidgetKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -51,6 +103,7 @@
 			isa = PBXGroup;
 			children = (
 				F1A000000000000000000021 /* FliPhoto */,
+				F1B000000000000000000021 /* FliPhotoWidget */,
 				F1A000000000000000000042 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -59,6 +112,7 @@
 			isa = PBXGroup;
 			children = (
 				F1A000000000000000000001 /* FliPhoto.app */,
+				F1B000000000000000000001 /* FliPhotoWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -73,10 +127,12 @@
 				F1A000000000000000000032 /* Sources */,
 				F1A000000000000000000031 /* Frameworks */,
 				F1A000000000000000000033 /* Resources */,
+				F1B000000000000000000034 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				F1B000000000000000000072 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				F1A000000000000000000021 /* FliPhoto */,
@@ -89,6 +145,29 @@
 			productReference = F1A000000000000000000001 /* FliPhoto.app */;
 			productType = "com.apple.product-type.application";
 		};
+		F1B000000000000000000030 /* FliPhotoWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F1B000000000000000000050 /* Build configuration list for PBXNativeTarget "FliPhotoWidget" */;
+			buildPhases = (
+				F1B000000000000000000032 /* Sources */,
+				F1B000000000000000000031 /* Frameworks */,
+				F1B000000000000000000033 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F1B000000000000000000021 /* FliPhotoWidget */,
+			);
+			name = FliPhotoWidget;
+			packageProductDependencies = (
+				F1B000000000000000000060 /* FliPhotoWidgetKit */,
+			);
+			productName = FliPhotoWidget;
+			productReference = F1B000000000000000000001 /* FliPhotoWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -100,6 +179,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					F1A000000000000000000030 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					F1B000000000000000000030 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -123,12 +205,20 @@
 			projectRoot = "";
 			targets = (
 				F1A000000000000000000030 /* FliPhoto */,
+				F1B000000000000000000030 /* FliPhotoWidget */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		F1A000000000000000000033 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F1B000000000000000000033 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -145,7 +235,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		F1B000000000000000000032 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		F1B000000000000000000072 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F1B000000000000000000030 /* FliPhotoWidget */;
+			targetProxy = F1B000000000000000000071 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		F1A000000000000000000052 /* Debug */ = {
@@ -211,6 +316,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = FliPhoto/FliPhoto.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = "";
@@ -244,6 +350,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = FliPhoto/FliPhoto.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 900;
 				DEVELOPMENT_TEAM = "";
@@ -263,6 +370,72 @@
 				MARKETING_VERSION = 0.9.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.fliphoto;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		F1B000000000000000000054 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = FliPhotoWidget/FliPhotoWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 900;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FliPhotoWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = FliPhoto;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用来把相册里的照片按年份做成可以翻的书，并在你确认后把选中的照片移到「最近删除」。照片只在这台设备上处理，不会上传。";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.9.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.fliphoto.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		F1B000000000000000000055 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = FliPhotoWidget/FliPhotoWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 900;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = FliPhotoWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = FliPhoto;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "用来把相册里的照片按年份做成可以翻的书，并在你确认后把选中的照片移到「最近删除」。照片只在这台设备上处理，不会上传。";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.9.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.fliphoto.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -294,6 +467,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		F1B000000000000000000050 /* Build configuration list for PBXNativeTarget "FliPhotoWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F1B000000000000000000054 /* Debug */,
+				F1B000000000000000000055 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -307,6 +489,10 @@
 		F1A000000000000000000060 /* FliPhotoKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = FliPhotoKit;
+		};
+		F1B000000000000000000060 /* FliPhotoWidgetKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = FliPhotoWidgetKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

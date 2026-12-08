@@ -10,6 +10,7 @@ import UIKit
 struct RouteHost: UIViewControllerRepresentable {
     let model: AppModel
     var initialRoute: Route? = nil
+    var pendingDeepLink: WidgetDeepLink.Destination? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stageOrientation) private var orientation
 
@@ -19,6 +20,9 @@ struct RouteHost: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: RouteHostController, context: Context) {
         controller.update(reduceMotion: reduceMotion, orientation: orientation)
+        if pendingDeepLink != nil {
+            controller.consumePendingDeepLinkIfNeeded()
+        }
     }
 }
 
@@ -100,6 +104,11 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         reverseButton.view.isHidden = true
         view.addSubview(reverseButton.view)
         reverseButton.didMove(toParent: self)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        consumePendingDeepLinkIfNeeded()
     }
 
     override func viewDidLayoutSubviews() {
@@ -234,6 +243,100 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         guard stack.last === entry else { return }
         if motion != nil { requestBack() }
         else { pop(from: entry) }
+    }
+
+    // MARK: Widget Deep Link Navigation
+
+    func consumePendingDeepLinkIfNeeded() {
+        guard isViewLoaded, let destination = model.consumePendingDeepLink() else { return }
+        // Defer one turn so we never mutate @Observable state mid-SwiftUI update.
+        Task { @MainActor [weak self] in
+            self?.navigate(to: destination)
+        }
+    }
+
+    private func navigate(to destination: WidgetDeepLink.Destination) {
+        cancelAutoOpen()
+        if let active = motion {
+            driver.stop()
+            finish(active)
+        }
+        guard let home = stack.first else { return }
+        if stack.count > 1 {
+            let outgoing = Array(stack.dropFirst())
+            stack = [home]
+            for entry in outgoing { remove(entry) }
+        }
+        home.surface.isHidden = false
+        home.surface.isUserInteractionEnabled = true
+        home.surface.accessibilityElementsHidden = false
+        home.surface.layer.opacity = 1
+        home.surface.layer.setAffineTransform(.identity)
+        model.nightStage = false
+
+        switch destination {
+        case .home:
+            break
+        case .day(let date, let assetID):
+            let calendar = PhotoCalendar.current
+            if let assetID, let photo = model.media.library.photo(id: assetID) {
+                let ymd = calendar.ymd(photo.date)
+                let spread = monthSpread(year: ymd.year, month: ymd.month, fallbackPhoto: photo)
+                let curtain = CurtainCopy(
+                    headline: String(spread.year),
+                    subhead: CalendarText.monthDay(month: spread.month, day: ymd.day),
+                    color: Stage.monthColor(spread.month)
+                )
+                let request = PhotoWheelRequest(
+                    items: spread.photos,
+                    startPhotoID: photo.id,
+                    scopeTitle: spread.title,
+                    monthKey: spread.monthKey
+                )
+                push(.photoWheel(request, curtain), from: home, position: nil)
+                return
+            }
+
+            if assetID == nil,
+               let spread = existingMonthSpread(year: date.year, month: date.month),
+               let dayPhoto = spread.photos(on: date.day).max(by: { $0.date < $1.date }) {
+                let curtain = CurtainCopy(
+                    headline: String(spread.year),
+                    subhead: CalendarText.monthDay(month: spread.month, day: date.day),
+                    color: Stage.monthColor(spread.month)
+                )
+                let request = PhotoWheelRequest(
+                    items: spread.photos,
+                    startPhotoID: dayPhoto.id,
+                    scopeTitle: spread.title,
+                    monthKey: spread.monthKey
+                )
+                push(.photoWheel(request, curtain), from: home, position: nil)
+                return
+            }
+
+            // Asset missing (or no photo on that day): fall back to that year's book.
+            let yearID = BookID.year(date.year)
+            if let yearBook = model.books.first(where: { $0.id == yearID }) {
+                if (1...yearBook.months.count).contains(date.month) {
+                    model.bookState(for: yearID).snapTo(date.month)
+                    openedBooks.insert(yearID)
+                }
+                push(.book(yearID), from: home, position: nil)
+            }
+        }
+    }
+
+    private func existingMonthSpread(year: Int, month: Int) -> MonthSpread? {
+        guard let book = model.books.first(where: { $0.id == BookID.year(year) }) else { return nil }
+        return book.months.first(where: { $0.month == month })
+    }
+
+    private func monthSpread(year: Int, month: Int, fallbackPhoto: Photo) -> MonthSpread {
+        if let spread = existingMonthSpread(year: year, month: month), !spread.isEmpty {
+            return spread
+        }
+        return BookShelf.monthSpread(year: year, month: month, photos: [fallbackPhoto])
     }
 
     // MARK: Transition setup and frame loop

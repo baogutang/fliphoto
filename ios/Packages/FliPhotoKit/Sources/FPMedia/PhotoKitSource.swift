@@ -69,6 +69,7 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
 
     /// Lets a limited-access user change the selection (the app shows its own button for this;
     /// the automatic system alert is off via `PHPhotoLibraryPreventAutomaticLimitedAccessAlert`).
+    @available(iOSApplicationExtension, unavailable)
     @MainActor
     public func presentLimitedLibraryPicker(from controller: UIViewController) async {
         _ = await PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller)

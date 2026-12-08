@@ -102,6 +102,7 @@ public struct SettingsScreen: View {
                         if library.access == .limited, let onManageLimitedAccess {
                             StagePill(Text("选择可访问的照片", bundle: .module), action: onManageLimitedAccess)
                         }
+                        note(Text("桌面小组件：长按主屏幕 → 添加小组件 → FliPhoto", bundle: .module))
                     }
 
                     section(Text("我的翻页书", bundle: .module)) {

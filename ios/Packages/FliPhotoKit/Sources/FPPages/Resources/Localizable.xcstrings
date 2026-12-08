@@ -1591,6 +1591,23 @@
         }
       }
     },
+    "桌面小组件：长按主屏幕 → 添加小组件 → FliPhoto": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Home Screen widget: Touch and hold the Home Screen → Add Widget → FliPhoto"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "桌面小组件：长按主屏幕 → 添加小组件 → FliPhoto"
+          }
+        }
+      }
+    },
     "颜色越深，该月已清理的比例越高。": {
       "extractionState": "manual",
       "localizations": {

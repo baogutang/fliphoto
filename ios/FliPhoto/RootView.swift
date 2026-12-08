@@ -20,15 +20,16 @@ struct RootView: View {
                 PaperBackdrop().ignoresSafeArea()
                 ProgressView().accessibilityLabel(Text("正在读取相册"))
             } else {
-                RouteHost(model: model).ignoresSafeArea()
+                RouteHost(model: model, pendingDeepLink: model.pendingDeepLink).ignoresSafeArea()
             }
             SceneAdopter { scene in model.adopt(scene) }
                 .frame(width: 0, height: 0)
         }
         .preferredColorScheme(nightStage ? .dark : .light)
         .task { await model.start() }
+        .onOpenURL { url in model.handleOpenURL(url) }
         .onChange(of: phase) { _, phase in
-            if phase == .active { Task { await model.refreshAccess() } }
+            if phase == .active { Task { await model.handleForeground() } }
         }
         .alert("无法移到最近删除", isPresented: $model.deleteFailed) {
             Button("好", role: .cancel) {}

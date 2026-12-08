@@ -50,7 +50,7 @@ die() { echo "sim.sh: $*" >&2; exit 1; }
 
 build() {
   xcodebuild -project "$PROJECT" -scheme FliPhoto -sdk iphonesimulator -configuration "$CONFIG" \
-    -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build \
+    -derivedDataPath "$DERIVED" build \
     | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
   [[ -d "$APP" ]] || die "build failed (no $APP)"
 }
