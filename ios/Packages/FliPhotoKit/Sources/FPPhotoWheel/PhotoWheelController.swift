@@ -627,8 +627,14 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
     }
 
     func closeComparison() {
+        let pair = controls.comparison
         controls.comparison = nil
-        applyDeferredIfIdle()
+        guard let pair, var next = deferredDataset ?? dataset else { return }
+        let pending = media.deleteQueue.pendingIDs
+        let kept = pending.contains(pair.first.id) ? pair.second.id :
+            (pending.contains(pair.second.id) ? pair.first.id : nil)
+        next.pending = pending
+        if next != dataset { apply(next, selecting: kept, animatingEdit: kept != nil) }
     }
 
     func keepCompared(_ kept: Photo) {
@@ -636,20 +642,10 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
               kept.id == pair.first.id || kept.id == pair.second.id else { return }
         let other = kept.id == pair.first.id ? pair.second : pair.first
         guard let photo = media.library.photo(id: other.id),
-              media.library.photo(id: kept.id) != nil, var next = dataset else { closeComparison(); return }
-        let deferred = deferredDataset
+              media.library.photo(id: kept.id) != nil else { closeComparison(); return }
         media.deleteQueue.mark(photo)
         sensory.sound.playDelete()
         sensory.haptics.bookThud(heavy: true)
-        next.pending = media.deleteQueue.pendingIDs
-        controls.comparison = nil
-        apply(next, selecting: kept.id, animatingEdit: true)
-        deferredDataset = deferred.map { value in
-            var updated = value
-            updated.pending = next.pending
-            return updated
-        }
-        applyDeferredIfIdle()
     }
 
     fileprivate func accessibilityOpen() -> Bool {

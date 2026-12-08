@@ -155,6 +155,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android-dist
+          overwrite: true
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -181,41 +182,19 @@ jobs:
             exit 1
           fi
 
-      - name: Archive (no code signing)
-        run: |
-          set -euo pipefail
-          xcodebuild archive \
-            -project ios/FliPhoto.xcodeproj \
-            -scheme FliPhoto \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/FliPhoto.xcarchive" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
-
-      - name: Package unsigned IPA
+      - name: Build and verify unsigned IPA
         env:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          app="$(find "$RUNNER_TEMP/FliPhoto.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' | head -n 1)"
-          if [ -z "$app" ]; then
-            echo "::error::No .app found in the archive."
-            exit 1
-          fi
-          stage="$RUNNER_TEMP/ipa-stage"
-          rm -rf "$stage"
-          mkdir -p "$stage/Payload" dist
-          cp -R "$app" "$stage/Payload/"
-          out="$PWD/dist/FliPhoto-${VERSION}-ios-unsigned.ipa"
-          (cd "$stage" && zip -qry "$out" Payload)
-          ls -l dist
+          ipa="$(bash ios/scripts/ipa.sh)"
+          mkdir -p dist
+          cp "$ipa" "dist/FliPhoto-${VERSION}-ios-unsigned.ipa"
 
       - uses: actions/upload-artifact@v4
         with:
           name: ios-dist
+          overwrite: true
           path: dist/*
           if-no-files-found: error
           retention-days: 7
@@ -230,19 +209,28 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download artifacts from successful jobs
+      - name: Download Android artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: '*-dist'
+          name: android-dist
           path: dist
-          merge-multiple: true
+
+      - name: Download iOS artifacts
+        if: needs.ios.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-dist
+          path: dist
 
       - name: Checksums
         working-directory: dist
         run: |
           set -euo pipefail
           ls -l
-          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
+          files=(FliPhoto-*.apk FliPhoto-*.aab)
+          shopt -s nullglob
+          files+=(FliPhoto-*.ipa)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Write release notes
@@ -295,9 +283,16 @@ jobs:
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists (re-run): replacing its assets."
-            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          if existing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"; then
+            managed='^FliPhoto-[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?-(android(-unsigned)?\.(apk|aab)|ios-unsigned\.ipa)$'
+            while IFS= read -r asset; do
+              if [[ "$asset" =~ $managed || "$asset" == SHA256SUMS.txt ||
+                    "$asset" == SIGNING.md || "$asset" == SIGNING.txt ||
+                    "$asset" == SIGNING-NOTES.md || "$asset" == SIGNING-NOTES.txt ]]; then
+                gh release delete-asset "$TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY"
+              fi
+            done <<< "$existing"
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
             exit 0
           fi
 

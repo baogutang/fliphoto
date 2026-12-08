@@ -54,25 +54,20 @@ struct MemoriesTimelineProvider: TimelineProvider {
 
     // MARK: Loading
 
-    private func loadCurrentEntry(family: WidgetFamily, isPreview: Bool) async -> MemoriesWidgetEntry {
-        let now = Date()
+    private func loadCurrentEntry(family: WidgetFamily, isPreview: Bool, now: Date = Date()) async -> MemoriesWidgetEntry {
         let calendar = PhotoCalendar.current
         let today = MemoryCalendarDate(date: now, calendar: calendar)
         let maxCount = Self.maxPhotos(for: family)
 
+        let access = WidgetPhotoKitFallback.currentAccess()
+        guard access != .noAccess else {
+            return MemoriesWidgetEntry(date: now, displayDate: today, access: .noAccess, kind: .empty, photos: [])
+        }
         if let store = WidgetSnapshotStore.appGroupStore(),
-           let manifest = store.loadManifest() {
-            if manifest.access == .noAccess {
-                return isPreview
-                    ? WidgetPreviewSample.entry(family: family, kind: .onThisDay, now: now)
-                    : MemoriesWidgetEntry(date: now, displayDate: today, access: .noAccess, kind: .empty, photos: [])
-            }
-            if let day = manifest.days.first(where: { $0.calendarDate == today }) {
-                let entry = makeEntry(from: day, date: now, access: manifest.access, store: store, maxCount: maxCount)
-                if !entry.photos.isEmpty || !isPreview {
-                    return entry
-                }
-            }
+           let manifest = store.loadManifest(), manifest.access != .noAccess,
+           let day = manifest.days.first(where: { $0.calendarDate == today }) {
+            let entry = makeEntry(from: day, date: now, access: access, store: store, maxCount: maxCount)
+            if !entry.photos.isEmpty || (day.items.isEmpty && !isPreview) { return entry }
         }
 
         let fallback = await WidgetPhotoKitFallback.loadToday(
@@ -81,7 +76,7 @@ struct MemoriesTimelineProvider: TimelineProvider {
             maxPhotos: maxCount,
             targetPixelSize: Self.fallbackPixelSize(for: family)
         )
-        if isPreview && fallback.photos.isEmpty {
+        if isPreview && fallback.access != .noAccess && fallback.photos.isEmpty {
             return WidgetPreviewSample.entry(family: family, kind: .onThisDay, now: now)
         }
         return makeFallbackEntry(from: fallback, now: now, today: today)
@@ -95,51 +90,24 @@ struct MemoriesTimelineProvider: TimelineProvider {
         let nextMidnight = today.addingDays(1, calendar: calendar)?.startOfDay(in: calendar)
             ?? now.addingTimeInterval(3600 * 6)
 
-        // Main path: App Group 14-day precomputed snapshot, switching at midnight (`policy: .atEnd`).
-        if let store = WidgetSnapshotStore.appGroupStore(),
-           let manifest = store.loadManifest() {
-            if manifest.access == .noAccess {
-                let entry = MemoriesWidgetEntry(
-                    date: now,
-                    displayDate: today,
-                    access: .noAccess,
-                    kind: .empty,
-                    photos: []
-                )
-                return Timeline(entries: [entry], policy: .after(nextMidnight))
+        let current = await loadCurrentEntry(family: family, isPreview: false, now: now)
+        // Limited access is rechecked each day before selecting photos.
+        if current.access == .authorized, WidgetPhotoKitFallback.currentAccess() == .authorized,
+           let store = WidgetSnapshotStore.appGroupStore(),
+           let manifest = store.loadManifest(), manifest.access == .authorized {
+            let upcoming = manifest.days.compactMap { day -> (entry: MemoriesWidgetEntry, needsFallback: Bool)? in
+                guard let date = day.calendarDate, date > today,
+                      let midnight = date.startOfDay(in: calendar) else { return nil }
+                let entry = makeEntry(from: day, date: midnight, access: current.access, store: store, maxCount: maxCount)
+                return (entry, !day.items.isEmpty && entry.photos.isEmpty)
+            }.sorted { $0.entry.date < $1.entry.date }
+            if let missing = upcoming.firstIndex(where: { $0.needsFallback }) {
+                return Timeline(entries: [current] + upcoming.prefix(missing).map(\.entry),
+                                policy: .after(upcoming[missing].entry.date))
             }
-
-            let upcoming = manifest.days
-                .compactMap { day -> (MemoryCalendarDate, WidgetMemoryDay)? in
-                    guard let d = day.calendarDate, d >= today else { return nil }
-                    return (d, day)
-                }
-                .sorted { $0.0 < $1.0 }
-
-            if !upcoming.isEmpty {
-                let entries: [MemoriesWidgetEntry] = upcoming.map { dayDate, day in
-                    let entryDate = (dayDate == today) ? now : (dayDate.startOfDay(in: calendar) ?? now)
-                    return makeEntry(
-                        from: day,
-                        date: entryDate,
-                        access: manifest.access,
-                        store: store,
-                        maxCount: maxCount
-                    )
-                }
-                return Timeline(entries: entries, policy: .atEnd)
-            }
+            if !upcoming.isEmpty { return Timeline(entries: [current] + upcoming.map(\.entry), policy: .atEnd) }
         }
-
-        // Fallback path: App Group unavailable (e.g. third-party re-signing) or manifest missing/expired.
-        let fallback = await WidgetPhotoKitFallback.loadToday(
-            now: now,
-            calendar: calendar,
-            maxPhotos: maxCount,
-            targetPixelSize: Self.fallbackPixelSize(for: family)
-        )
-        let entry = makeFallbackEntry(from: fallback, now: now, today: today)
-        return Timeline(entries: [entry], policy: .after(nextMidnight))
+        return Timeline(entries: [current], policy: .after(nextMidnight))
     }
 
     private func makeEntry(
@@ -150,19 +118,21 @@ struct MemoriesTimelineProvider: TimelineProvider {
         maxCount: Int
     ) -> MemoriesWidgetEntry {
         let displayDate = day.calendarDate ?? MemoryCalendarDate(date: date)
-        let photos: [WidgetRenderPhoto] = day.items
-            .prefix(maxCount)
-            .compactMap { item in
+        let visible = access == .limited ? WidgetPhotoKitFallback.accessibleIDs(day.items.map(\.assetID)) : nil
+        let photos = day.items.lazy
+            .filter { visible?.contains($0.assetID) ?? true }
+            .compactMap { item -> WidgetRenderPhoto? in
                 guard !item.imageFileName.isEmpty, store.imageExists(item.imageFileName) else { return nil }
                 return WidgetRenderPhoto(item: item, fileURL: store.imageURL(for: item.imageFileName), image: nil)
             }
+            .prefix(maxCount)
         let effectiveKind: MemorySelectionKind = photos.isEmpty ? .empty : day.kind
         return MemoriesWidgetEntry(
             date: date,
             displayDate: displayDate,
             access: access,
             kind: effectiveKind,
-            photos: photos
+            photos: Array(photos)
         )
     }
 

@@ -91,6 +91,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         insert(home)
         mount(home)
         if let initialRoute {
+            model.enterDeleteSession(initialRoute.deleteSession)
             let entry = RouteEntry(initialRoute)
             stack.append(entry)
             home.surface.isHidden = true
@@ -224,6 +225,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
 
     func push(_ route: Route, from entry: RouteEntry, position: WheelItemPose?) {
         guard motion == nil, stack.last === entry else { return }
+        model.enterDeleteSession(route.deleteSession)
         cancelAutoOpen()
         if let id = entry.route.bookID { model.bookState(for: id).prepareForNavigation() }
         if case .home = entry.route, position == nil { model.home.stopScrolling() }
@@ -291,7 +293,8 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
                     items: spread.photos,
                     startPhotoID: photo.id,
                     scopeTitle: spread.title,
-                    monthKey: spread.monthKey
+                    monthKey: spread.monthKey,
+                    deleteSession: .widgetDay(year: ymd.year, month: ymd.month, day: ymd.day)
                 )
                 push(.photoWheel(request, curtain), from: home, position: nil)
                 return
@@ -309,7 +312,8 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
                     items: spread.photos,
                     startPhotoID: dayPhoto.id,
                     scopeTitle: spread.title,
-                    monthKey: spread.monthKey
+                    monthKey: spread.monthKey,
+                    deleteSession: .widgetDay(year: date.year, month: date.month, day: date.day)
                 )
                 push(.photoWheel(request, curtain), from: home, position: nil)
                 return
@@ -518,6 +522,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         reverseButton.view.isHidden = true
         CATransaction.commit()
         motion = nil
+        if case .home = visible.route { model.home.refreshWindowInsets() }
         model.nightStage = visible.route.isNight
         if !transition.opening {
             stack.removeLast()

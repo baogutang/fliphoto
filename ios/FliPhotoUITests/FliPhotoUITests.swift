@@ -332,6 +332,16 @@ final class FliPhotoUITests: FliPhotoUITestCase {
             return s1 <= 1.05 && s2 <= 1.05
         }
 
+        let keepFirst = waitForElement("compare.keep.first")
+        keepFirst.tap()
+        let pending = waitForElement("compare.pending.second")
+        waitForElement("compare.undo").tap()
+        waitForDisappearance(pending, description: "Undo should clear the pending badge")
+        keepFirst.tap()
+        _ = waitForElement("compare.pending.second")
+        keepFirst.tap()
+        waitForDisappearance(pending, description: "tapping Keep again should clear the pending badge")
+
         // Tap back to return to the wheel.
         waitForElement("compare.back").tap()
         _ = waitForElement("wheel.card")

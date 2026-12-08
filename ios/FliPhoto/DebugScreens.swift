@@ -53,7 +53,7 @@ struct DebugRouter: View {
     }
 }
 
-/// Opens a generated pair directly and returns to its wheel after either keep action.
+/// Opens a generated pair directly, then returns to its wheel when the comparison closes.
 private struct ComparisonDebugScreen: View {
     let model: AppModel
     @State private var pair: [Photo] = []
@@ -67,7 +67,6 @@ private struct ComparisonDebugScreen: View {
                     PhotoCompareScreen(first: pair[0], second: pair[1], group: group, media: model.media,
                                        onBack: { showingComparison = false }) { kept in
                         if let other = pair.first(where: { $0.id != kept.id }) { model.media.deleteQueue.mark(other) }
-                        showingComparison = false
                     }
                 } else {
                     PhotoWheelScreen(request: .init(items: pair, startPhotoID: nil, scopeTitle: String(localized: "对比相似照片")),

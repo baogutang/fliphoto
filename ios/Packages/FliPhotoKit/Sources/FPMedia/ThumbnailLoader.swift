@@ -60,6 +60,13 @@ public final class ThumbnailLoader {
     @discardableResult
     public func request(_ id: String, pixelSize: CGSize, mode: ImageContentMode = .fill,
                         deliver: @escaping @MainActor (CGImage, _ isFinal: Bool) -> Void) -> ThumbnailTicket {
+        requestResult(id, pixelSize: pixelSize, mode: mode) { image, isFinal in
+            if let image { deliver(image, isFinal) }
+        }
+    }
+
+    private func requestResult(_ id: String, pixelSize: CGSize, mode: ImageContentMode,
+                               deliver: @escaping @MainActor (CGImage?, Bool) -> Void) -> ThumbnailTicket {
         let bucket = ThumbnailSize.bucket(for: pixelSize)
         if let hit = cached(id, bucket: bucket, mode: mode) {
             deliver(hit, true)
@@ -72,13 +79,13 @@ public final class ThumbnailLoader {
             MediaImageRequest(id: id, targetPixels: ThumbnailSize.target(bucket), mode: mode, quality: .thumbnail),
             progress: nil
         ) { [weak self] result in
-            guard let image = result.image else { return }
+            guard result.image != nil || result.isFinal else { return }
             let isFinal = result.isFinal
-            let box = ImageBox(image)
+            let image = result.image
             let work: @MainActor @Sendable () -> Void = {
                 guard ref.ticket?.isCancelled != true else { return }
-                if isFinal { self?.store(box, key: key as NSString) }
-                deliverBox.value(box.image, isFinal)
+                if isFinal, let image { self?.store(ImageBox(image), key: key as NSString) }
+                deliverBox.value(image, isFinal)
             }
             if Thread.isMainThread { MainActor.assumeIsolated(work) } else { DispatchQueue.main.async(execute: work) }
         }
@@ -89,19 +96,26 @@ public final class ThumbnailLoader {
 
     /// Async form: the final image, or nil.
     public func image(_ id: String, pixelSize: CGSize, mode: ImageContentMode = .fill) async -> CGImage? {
-        await withCheckedContinuation { (cont: CheckedContinuation<CGImage?, Never>) in
-            let once = OnceBox(cont)
-            request(id, pixelSize: pixelSize, mode: mode) { image, isFinal in
-                once.fallback = image
-                if isFinal { once.finish(image) }
-            }
-            // A source that only delivers degraded images (iCloud-only) still ends: give the best
-            // we got after a short grace period.
-            if !once.done {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                    MainActor.assumeIsolated { once.finish(once.fallback) }
+        let once = OnceBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { cont in
+                guard !Task.isCancelled else { cont.resume(returning: nil); return }
+                once.cont = cont
+                let ticket = requestResult(id, pixelSize: pixelSize, mode: mode) { image, isFinal in
+                    if let image { once.fallback = image }
+                    if isFinal { once.finish(once.fallback) }
+                }
+                if once.cont != nil {
+                    once.ticket = ticket
+                    // Some iCloud-only thumbnails stop at a degraded delivery.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak once] in
+                        guard let once else { return }
+                        once.finish(once.fallback, cancelRequest: true)
+                    }
                 }
             }
+        } onCancel: {
+            DispatchQueue.main.async { once.finish(nil, cancelRequest: true) }
         }
     }
 
@@ -160,15 +174,17 @@ final class TicketRef: @unchecked Sendable {
 
 @MainActor
 final class OnceBox: Sendable {
-    private var cont: CheckedContinuation<CGImage?, Never>?
+    var cont: CheckedContinuation<CGImage?, Never>?
+    var ticket: ThumbnailTicket?
     var fallback: CGImage?
-    var done: Bool { cont == nil }
 
-    init(_ cont: CheckedContinuation<CGImage?, Never>) { self.cont = cont }
-
-    func finish(_ image: CGImage?) {
-        cont?.resume(returning: image)
+    func finish(_ image: CGImage?, cancelRequest: Bool = false) {
+        guard let continuation = cont else { return }
         cont = nil
+        if cancelRequest { ticket?.cancel() }
+        ticket = nil
+        fallback = nil
+        continuation.resume(returning: image)
     }
 }
 

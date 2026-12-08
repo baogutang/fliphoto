@@ -27,6 +27,7 @@ final class AppModel {
     let similar: any SimilarIndexing
     var nightStage = false
     var deleteFailed = false
+    private(set) var restoredPendingCount = 0
     var pendingDeepLink: WidgetDeepLink.Destination?
     private(set) var refreshingAccess = false
 
@@ -40,6 +41,8 @@ final class AppModel {
     @ObservationIgnored private var sensoryWatch: ObservationWatch<SensorySettings>?
     @ObservationIgnored private var widgetLibraryWatch: ObservationWatch<WidgetSyncSignal>?
     @ObservationIgnored private var widgetSyncTask: Task<Void, Never>?
+    @ObservationIgnored private let widgetPublication = WidgetSnapshotPublication()
+    @ObservationIgnored private var restoredPendingNotice: Task<Void, Never>?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -136,15 +139,17 @@ final class AppModel {
         return pendingDeepLink
     }
 
-    func scheduleWidgetSnapshotSync() {
+    func scheduleWidgetSnapshotSync(clearOnly: Bool = false) {
+        guard clearOnly || !refreshingAccess else { return }
         widgetSyncTask?.cancel()
         let access = media.library.access
         // Avoid writing an empty authorized manifest before the first reload finishes.
-        if access.canRead && media.library.reloadCount == 0 { return }
+        if !clearOnly && access.canRead && media.library.reloadCount == 0 { return }
         let photos = media.library.items
         let isDemo = media.isDemo
         let source = media.source
         let log = Self.log
+        let generation = widgetPublication.next()
 
         widgetSyncTask = Task.detached(priority: .utility) {
             guard let store = WidgetSnapshotStore.appGroupStore() else {
@@ -156,9 +161,11 @@ final class AppModel {
                 access: access,
                 isDemo: isDemo,
                 source: source,
-                store: store
+                store: store,
+                generation: generation,
+                clearOnly: clearOnly
             )
-            guard changed, !Task.isCancelled else { return }
+            guard changed || clearOnly, !Task.isCancelled else { return }
             #if canImport(WidgetKit)
             WidgetCenter.shared.reloadAllTimelines()
             #endif
@@ -171,14 +178,14 @@ final class AppModel {
         media.library.refreshAccess()
         let access = media.library.access
         guard access != before else { return }
-        if !access.canRead {
-            nightStage = false
-            return
-        }
         refreshingAccess = true
         nightStage = false
         defer { refreshingAccess = false }
-        await media.library.reload()
+        if !access.canRead || (before == .full && access == .limited) {
+            scheduleWidgetSnapshotSync(clearOnly: true)
+            await widgetSyncTask?.value
+        }
+        if access.canRead { await media.library.reload() }
     }
 
     func requestAccess() async {
@@ -214,11 +221,23 @@ final class AppModel {
         return state
     }
 
-    func commitDeletes(limitingTo ids: Set<String>? = nil) {
-        guard !media.deleteQueue.isEmpty, !media.deleter.isCommitting else { return }
+    func enterDeleteSession(_ session: DeleteSession?) {
+        guard let session, session != media.deleteQueue.session else { return }
+        restoredPendingNotice?.cancel()
+        restoredPendingCount = media.deleteQueue.enter(session)
+        guard restoredPendingCount > 0 else { return }
+        restoredPendingNotice = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { self?.restoredPendingCount = 0 }
+        }
+    }
+
+    func commitDeletes(limitingTo ids: Set<String>? = nil, session: DeleteSession = .standalone) {
+        guard media.deleteQueue.session == session,
+              !media.deleteQueue.isEmpty, !media.deleter.isCommitting else { return }
         Task {
             do {
-                if let result = try await media.deleter.commit(limitingTo: ids) {
+                if let result = try await media.deleter.commit(limitingTo: ids, session: session) {
                     Self.log.info("deleted \(result.count) items, \(result.bytes) bytes")
                 }
             } catch {

@@ -39,6 +39,7 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
 
     private let manager = PHCachingImageManager()
     private let state = LockedBox(State())
+    private let imageDelivery = DispatchQueue(label: "app.fliphoto.photo-images", qos: .userInitiated)
 
     private struct State {
         var fetch: PHFetchResult<PHAsset>?
@@ -46,6 +47,7 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
         var index: [String: Int] = [:]
         var handler: (@Sendable (MediaLibraryChange) -> Void)?
         var registered = false
+        var changeSequence = 0
     }
 
     public override init() {
@@ -92,15 +94,18 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
                                         PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         options.includeAllBurstAssets = true
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        let sequence = state.withLock { $0.changeSequence }
         let fetch = PHAsset.fetchAssets(with: options)
         let items = Self.map(fetch)
-        state.withLock { s in
+        let current = state.withLock { s in
+            guard s.changeSequence == sequence else { return s.items }
             s.fetch = fetch
             s.items = items
             s.index = Self.index(items)
+            return items
         }
         registerIfNeeded()
-        return items
+        return current
     }
 
     private func registerIfNeeded() {
@@ -126,6 +131,7 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
             s.fetch = after
             s.items = result.items
             s.index = Self.index(result.items)
+            s.changeSequence &+= 1
             return (result, s.handler)
         }
         guard let (change, handler) = outcome,
@@ -155,17 +161,27 @@ public final class PhotoKitSource: NSObject, MediaSource, PHPhotoLibraryChangeOb
                 options.progressHandler = { value, _, _, _ in progress(value) }
             }
         }
+        let cancelled = LockedBox(false)
         let requestID = manager.requestImage(for: asset, targetSize: request.targetPixels,
-                                             contentMode: request.mode.photoKit, options: options) { image, info in
+                                             contentMode: request.mode.photoKit, options: options) { [imageDelivery] image, info in
             if (info?[PHImageCancelledKey] as? Bool) == true { return }
             let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false
             let inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) ?? false
             let error = info?[PHImageErrorKey] as? any Error
-            handler(MediaImageResult(image: image.flatMap(Self.upright), isDegraded: degraded,
-                                     isInCloud: inCloud, isFinal: !degraded, error: error))
+            let image = UncheckedSendable(image)
+            imageDelivery.async {
+                guard !cancelled.withLock({ $0 }) else { return }
+                let upright = image.value.flatMap(Self.upright)
+                guard !cancelled.withLock({ $0 }) else { return }
+                handler(MediaImageResult(image: upright, isDegraded: degraded, isInCloud: inCloud,
+                                         isFinal: !degraded, error: error))
+            }
         }
         let manager = UncheckedSendable(manager)
-        return MediaRequestToken { manager.value.cancelImageRequest(requestID) }
+        return MediaRequestToken {
+            cancelled.withLock { $0 = true }
+            manager.value.cancelImageRequest(requestID)
+        }
     }
 
     public func startCaching(_ ids: [String], targetPixels: CGSize, mode: ImageContentMode) {

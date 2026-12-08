@@ -34,6 +34,9 @@ public final class MediaLibrary {
     @ObservationIgnored private var locallyRemoved = Set<String>()
     @ObservationIgnored private var indexByID: [String: Int] = [:]
     @ObservationIgnored private var reloading: Task<Void, Never>?
+    @ObservationIgnored private var changeSequence = 0
+    @ObservationIgnored private var deletionSequence = 0
+    @ObservationIgnored private var deletionChanges: [String: Int] = [:]
 
     public init(source: any MediaSource) {
         self.source = source
@@ -75,14 +78,17 @@ public final class MediaLibrary {
             await previous?.value
             guard let self else { return }
             self.isLoading = true
+            defer { self.isLoading = false }
             self.refreshAccess()
+            let sequence = self.changeSequence
             let loaded = await self.source.loadAll()
-            self.locallyRemoved.formIntersection(loaded.map(\.id))
-            let visible = self.locallyRemoved.isEmpty ? loaded : loaded.filter { !self.locallyRemoved.contains($0.id) }
-            self.lastChange = nil
-            self.publish(visible)
+            if sequence == self.changeSequence {
+                self.locallyRemoved.formIntersection(loaded.map(\.id))
+                let visible = self.locallyRemoved.isEmpty ? loaded : loaded.filter { !self.locallyRemoved.contains($0.id) }
+                self.lastChange = nil
+                self.publish(visible)
+            }
             self.reloadCount += 1
-            self.isLoading = false
         }
         reloading = task
         await task.value
@@ -91,12 +97,25 @@ public final class MediaLibrary {
     /// Drops [ids] right away, without reading the library. Call after the system confirmed a delete.
     public func removeLocally(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
+        changeSequence &+= 1
         locallyRemoved.formUnion(ids)
         let next = items.filter { !ids.contains($0.id) }
         guard next.count != items.count else { return }
         lastChange = MediaLibraryChange(items: next, removed: ids.intersection(items.map(\.id)))
         publish(next)
     }
+
+    func beginDeletion(_ ids: Set<String>) {
+        deletionSequence = changeSequence
+        deletionChanges = Dictionary(uniqueKeysWithValues: ids.map { ($0, changeSequence) })
+    }
+
+    func finishDeletion(_ ids: Set<String>) {
+        // PhotoKit can send removal (and even a restoration) before its completion callback.
+        removeLocally(ids.filter { deletionChanges[$0] == deletionSequence })
+    }
+
+    func endDeletion() { deletionChanges.removeAll() }
 
     /// Sets the system favourite of [id]. ``items`` changes at once; reverted if PhotoKit refuses.
     public func setFavorite(_ id: String, _ favorite: Bool) async throws {
@@ -121,7 +140,12 @@ public final class MediaLibrary {
     // MARK: Internals
 
     func apply(_ change: MediaLibraryChange) {
+        changeSequence &+= 1
+        for id in change.removed.union(change.inserted) where deletionChanges[id] != nil {
+            deletionChanges[id] = changeSequence
+        }
         locallyRemoved.subtract(change.removed)
+        locallyRemoved.subtract(change.inserted)
         let visible = locallyRemoved.isEmpty ? change.items : change.items.filter { !locallyRemoved.contains($0.id) }
         lastChange = change
         publish(visible)
@@ -129,6 +153,7 @@ public final class MediaLibrary {
 
     private func replace(_ photo: Photo) {
         guard let i = indexByID[photo.id] else { return }
+        changeSequence &+= 1
         var next = items
         next[i] = photo
         lastChange = MediaLibraryChange(items: next, changed: [photo.id])
