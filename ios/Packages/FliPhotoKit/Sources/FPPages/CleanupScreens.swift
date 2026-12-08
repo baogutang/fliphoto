@@ -34,7 +34,7 @@ public struct CleanupCategoryScreen: View {
 
     public var body: some View {
         let items = media.library.items
-        CleanupPaperPage(title: Text("清理", bundle: .module), onBack: onBack) {
+        CleanupPaperPage(title: Text("清理", bundle: .module), backIdentifier: "cleanup.back", onBack: onBack) {
             VStack(spacing: 0) {
                 ForEach(CleanupCategory.allCases, id: \.self) { category in
                     let matches = items.filter {
@@ -110,6 +110,7 @@ public struct CleanupCategoryScreen: View {
         }
         .buttonStyle(StagePressStyle())
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("cleanup.row.\(category.rawValue.lowercased())")
         .opacity(enabled ? 1 : 0.58)
         .disabled(!enabled)
     }
@@ -137,7 +138,7 @@ public struct CleanupStatsScreen: View {
         let history = store.cleaningHistory
         let recorded = history.keys.compactMap(CleaningMonth.init(key:))
         let years = Set(byMonth.keys.map(\.year) + recorded.map(\.year)).sorted(by: >)
-        CleanupPaperPage(title: Text("清理记录", bundle: .module), onBack: onBack) { availableWidth in
+        CleanupPaperPage(title: Text("清理记录", bundle: .module), backIdentifier: "stats.back", onBack: onBack) { availableWidth in
             VStack(alignment: .leading, spacing: 6) {
                 Text("累计已腾出", bundle: .module)
                     .stageScaledText(StageType.body(size: 16), color: Stage.paper.inkSoft)
@@ -145,12 +146,15 @@ public struct CleanupStatsScreen: View {
                     .stageScaledText(StageType.numeral(size: 48), color: Stage.paper.ink, maximumScale: 2)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
+                    .accessibilityIdentifier("stats.bytes")
                 Text("已清理 \(store.totalItemsCleaned) 项", bundle: .module)
                     .stageScaledText(StageType.title(size: 20), color: Stage.paper.ink, maximumScale: 2)
+                    .accessibilityIdentifier("stats.count")
             }
             if history.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     StagePill(Text("开始清理相册", bundle: .module), action: onStart)
+                        .accessibilityIdentifier("stats.start")
                     Text("确认移到最近删除后，这里会显示清理进度。", bundle: .module)
                         .stageScaledText(StageType.body(size: 15), color: Stage.paper.inkSoft, maximumScale: 2)
                 }
@@ -223,6 +227,7 @@ public struct CleanupStatsScreen: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(StagePressStyle())
+            .accessibilityIdentifier("stats.month.\(month.key)")
             .accessibilityLabel(Text("\(String(month.year)) · \(name)", bundle: .module))
             .accessibilityValue(Text("已清理 \(record.count) 项，共 \(total) 项", bundle: .module))
             .accessibilityHint(Text("打开该月开始清理", bundle: .module))
@@ -239,7 +244,7 @@ public struct RecentlyDeletedScreen: View {
     public init(onBack: @escaping () -> Void) { self.onBack = onBack }
 
     public var body: some View {
-        CleanupPaperPage(title: Text("最近删除", bundle: .module), onBack: onBack) {
+        CleanupPaperPage(title: Text("最近删除", bundle: .module), backIdentifier: "trash.back", onBack: onBack) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("确认后，照片和视频会移到系统相册的「最近删除」。", bundle: .module)
                 Text("30 天内，可在系统相册的「最近删除」中恢复。", bundle: .module)
@@ -252,17 +257,20 @@ public struct RecentlyDeletedScreen: View {
 
 private struct CleanupPaperPage<Content: View>: View {
     let title: Text
+    let backIdentifier: String
     let onBack: () -> Void
     @ViewBuilder var content: (CGFloat) -> Content
 
-    init(title: Text, onBack: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
+    init(title: Text, backIdentifier: String, onBack: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
         self.title = title
+        self.backIdentifier = backIdentifier
         self.onBack = onBack
         self.content = { _ in content() }
     }
 
-    init(title: Text, onBack: @escaping () -> Void, @ViewBuilder content: @escaping (CGFloat) -> Content) {
+    init(title: Text, backIdentifier: String, onBack: @escaping () -> Void, @ViewBuilder content: @escaping (CGFloat) -> Content) {
         self.title = title
+        self.backIdentifier = backIdentifier
         self.onBack = onBack
         self.content = content
     }
@@ -274,6 +282,7 @@ private struct CleanupPaperPage<Content: View>: View {
             let innerWidth = max(1, columnWidth - 2 * gutter)
             VStack(alignment: .leading, spacing: 0) {
                 PageBackButton(action: onBack)
+                    .accessibilityIdentifier(backIdentifier)
                     .padding(.horizontal, gutter)
                     .frame(width: columnWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)

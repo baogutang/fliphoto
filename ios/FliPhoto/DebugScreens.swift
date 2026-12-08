@@ -41,8 +41,9 @@ struct DebugRouter: View {
         case "stats": RouteHost(model: model, initialRoute: .cleanupStats).ignoresSafeArea()
         case "trash": RouteHost(model: model, initialRoute: .recentlyDeleted).ignoresSafeArea()
         case "settings": RouteHost(model: model, initialRoute: .settings).ignoresSafeArea()
+        case "timeline": RouteHost(model: model, initialRoute: .timeline).ignoresSafeArea()
         case "compare": ComparisonDebugScreen(model: model)
-        case "picker", "timeline", "permission", "empty":
+        case "picker", "permission", "empty":
             PagesLab(page: screen, options: o, store: s, media: m, sensory: x)
         case "stage": StageDebugScreen()
         case "sound": SoundDebugScreen(sensory: x)

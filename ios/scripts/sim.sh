@@ -16,6 +16,9 @@
 #   ios/scripts/sim.sh record <name> <seconds>       screen recording → ios/.shots/<name>.mov
 #   ios/scripts/sim.sh log [minutes]                 the app's log lines (subsystem app.fliphoto)
 #   ios/scripts/sim.sh test                          swift test of FliPhotoKit (macOS)
+#   ios/scripts/sim.sh uitest [testName...]          run XCUITests on the simulator, export screenshots
+#        e.g. ios/scripts/sim.sh uitest testHomeWheelAndOpenBook
+#        e.g. ios/scripts/sim.sh ipad uitest
 #   ios/scripts/sim.sh devices                       simulators that can be used
 #
 # Language override (pass as app launch arguments):
@@ -159,6 +162,83 @@ record() {
   echo "$SHOTS/$name.mov"
 }
 
+uitest() {
+  local id; id="$(device)"
+  boot "$id"
+  local stamp; stamp="$(date +%Y%m%d-%H%M%S)"
+  local result_dir="$IOS/build/uitest"
+  local result="$result_dir/$stamp.xcresult"
+  local out_shots="$SHOTS/uitest"
+  mkdir -p "$result_dir"
+  rm -rf "$result"
+
+  local -a only_args=()
+  if [[ $# -eq 0 ]]; then
+    only_args+=("-only-testing:FliPhotoUITests")
+  else
+    local spec
+    for spec in "$@"; do
+      if [[ "$spec" == FliPhotoUITests/* ]]; then
+        only_args+=("-only-testing:$spec")
+      elif [[ "$spec" == */* ]]; then
+        only_args+=("-only-testing:FliPhotoUITests/$spec")
+      elif [[ "$spec" == test* ]]; then
+        only_args+=("-only-testing:FliPhotoUITests/FliPhotoUITests/$spec")
+      else
+        only_args+=("-only-testing:FliPhotoUITests/$spec")
+      fi
+    done
+  fi
+
+  local rc=0
+  xcodebuild -project "$PROJECT" -scheme FliPhoto \
+    -destination "platform=iOS Simulator,id=$id" \
+    -configuration "$CONFIG" \
+    -derivedDataPath "$DERIVED" \
+    -resultBundlePath "$result" \
+    "${only_args[@]}" \
+    test || rc=$?
+
+  if [[ -d "$result" ]]; then
+    rm -rf "$out_shots"
+    mkdir -p "$out_shots"
+    xcrun xcresulttool export attachments --path "$result" --output-path "$out_shots" >/dev/null 2>&1 || true
+
+    echo ""
+    echo "Result bundle: $result"
+    echo "Screenshots:   $out_shots"
+    echo ""
+    xcrun xcresulttool get test-results tests --path "$result" 2>/dev/null | python3 -c '
+import json, sys
+
+raw = sys.stdin.read().strip()
+if not raw:
+    sys.exit(0)
+data = json.loads(raw)
+
+def walk(nodes, suite=""):
+    for node in nodes:
+        ntype = node.get("nodeType", "")
+        name = node.get("name", "")
+        if ntype == "Test Suite":
+            walk(node.get("children", []), name)
+        elif ntype == "Test Case":
+            res = node.get("result", "unknown")
+            tag = {"Passed": "PASS", "Failed": "FAIL", "Skipped": "SKIP"}.get(res, res.upper())
+            dur = node.get("duration", "")
+            ident = node.get("nodeIdentifier") or (f"{suite}/{name}" if suite else name)
+            suffix = f" ({dur})" if dur else ""
+            print(f"{tag:4s}  {ident}{suffix}")
+        else:
+            walk(node.get("children", []), suite)
+
+walk(data.get("testNodes", []))
+' || true
+  fi
+
+  return "$rc"
+}
+
 cmd="${1:-help}"
 shift || true
 if [[ "$cmd" == "ipad" ]]; then
@@ -184,6 +264,7 @@ case "$cmd" in
     xcrun simctl spawn "$id" log show --style compact --last "${1:-2}m" --predicate 'subsystem == "app.fliphoto"'
     ;;
   test) (cd "$IOS/Packages/FliPhotoKit" && swift test) ;;
+  uitest) uitest "$@" ;;
   devices) xcrun simctl list devices available ;;
-  *) sed -n '2,36p' "$0" ;;
+  *) sed -n '2,39p' "$0" ;;
 esac

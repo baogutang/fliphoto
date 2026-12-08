@@ -37,6 +37,7 @@ public struct PhotoCompareScreen: View {
                 VStack(spacing: 8) {
                     HStack {
                         StageIconButton(systemImage: "chevron.backward", label: Text("返回", bundle: .module), action: onBack)
+                            .accessibilityIdentifier("compare.back")
                         Text("对比相似照片", bundle: .module)
                             .stageScaledText(StageType.title(size: 22), color: Stage.night.ink, maximumScale: 2)
                             .accessibilityAddTraits(.isHeader)
@@ -81,6 +82,7 @@ public struct PhotoCompareScreen: View {
             .stageScaledText(StageType.body(size: 13), color: Stage.night.ink, maximumScale: 2)
             .accessibilityElement(children: .combine)
             StagePill(Text("留这张", bundle: .module), systemImage: "checkmark") { onKeep(photo) }
+                .accessibilityIdentifier(leading ? "compare.keep.first" : "compare.keep.second")
                 .accessibilityLabel(Text("留这张，\(label)", bundle: .module))
                 .accessibilityHint(Text("另一张加入待删，可撤销", bundle: .module))
                 .disabled(media.deleter.isCommitting)
@@ -229,6 +231,8 @@ private final class ComparisonImageView: UIView {
     private var load: Task<Void, Never>?
     private var requested = false
     private var lastPinch = CGPoint.zero
+    private var lastAccessibleZoomPercent = 100
+    private var currentScale: CGFloat = 1
     private(set) var fit = CGRect.zero
 
     init(photo: Photo, media: MediaServices, zoom: ComparisonZoom, leading: Bool) {
@@ -237,6 +241,7 @@ private final class ComparisonImageView: UIView {
         self.zoom = zoom
         super.init(frame: .zero)
         zoom.attach(self, leading: leading)
+        accessibilityIdentifier = leading ? "compare.first" : "compare.second"
         clipsToBounds = true
         backgroundColor = .clear
         layer.cornerRadius = 8
@@ -263,6 +268,7 @@ private final class ComparisonImageView: UIView {
         addGestureRecognizer(tap)
         isAccessibilityElement = true
         accessibilityTraits = .image
+        accessibilityValue = String(format: "%.2fx", 1.0)
         accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: wheelString("放大两张照片")) { [weak self] _ in self?.accessibleZoom(2.5) ?? false },
             UIAccessibilityCustomAction(name: wheelString("还原两张照片大小")) { [weak self] _ in self?.accessibleZoom(1) ?? false }
@@ -308,7 +314,7 @@ private final class ComparisonImageView: UIView {
             self.bitmap.contents = image
             CATransaction.commit()
             self.unavailable.isHidden = image != nil
-            self.accessibilityValue = image == nil ? self.unavailable.text : nil
+            self.updateAccessibilityValue(force: true)
             self.load = nil
         }
     }
@@ -328,11 +334,25 @@ private final class ComparisonImageView: UIView {
 
     func apply(_ pose: DetailZoom) {
         let visible = displayedZoom(pose)
+        currentScale = visible.scale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         bitmap.position = CGPoint(x: fit.midX + visible.offset.x, y: fit.midY + visible.offset.y)
         bitmap.setAffineTransform(CGAffineTransform(scaleX: visible.scale, y: visible.scale))
         CATransaction.commit()
+        updateAccessibilityValue(force: false)
+    }
+
+    private func updateAccessibilityValue(force: Bool) {
+        if !unavailable.isHidden {
+            accessibilityValue = unavailable.text
+            return
+        }
+        let zoomPercent = Int((currentScale * 100).rounded())
+        if force || zoomPercent != lastAccessibleZoomPercent {
+            lastAccessibleZoomPercent = zoomPercent
+            accessibilityValue = String(format: "%.2fx", Double(currentScale))
+        }
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {

@@ -23,9 +23,11 @@ public struct PermissionScreen: View {
                 case .notDetermined:
                     note(Text("照片只在这台设备上处理，不会上传。", bundle: .module))
                     StagePill(Text("允许访问相册", bundle: .module), action: onRequest)
+                        .accessibilityIdentifier("permission.action")
                 case .denied:
                     note(Text("需要相册权限才能生成翻页书。可以在系统设置里打开。", bundle: .module))
                     StagePill(Text("去设置", bundle: .module), action: onOpenSettings)
+                        .accessibilityIdentifier("permission.action")
                 case .restricted:
                     note(Text("这台设备限制了相册访问。需要相册权限才能生成翻页书。", bundle: .module))
                 case .full, .limited:

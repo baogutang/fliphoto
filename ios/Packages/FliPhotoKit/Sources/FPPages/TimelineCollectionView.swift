@@ -49,6 +49,7 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
     init() {
         super.init(frame: .zero)
         collection.backgroundColor = Stage.paper.bg.uiColor
+        collection.accessibilityIdentifier = "timeline.grid"
         collection.contentInsetAdjustmentBehavior = .never
         collection.showsVerticalScrollIndicator = false
         collection.register(TimelineCell.self, forCellWithReuseIdentifier: Self.cellID)
@@ -69,6 +70,7 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
         bubble.isHidden = true
         addSubview(bubble)
 
+        handle.accessibilityIdentifier = "timeline.handle"
         handle.accessibilityLabel = String(localized: "按月快速滚动", bundle: .module)
         handle.adjust = { [weak self] distance in self?.adjustMonth(by: distance) }
         handle.onTouchDown = { [weak self] in self?.collection.stopScrollingAndZooming() }
@@ -377,6 +379,7 @@ private final class TimelineCell: UICollectionViewCell {
     func configure(_ photo: Photo, thumbnails: ThumbnailLoader, open: @escaping (TimelineCell) -> Void) {
         self.photo = photo
         self.open = open
+        accessibilityIdentifier = "timeline.cell.\(photo.id)"
         accessibilityLabel = photo.pageAccessibilityLabel
         tile.configure(photo, thumbnails: thumbnails)
     }
@@ -390,6 +393,7 @@ private final class TimelineCell: UICollectionViewCell {
         super.prepareForReuse()
         photo = nil
         open = nil
+        accessibilityIdentifier = nil
         tile.clear()
     }
 

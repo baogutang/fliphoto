@@ -24,9 +24,11 @@ public struct TimelineScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: layout.pagesGutter * 0.75) {
                     PageBackButton(action: onBack)
+                        .accessibilityIdentifier("timeline.back")
                     Text("时间轴", bundle: .module)
                         .stageScaledText(StageType.title(size: 22), color: Stage.paper.ink)
                         .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("timeline.title")
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, layout.pagesGutter)

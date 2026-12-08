@@ -221,6 +221,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         reducedTap.require(toFail: swipe)
         view.addGestureRecognizer(reducedTap)
         let element = WheelAccessibilityElement(accessibilityContainer: wheel)
+        element.accessibilityIdentifier = "wheel.card"
         element.accessibilityLabel = wheelString("照片转盘")
         element.accessibilityTraits = [.adjustable, .button]
         element.owner = self
@@ -266,12 +267,28 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
 
     private func publishSafeInsets() {
         guard viewIfLoaded?.window != nil else { return }
-        let protected = layout.protectingWindowInsets(in: view)
-        accessibilityItem?.accessibilityFrameInContainerSpace = protected.safeRect
+        updateAccessibilityFrame()
         Task { [weak self] in
             guard let self else { return }
             let insets = self.layout.protectingWindowInsets(in: self.view).safeArea
             if self.controls.safeInsets != insets { self.controls.safeInsets = insets }
+        }
+    }
+
+    private func updateAccessibilityFrame() {
+        guard let accessibilityItem, viewIfLoaded != nil else { return }
+        if selectedPhoto != nil, wheel.unit > 0 {
+            let pose = cardPose(at: wheel.nearestIndex)
+            let rotated = CGRect(x: -pose.size.width / 2, y: -pose.size.height / 2,
+                                 width: pose.size.width, height: pose.size.height)
+                .applying(CGAffineTransform(rotationAngle: pose.rotation))
+            let frame = CGRect(x: pose.center.x + rotated.minX,
+                               y: pose.center.y + rotated.minY,
+                               width: rotated.width,
+                               height: rotated.height)
+            accessibilityItem.accessibilityFrameInContainerSpace = view.convert(frame, to: wheel)
+        } else {
+            accessibilityItem.accessibilityFrameInContainerSpace = layout.protectingWindowInsets(in: view).safeRect
         }
     }
 
@@ -436,7 +453,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
 
     func wheel(_ wheel: OrbitalWheelView, didReachDetent index: Int) {
         if phase == .idle { sensory.haptics.wheelDetent() }
-        if UIAccessibility.isVoiceOverRunning { refreshAccessibility() }
+        refreshAccessibility()
     }
 
     func wheel(_ wheel: OrbitalWheelView, didSettle index: Int) {
@@ -446,6 +463,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         frameCount = 0
         longestInterval = 0
         previousFrame = nil
+        refreshAccessibility()
         Task { [weak self] in self?.applyDeferredIfIdle() }
     }
 
@@ -548,12 +566,19 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
 
     private func refreshAccessibility() {
         guard let accessibilityItem else { return }
+        updateAccessibilityFrame()
+        let pendingCount = media.deleteQueue.count
+        let pendingText = String(localized: "待删 \(pendingCount) 项", bundle: .module)
         guard let photo = selectedPhoto else {
-            accessibilityItem.accessibilityValue = wheelString("没有可浏览的照片")
+            accessibilityItem.accessibilityValue = "0/0, \(pendingText), \(wheelString("没有可浏览的照片"))"
             accessibilityItem.accessibilityCustomActions = []
             return
         }
-        var facts = [photo.date.formatted(date: .abbreviated, time: .omitted)]
+        var facts = [
+            "\(wheel.nearestIndex + 1)/\(items.count)",
+            pendingText,
+            photo.date.formatted(date: .abbreviated, time: .omitted),
+        ]
         facts.append(photo.isVideo ? wheelString("视频") : wheelString("照片"))
         if let group = groups[photo.id] {
             facts.append(String(localized: "\(group.ids.count) 张相似", bundle: .module))

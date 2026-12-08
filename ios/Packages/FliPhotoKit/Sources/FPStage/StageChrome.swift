@@ -108,6 +108,7 @@ public struct StagePill: View {
                 if let systemImage {
                     Image(systemName: systemImage)
                         .font(.system(size: 15, weight: .semibold))
+                        .accessibilityHidden(true)
                 }
                 title
                     .stageScaledText(StageType.title(size: 15), maximumScale: 1.2)

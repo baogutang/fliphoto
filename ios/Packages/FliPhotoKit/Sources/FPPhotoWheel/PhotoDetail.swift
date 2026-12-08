@@ -46,6 +46,7 @@ public struct DetailTopInfo: View {
                 }
             }
             StageIconButton(systemImage: "info.circle", label: Text("拍摄参数", bundle: .module), size: 34, action: onInfo)
+                .accessibilityIdentifier("detail.info")
                 .accessibilityValue(byteSize.map(StageFormat.bytes) ?? "")
             if let byteSize {
                 Button(action: onInfo) {
@@ -62,6 +63,7 @@ public struct DetailTopInfo: View {
             StageIconButton(systemImage: isCover ? "bookmark.fill" : "bookmark",
                             label: isCover ? Text("取消封面", bundle: .module) : Text("设为封面", bundle: .module),
                             size: 34, tint: isCover ? Stage.favorite : nil, action: onToggleCover)
+                .accessibilityIdentifier("detail.cover")
         }
     }
 }
@@ -92,16 +94,20 @@ public struct DetailActionBar: View {
             StageIconButton(systemImage: isFavorite ? "heart.fill" : "heart",
                             label: isFavorite ? Text("取消收藏", bundle: .module) : Text("收藏", bundle: .module),
                             tint: isFavorite ? Stage.favorite : nil, action: onFavorite)
+                .accessibilityIdentifier("detail.favorite")
             StageIconButton(systemImage: "square.and.arrow.up", label: Text("分享", bundle: .module), action: onShare)
+                .accessibilityIdentifier("detail.share")
             ViewThatFits(in: .horizontal) {
                 StagePill(Text("留着", bundle: .module), fill: Stage.keep, action: onKeep).fixedSize()
                 StageIconButton(systemImage: "checkmark", label: Text("留着", bundle: .module), fill: Stage.keep, action: onKeep)
             }
+            .accessibilityIdentifier("detail.keep")
             ViewThatFits(in: .horizontal) {
                 StagePill(deleteLabel, fill: isMarkedForDelete ? nil : Stage.delete, action: onDelete).fixedSize()
                 StageIconButton(systemImage: isMarkedForDelete ? "arrow.uturn.backward" : "trash",
                                 label: deleteLabel, fill: isMarkedForDelete ? nil : Stage.delete, action: onDelete)
             }
+            .accessibilityIdentifier("detail.delete")
         }
     }
 
@@ -469,7 +475,11 @@ extension StageLayout {
     /// Hosting controllers can have zero safe-area insets when SwiftUI places them edge to edge.
     @MainActor func protectingWindowInsets(in view: UIView) -> Self {
         guard let window = view.window else { return self }
-        let safe = view.convert(window.safeAreaLayoutGuide.layoutFrame, from: window)
+        // An edge-to-edge view may be sitting off screen inside a push transition (its ancestor is
+        // translated), which would skew a window-to-view conversion. Use the window's insets directly.
+        let safe = view.bounds.size == window.bounds.size
+            ? window.bounds.inset(by: window.safeAreaInsets)
+            : view.convert(window.safeAreaLayoutGuide.layoutFrame, from: window)
         return Self(size: size, safeArea: StageInsets(
             top: max(safeArea.top, safe.minY),
             left: max(safeArea.left, safe.minX),
@@ -524,6 +534,7 @@ private struct DetailChrome: View {
                 HStack(spacing: 4) {
                     StageIconButton(systemImage: "chevron.backward", label: Text("返回", bundle: .module),
                                     size: 34, action: onClose)
+                        .accessibilityIdentifier("detail.back")
                     Spacer(minLength: 0)
                     DetailTopInfo(photo: current, byteSize: media.sizes.size(of: photo.id), isCover: isCover,
                                   originalProgress: state.originalProgress, onToggleCover: toggleCover,
