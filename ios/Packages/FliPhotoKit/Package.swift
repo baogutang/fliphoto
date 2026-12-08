@@ -30,6 +30,12 @@ let package = Package(
                 "FPWheel", "FPBook", "FPPhotoWheel", "FPPages",
             ]
         ),
+        .library(
+            name: "FliPhotoWidgetKit",
+            targets: [
+                "FPCore", "FPPhysics", "FPStage", "FPMedia",
+            ]
+        ),
     ],
     targets: [
         // Foundation

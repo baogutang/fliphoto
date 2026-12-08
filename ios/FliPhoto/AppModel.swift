@@ -8,6 +8,9 @@ import FPWheel
 import Observation
 import os
 import UIKit
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 @MainActor
 @Observable
@@ -24,6 +27,7 @@ final class AppModel {
     let similar: any SimilarIndexing
     var nightStage = false
     var deleteFailed = false
+    var pendingDeepLink: WidgetDeepLink.Destination?
     private(set) var refreshingAccess = false
 
     @ObservationIgnored private var bookStates: [String: BookState] = [:]
@@ -34,6 +38,8 @@ final class AppModel {
     @ObservationIgnored private var askingAccess = false
     @ObservationIgnored private var showingLimitedPicker = false
     @ObservationIgnored private var sensoryWatch: ObservationWatch<SensorySettings>?
+    @ObservationIgnored private var widgetLibraryWatch: ObservationWatch<WidgetSyncSignal>?
+    @ObservationIgnored private var widgetSyncTask: Task<Void, Never>?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -55,6 +61,18 @@ final class AppModel {
             sensory.apply(soundEnabled: settings.sound, hapticsEnabled: settings.haptics)
         }
         sensory.apply(soundEnabled: store.soundEnabled, hapticsEnabled: store.hapticsEnabled)
+
+        widgetLibraryWatch = ObservationWatch({ [weak self] in
+            guard let self else { return WidgetSyncSignal(revision: 0, access: .notDetermined, reloadCount: 0) }
+            return WidgetSyncSignal(
+                revision: self.media.library.revision,
+                access: self.media.library.access,
+                reloadCount: self.media.library.reloadCount
+            )
+        }) { [weak self] _ in
+            guard let self, self.started else { return }
+            self.scheduleWidgetSnapshotSync()
+        }
     }
 
     var books: [BookCollection] {
@@ -73,6 +91,7 @@ final class AppModel {
         media.library.refreshAccess()
         if media.library.access.canRead { await media.library.reload() }
         if options.screen == "stats", options.bool("empty") != true { seedDemoCleaningHistory() }
+        scheduleWidgetSnapshotSync()
     }
 
     private func seedDemoCleaningHistory() {
@@ -89,6 +108,53 @@ final class AppModel {
             }
             store.recordCleaned(examples, byteSizes: Dictionary(uniqueKeysWithValues: examples.map { ($0.id, 4_000_000) }),
                                 countsBefore: [month: items.count + examples.count], calendar: calendar)
+        }
+    }
+
+    func handleForeground() async {
+        await refreshAccess()
+        if started { scheduleWidgetSnapshotSync() }
+    }
+
+    func handleOpenURL(_ url: URL) {
+        guard let destination = WidgetDeepLink.parse(url) else {
+            Self.log.warning("ignored unsupported URL: \(url.absoluteString, privacy: .public)")
+            return
+        }
+        pendingDeepLink = destination
+    }
+
+    func consumePendingDeepLink() -> WidgetDeepLink.Destination? {
+        defer { pendingDeepLink = nil }
+        return pendingDeepLink
+    }
+
+    func scheduleWidgetSnapshotSync() {
+        widgetSyncTask?.cancel()
+        let access = media.library.access
+        // Avoid writing an empty authorized manifest before the first reload finishes.
+        if access.canRead && media.library.reloadCount == 0 { return }
+        let photos = media.library.items
+        let isDemo = media.isDemo
+        let source = media.source
+        let log = Self.log
+
+        widgetSyncTask = Task.detached(priority: .utility) {
+            guard let store = WidgetSnapshotStore.appGroupStore() else {
+                log.info("widget App Group container unavailable; skipping snapshot write")
+                return
+            }
+            let changed = await WidgetSnapshotGenerator.writeSnapshot(
+                photos: photos,
+                access: access,
+                isDemo: isDemo,
+                source: source,
+                store: store
+            )
+            guard changed, !Task.isCancelled else { return }
+            #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
         }
     }
 
@@ -175,5 +241,11 @@ final class AppModel {
     private struct SensorySettings {
         var sound: Bool
         var haptics: Bool
+    }
+
+    private struct WidgetSyncSignal: Equatable {
+        var revision: Int
+        var access: LibraryAccess
+        var reloadCount: Int
     }
 }

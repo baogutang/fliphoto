@@ -7,6 +7,19 @@
 	<true/>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>app.fliphoto</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>fliphoto</string>
+			</array>
+		</dict>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<!-- One window: the app model (route stack, orientation) is app-wide. Split View and Stage Manager still work. -->

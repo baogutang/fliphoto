@@ -81,20 +81,29 @@ public enum CalendarText {
 
     /// Short month labels for compact indexes ("一月"..."十二月" in Chinese, "Jan"..."Dec" in English).
     public static func shortMonthName(_ month: Int) -> String {
+        shortMonthName(month, locale: nil)
+    }
+
+    /// Short month labels in an explicit [locale] when given.
+    public static func shortMonthName(_ month: Int, locale: Locale?) -> String {
+        if let locale, (1...12).contains(month) {
+            let zh = ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"]
+            return bundle(for: locale).localizedString(forKey: "month.short.\(month)", value: zh[month - 1], table: nil)
+        }
         switch month {
-        case 1: String(localized: "month.short.1", defaultValue: "一月", bundle: .module)
-        case 2: String(localized: "month.short.2", defaultValue: "二月", bundle: .module)
-        case 3: String(localized: "month.short.3", defaultValue: "三月", bundle: .module)
-        case 4: String(localized: "month.short.4", defaultValue: "四月", bundle: .module)
-        case 5: String(localized: "month.short.5", defaultValue: "五月", bundle: .module)
-        case 6: String(localized: "month.short.6", defaultValue: "六月", bundle: .module)
-        case 7: String(localized: "month.short.7", defaultValue: "七月", bundle: .module)
-        case 8: String(localized: "month.short.8", defaultValue: "八月", bundle: .module)
-        case 9: String(localized: "month.short.9", defaultValue: "九月", bundle: .module)
-        case 10: String(localized: "month.short.10", defaultValue: "十月", bundle: .module)
-        case 11: String(localized: "month.short.11", defaultValue: "十一月", bundle: .module)
-        case 12: String(localized: "month.short.12", defaultValue: "十二月", bundle: .module)
-        default: monthName(month)
+        case 1: return String(localized: "month.short.1", defaultValue: "一月", bundle: .module)
+        case 2: return String(localized: "month.short.2", defaultValue: "二月", bundle: .module)
+        case 3: return String(localized: "month.short.3", defaultValue: "三月", bundle: .module)
+        case 4: return String(localized: "month.short.4", defaultValue: "四月", bundle: .module)
+        case 5: return String(localized: "month.short.5", defaultValue: "五月", bundle: .module)
+        case 6: return String(localized: "month.short.6", defaultValue: "六月", bundle: .module)
+        case 7: return String(localized: "month.short.7", defaultValue: "七月", bundle: .module)
+        case 8: return String(localized: "month.short.8", defaultValue: "八月", bundle: .module)
+        case 9: return String(localized: "month.short.9", defaultValue: "九月", bundle: .module)
+        case 10: return String(localized: "month.short.10", defaultValue: "十月", bundle: .module)
+        case 11: return String(localized: "month.short.11", defaultValue: "十一月", bundle: .module)
+        case 12: return String(localized: "month.short.12", defaultValue: "十二月", bundle: .module)
+        default: return monthName(month, locale: locale)
         }
     }
 
@@ -124,6 +133,23 @@ public enum CalendarText {
         let short = shortMonthName(month)
         return String(localized: "date.monthDay",
                       defaultValue: "\(month)月\(day)日 \(short)",
+                      bundle: .module)
+    }
+
+    /// Compact localized full date for memory captions: "2021.12.8" in Chinese, "Dec 8, 2021" in English.
+    public static func memoryDate(year: Int, month: Int, day: Int, locale: Locale? = nil) -> String {
+        let yearText = String(year)
+        let short = shortMonthName(month, locale: locale)
+        if let locale {
+            let format = bundle(for: locale).localizedString(
+                forKey: "date.memoryFull",
+                value: "%1$@.%2$lld.%3$lld",
+                table: nil
+            )
+            return String(format: format, locale: locale, yearText as NSString, Int64(month), Int64(day), short as NSString)
+        }
+        return String(localized: "date.memoryFull",
+                      defaultValue: "\(yearText).\(month).\(day) \(short)",
                       bundle: .module)
     }
 }
