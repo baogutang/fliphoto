@@ -386,7 +386,7 @@ fun BookScreen(
                     rootOffset.value = it.positionInRoot()
                     placed(xform.spreadBoundsInRoot(rootOffset.value, orientation.contentRotation))
                 }
-                .pointerInput(state, geom, pages) {
+                .pointerInput(state, geom, style, pages) {
                     bookGestures(
                         g = geom,
                         state = state,

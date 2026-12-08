@@ -1,5 +1,6 @@
 package app.fliphoto.cover
 
+import android.os.LocaleList
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -230,15 +232,23 @@ internal fun sharedTextMeasurer(): TextMeasurer {
     val resolver = LocalFontFamilyResolver.current
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    return remember(resolver, density, direction) { CoverMeasurer.get(resolver, density, direction) }
+    val locales = LocalConfiguration.current.locales
+    return remember(resolver, density, direction, locales) { CoverMeasurer.get(resolver, density, direction, locales) }
 }
 
 private object CoverMeasurer {
-    private var key: Triple<FontFamily.Resolver, Density, LayoutDirection>? = null
+    private data class MeasurerKey(
+        val resolver: FontFamily.Resolver,
+        val density: Density,
+        val direction: LayoutDirection,
+        val locales: LocaleList,
+    )
+
+    private var key: MeasurerKey? = null
     private var measurer: TextMeasurer? = null
 
-    fun get(resolver: FontFamily.Resolver, density: Density, direction: LayoutDirection): TextMeasurer {
-        val k = Triple(resolver, density, direction)
+    fun get(resolver: FontFamily.Resolver, density: Density, direction: LayoutDirection, locales: LocaleList): TextMeasurer {
+        val k = MeasurerKey(resolver, density, direction, locales)
         val cached = measurer
         if (cached != null && key == k) return cached
         layouts.clear()

@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
@@ -59,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -360,43 +360,47 @@ fun PhotoWheelScreen(
                 }
             }
 
-            CompareControl(
-                wheel, model, stage, quarter, rotation = { rotation.value },
-                modifier = Modifier.align(Alignment.CenterStart).offset(
-                    x = if (quarter) 16.dp else 48.dp,
-                    y = if (quarter) 62.dp else 61.dp,
-                ),
-                onCompare = {
-                    pillExpanded = false
-                    haptics.tapClick()
-                    comparison = it
-                },
-            )
-
-            // Queue pill (bottom centre).
-            PendingPill(
-                queue = deleteQueue,
-                expanded = { pillExpanded },
-                onToggle = {
-                    haptics.tapClick()
-                    pillExpanded = !pillExpanded
-                },
-                onUndo = {
-                    haptics.tapClick()
-                    stage.undoLast()
-                },
-                onCommit = {
-                    pillExpanded = false
-                    currentOnCommit()
-                },
+            // Compare and queue pills at the bottom: clear of the wheel's centre label ("N 张相似").
+            BottomWheelControls(
                 quarter = quarter,
-                rotation = { rotation.value },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 18.dp)
-                    .onGloballyPositioned { pillRect[0] = it.boundsInRoot() },
-            )
+                    .padding(start = 14.dp, end = 14.dp, bottom = 18.dp),
+            ) {
+                CompareControl(
+                    wheel = wheel,
+                    model = model,
+                    stage = stage,
+                    quarter = quarter,
+                    rotation = { rotation.value },
+                    modifier = Modifier,
+                    onCompare = {
+                        pillExpanded = false
+                        haptics.tapClick()
+                        comparison = it
+                    },
+                )
+                PendingPill(
+                    queue = deleteQueue,
+                    expanded = { pillExpanded },
+                    onToggle = {
+                        haptics.tapClick()
+                        pillExpanded = !pillExpanded
+                    },
+                    onUndo = {
+                        haptics.tapClick()
+                        stage.undoLast()
+                    },
+                    onCommit = {
+                        pillExpanded = false
+                        currentOnCommit()
+                    },
+                    quarter = quarter,
+                    rotation = { rotation.value },
+                    modifier = Modifier.onGloballyPositioned { pillRect[0] = it.boundsInRoot() },
+                )
+            }
         }
 
         LiftedLayers(stage, store, decor, haptics, rotation = { rotation.value }, quarter = quarter)
@@ -443,6 +447,46 @@ private fun LiftedLayers(
 
     if (lifted != null && stage.phase != DetailPhase.None) {
         DetailLayer(stage, lifted, store, haptics, stage.zoom, rotation = rotation, quarter = quarter)
+    }
+}
+
+/**
+ * Places the bottom pills ([CompareControl] and [PendingPill]) without adding gaps for hidden
+ * (0×0) entries: stacked vertically in portrait, side by side in landscape.
+ */
+@Composable
+private fun BottomWheelControls(
+    quarter: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { measurables, constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(loose) }
+        val visible = placeables.filter { it.width > 0 && it.height > 0 }
+        if (visible.isEmpty()) return@Layout layout(0, 0) {}
+        val gap = 10.dp.roundToPx()
+        if (!quarter) {
+            val w = visible.maxOf { it.width }
+            val h = visible.sumOf { it.height } + gap * (visible.size - 1)
+            layout(w, h) {
+                var y = 0
+                for (p in visible) {
+                    p.place((w - p.width) / 2, y)
+                    y += p.height + gap
+                }
+            }
+        } else {
+            val w = visible.sumOf { it.width } + gap * (visible.size - 1)
+            val h = visible.maxOf { it.height }
+            layout(w, h) {
+                var x = 0
+                for (p in visible) {
+                    p.place(x, h - p.height)
+                    x += p.width + gap
+                }
+            }
+        }
     }
 }
 
@@ -678,7 +722,11 @@ private fun PendingPill(
         modifier
             .layout { m, c ->
                 val p = m.measure(c)
-                layout(p.width, p.height) { if (shown || vis.value > 0.01f) p.place(0, 0) }
+                if (shown || vis.value > 0.01f) {
+                    layout(p.width, p.height) { p.place(0, 0) }
+                } else {
+                    layout(0, 0) {}
+                }
             }
             .turnInPlace(quarter, rotation)
             .graphicsLayer {

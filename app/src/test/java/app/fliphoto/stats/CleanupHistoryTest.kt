@@ -37,4 +37,50 @@ class CleanupHistoryTest {
         assertEquals(0f, cleanedFraction(0, 0), 0f)
         assertEquals(0f, cleanedFraction(19, 0), 0f)
     }
+
+    @Test
+    fun restoredAndRedeletedPhotoIsNotCountedTwice() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val ts = Instant.parse("2025-08-12T08:00:00Z").toEpochMilli()
+        val august = YearMonth.of(2025, 8)
+        val photoA = CleanedItem(id = 42L, dateMillis = ts, sizeBytes = 2_400_000L)
+        val photoB = CleanedItem(id = 43L, dateMillis = ts, sizeBytes = 1_100_000L)
+
+        val first = recordCleanedItems(CleanupHistoryState(), listOf(photoA), zone)
+        assertEquals(1, first.addedCount)
+        assertEquals(2_400_000L, first.addedBytes)
+        assertEquals(mapOf(august to CleanedMonth(1, 2_400_000L)), first.state.months)
+
+        // Same photo restored from Recently Deleted and deleted again alongside a new photo.
+        val second = recordCleanedItems(first.state, listOf(photoA, photoB, photoB), zone)
+        assertEquals(1, second.addedCount)
+        assertEquals(1_100_000L, second.addedBytes)
+        assertEquals(mapOf(august to CleanedMonth(2, 3_500_000L)), second.state.months)
+
+        // Deleting only already-counted photos produces a no-op delta.
+        val third = recordCleanedItems(second.state, listOf(photoA, photoB), zone)
+        assertEquals(0, third.addedCount)
+        assertEquals(0L, third.addedBytes)
+        assertEquals(second.state, third.state)
+    }
+
+    @Test
+    fun preservesLegacyHistoryWithoutRecordedKeysAndCountsDistinctFileSize() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val ts = Instant.parse("2025-05-03T10:00:00Z").toEpochMilli()
+        val may = YearMonth.of(2025, 5)
+        // Legacy v1 state: existing monthly counts, no recordedKeys yet.
+        val legacy = CleanupHistoryState(months = mapOf(may to CleanedMonth(4, 8_000_000L)), recordedKeys = emptySet())
+
+        val item = CleanedItem(id = 99L, dateMillis = ts, sizeBytes = 1_500_000L)
+        val afterFirst = recordCleanedItems(legacy, listOf(item), zone)
+        assertEquals(mapOf(may to CleanedMonth(5, 9_500_000L)), afterFirst.state.months)
+        assertEquals(1_500_000L, afterFirst.addedBytes)
+
+        // Same MediaStore id with a different file size (e.g. edited or reused id) counts separately.
+        val resized = item.copy(sizeBytes = 1_800_000L)
+        val afterResized = recordCleanedItems(afterFirst.state, listOf(resized), zone)
+        assertEquals(mapOf(may to CleanedMonth(6, 11_300_000L)), afterResized.state.months)
+        assertEquals(1_800_000L, afterResized.addedBytes)
+    }
 }

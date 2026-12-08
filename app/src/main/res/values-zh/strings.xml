@@ -50,6 +50,8 @@
     <string name="widget_memories_empty">往年今天和本月都没有照片</string>
     <string name="widget_memories_permission">点这里允许访问相册</string>
     <string name="widget_memories_refresh">换一张</string>
+    <string name="widget_memories_preview_title">3 年前的今天</string>
+    <string name="widget_memories_preview_date">2023年8月22日</string>
     <plurals name="cleanup_wheel_group_count">
         <item quantity="other">%1$d 张相似</item>
     </plurals>

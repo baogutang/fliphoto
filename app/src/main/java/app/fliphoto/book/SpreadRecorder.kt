@@ -140,7 +140,7 @@ internal fun SpreadRecorder(
     val phase = remember { mutableIntStateOf(if (eager) 2 else 0) }
     val ready = phase.intValue >= 2
     if (ready) {
-        DisposableEffect(page, left, right) {
+        DisposableEffect(page, left, right, style, model) {
             val entry = SpreadLayers(left, right)
             registry[page] = entry
             onDispose { if (registry[page] === entry) registry.remove(page) }
@@ -186,7 +186,7 @@ internal fun SpreadRecorder(
     val todayState = rememberUpdatedState(todayDay)
     val modelState = rememberUpdatedState(model)
     // Remembered so a recomposition of this recorder never forces a re-recording by itself.
-    val recordLeft: DrawScope.() -> Unit = remember(left, style, quality, coversState, images) {
+    val recordLeft: DrawScope.() -> Unit = remember(left, style, model, quality, coversState, images) {
         {
             if (phase.intValue >= 1) {
                 val t0 = System.nanoTime()
@@ -205,7 +205,7 @@ internal fun SpreadRecorder(
             }
         }
     }
-    val recordRight: DrawScope.() -> Unit = remember(right, style, quality, coversState, images) {
+    val recordRight: DrawScope.() -> Unit = remember(right, style, model, quality, coversState, images) {
         {
             if (phase.intValue >= 2) {
                 val t0 = System.nanoTime()

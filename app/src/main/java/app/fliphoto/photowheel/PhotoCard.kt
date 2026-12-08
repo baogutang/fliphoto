@@ -201,8 +201,9 @@ internal fun rememberWheelDecor(): WheelDecor {
     val direction = LocalLayoutDirection.current
     val book = rememberVectorPainter(Icons.Outlined.Book)
     val label = stringResource(R.string.cover_badge)
+    val locales = LocalConfiguration.current.locales
     val chinese = rememberLocalizedFormats().chinese
-    return remember(widthPx, density, resolver, direction, book, label, chinese) {
+    return remember(widthPx, density, resolver, direction, book, label, locales, chinese) {
         WheelDecor(TextMeasurer(resolver, density, direction, cacheSize = 0), widthPx, book, density, label, chinese)
     }
 }
