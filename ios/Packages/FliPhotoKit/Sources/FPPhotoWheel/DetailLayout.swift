@@ -29,11 +29,20 @@ public enum DetailLayout {
         let availW = size.width * (1 - 2 * sideInset)
         let availH = size.height * (1 - topReserve - bottomReserve)
         guard availW > 0, availH > 0 else { return .zero }
-        let a = CGFloat(aspectRatio > 0 ? aspectRatio : 0.75)
+        let a = CGFloat(aspectRatio.isFinite && aspectRatio > 0 ? aspectRatio : 0.75)
         var w = availW, h = availW / a
         if h > availH { h = availH; w = availH * a }
         let midY = size.height * (topReserve + (1 - topReserve - bottomReserve) / 2)
         return CGRect(x: (size.width - w) / 2, y: midY - h / 2, width: w, height: h)
+    }
+
+    static func topChromeCenter(height: CGFloat, hitTarget: CGFloat) -> CGFloat {
+        let half = hitTarget / 2
+        return max(half, min(height * titleCenterY, height * topReserve - half))
+    }
+
+    static func bottomChromeCenter(height: CGFloat, hitTarget: CGFloat) -> CGFloat {
+        min(height - hitTarget / 2, height * actionBarCenterY)
     }
 
     /// Content-space size for a window: swapped when a phone shows landscape content.
