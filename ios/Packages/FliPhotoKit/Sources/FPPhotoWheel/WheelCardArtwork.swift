@@ -28,6 +28,7 @@ final class WheelCardArtwork {
     struct Metadata: Equatable, Sendable {
         let date: String
         let secondary: String
+        let comparison: String?
         let cover: String?
         let star: Bool
         let duration: String?
@@ -127,12 +128,18 @@ final class WheelCardArtwork {
         let gray = StageColor(argb: 0xFFA1_A1A6).cgColor
         let yellow = Stage.favorite.cgColor
         let label = StageRaster.image(size: labelSize, scale: scale) { context in
-            StageText.draw(StageText.line(metadata.date, style: StageType.numeral(size: unit * 0.085), color: white),
-                           centeredIn: CGRect(x: 0, y: 0, width: labelSize.width, height: labelSize.height * 0.65),
-                           context: context)
+            let hasComparison = metadata.comparison != nil
+            let dateHeight = labelSize.height * (hasComparison ? 0.48 : 0.65)
+            let sizeHeight = labelSize.height * (hasComparison ? 0.23 : 0.35)
+            StageText.draw(StageText.line(metadata.date, style: StageType.numeral(size: unit * (hasComparison ? 0.072 : 0.085)), color: white),
+                           centeredIn: CGRect(x: 0, y: 0, width: labelSize.width, height: dateHeight), context: context)
             StageText.draw(StageText.line(metadata.secondary, style: StageType.body(size: unit * 0.036), color: gray),
-                           centeredIn: CGRect(x: 0, y: labelSize.height * 0.65, width: labelSize.width,
-                                              height: labelSize.height * 0.35), context: context)
+                           centeredIn: CGRect(x: 0, y: dateHeight, width: labelSize.width, height: sizeHeight), context: context)
+            if let comparison = metadata.comparison {
+                StageText.draw(StageText.line(comparison, style: StageType.title(size: unit * 0.030), color: white),
+                               centeredIn: CGRect(x: 0, y: dateHeight + sizeHeight, width: labelSize.width,
+                                                  height: labelSize.height - dateHeight - sizeHeight), context: context)
+            }
         }
         guard metadata.cover != nil || metadata.star || metadata.duration != nil else { return (nil, label) }
 

@@ -30,6 +30,8 @@ public struct Photo: Identifiable, Hashable, Sendable {
     /// Video length in seconds; 0 for stills.
     public let duration: TimeInterval
     public let isScreenshot: Bool
+    /// Identifier shared by captures from the same system burst.
+    public let burstID: String?
     /// System Photos favourite.
     public let isFavorite: Bool
 
@@ -42,7 +44,8 @@ public struct Photo: Identifiable, Hashable, Sendable {
         kind: MediaKind = .image,
         duration: TimeInterval = 0,
         isScreenshot: Bool = false,
-        isFavorite: Bool = false
+        isFavorite: Bool = false,
+        burstID: String? = nil
     ) {
         self.id = id
         self.date = date
@@ -52,6 +55,7 @@ public struct Photo: Identifiable, Hashable, Sendable {
         self.kind = kind
         self.duration = duration
         self.isScreenshot = isScreenshot
+        self.burstID = burstID
         self.isFavorite = isFavorite
     }
 
@@ -68,7 +72,7 @@ public struct Photo: Identifiable, Hashable, Sendable {
     public func withID(_ newID: String) -> Photo {
         Photo(
             id: newID, date: date, modified: modified, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
-            kind: kind, duration: duration, isScreenshot: isScreenshot, isFavorite: isFavorite
+            kind: kind, duration: duration, isScreenshot: isScreenshot, isFavorite: isFavorite, burstID: burstID
         )
     }
 
@@ -76,7 +80,7 @@ public struct Photo: Identifiable, Hashable, Sendable {
     public func withFavorite(_ favorite: Bool) -> Photo {
         Photo(
             id: id, date: date, modified: modified, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
-            kind: kind, duration: duration, isScreenshot: isScreenshot, isFavorite: favorite
+            kind: kind, duration: duration, isScreenshot: isScreenshot, isFavorite: favorite, burstID: burstID
         )
     }
 }

@@ -1,5 +1,6 @@
 import FPBook
 import FPCore
+import FPMedia
 import FPPages
 import FPPhotoWheel
 import FPSensory
@@ -14,14 +15,14 @@ struct DebugRouter: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if ["home", "book", "wheel", "detail", "picker", "settings", "timeline"].contains(screen),
+        if ["home", "book", "wheel", "detail", "picker", "settings", "timeline", "cleanup", "stats", "compare", "trash"].contains(screen),
            model.media.library.reloadCount == 0 {
             ProgressView()
-                .tint(screen == "wheel" || screen == "detail" ? .white : Stage.paper.ink.color)
+                .tint(screen == "wheel" || screen == "detail" || screen == "compare" ? .white : Stage.paper.ink.color)
                 .accessibilityLabel(Text("正在读取相册"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
-                    (screen == "wheel" || screen == "detail" ? Stage.night.bg.color : Stage.paper.bg.color)
+                    (screen == "wheel" || screen == "detail" || screen == "compare" ? Stage.night.bg.color : Stage.paper.bg.color)
                         .ignoresSafeArea()
                 }
         } else {
@@ -36,12 +37,60 @@ struct DebugRouter: View {
         case "book": BookLab(options: o, store: s, media: m, sensory: x)
         case "wheel": PhotoWheelLab(options: o, store: s, media: m, sensory: x)
         case "detail": PhotoDetailLab(options: o, store: s, media: m, sensory: x)
-        case "picker", "settings", "timeline", "permission", "empty":
+        case "cleanup": RouteHost(model: model, initialRoute: .cleanup).ignoresSafeArea()
+        case "stats": RouteHost(model: model, initialRoute: .cleanupStats).ignoresSafeArea()
+        case "trash": RouteHost(model: model, initialRoute: .recentlyDeleted).ignoresSafeArea()
+        case "settings": RouteHost(model: model, initialRoute: .settings).ignoresSafeArea()
+        case "compare": ComparisonDebugScreen(model: model)
+        case "picker", "timeline", "permission", "empty":
             PagesLab(page: screen, options: o, store: s, media: m, sensory: x)
         case "stage": StageDebugScreen()
         case "sound": SoundDebugScreen(sensory: x)
         default:
             Text(verbatim: "unknown -screen \(screen)").foregroundStyle(.red)
+        }
+    }
+}
+
+/// Opens a generated pair directly and returns to its wheel after either keep action.
+private struct ComparisonDebugScreen: View {
+    let model: AppModel
+    @State private var pair: [Photo] = []
+    @State private var group: SimilarGroup?
+    @State private var showingComparison = true
+
+    var body: some View {
+        Group {
+            if pair.count == 2, let group {
+                if showingComparison {
+                    PhotoCompareScreen(first: pair[0], second: pair[1], group: group, media: model.media,
+                                       onBack: { showingComparison = false }) { kept in
+                        if let other = pair.first(where: { $0.id != kept.id }) { model.media.deleteQueue.mark(other) }
+                        showingComparison = false
+                    }
+                } else {
+                    PhotoWheelScreen(request: .init(items: pair, startPhotoID: nil, scopeTitle: String(localized: "对比相似照片")),
+                                     store: model.store, media: model.media, sensory: model.sensory, similar: model.similar,
+                                     onBack: { showingComparison = model.media.deleteQueue.isEmpty },
+                                     onCommitDeletes: { model.commitDeletes() })
+                }
+            } else {
+                Text("没有可对比的照片")
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Stage.night.bg.color.ignoresSafeArea())
+            }
+        }
+        .task {
+            guard pair.isEmpty else { return }
+            let groups = await model.similar.groups(for: model.media.library.items) { _ in }
+            let wanted = model.options["start"]
+            guard !Task.isCancelled,
+                  let chosen = groups.first(where: { wanted.map($0.ids.contains) == true }) ?? groups.first else { return }
+            let ids = chosen.ids.sorted { ($0 == wanted ? 0 : ($0 == chosen.bestID ? 1 : 2)) <
+                ($1 == wanted ? 0 : ($1 == chosen.bestID ? 1 : 2)) }
+            pair = ids.prefix(2).compactMap { model.media.library.photo(id: $0) }
+            group = chosen
         }
     }
 }

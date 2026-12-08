@@ -17,6 +17,23 @@
         }
       }
     },
+    "分辨率 %lld × %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld pixels"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分辨率 %lld × %lld"
+          }
+        }
+      }
+    },
     "%lld 张相似": {
       "localizations": {
         "en": {
@@ -177,6 +194,23 @@
         }
       }
     },
+    "另一张加入待删，可撤销": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queues the other photo for deletion. You can undo this."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一张加入待删，可撤销"
+          }
+        }
+      }
+    },
     "大小未知": {
       "localizations": {
         "en": {
@@ -209,6 +243,40 @@
         }
       }
     },
+    "对比 %lld 张相似照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare %lld similar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对比 %lld 张相似照片"
+          }
+        }
+      }
+    },
+    "对比相似照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare Similar Photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对比相似照片"
+          }
+        }
+      }
+    },
     "封面": {
       "localizations": {
         "en": {
@@ -225,28 +293,13 @@
         }
       }
     },
-    "待删 %lld 项 · %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To delete: %lld · %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待删 %lld 项 · %@"
-          }
-        }
-      }
-    },
     "待删 %lld 项 · 大小未知": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To delete: %lld · Size unavailable"
+            "value": "%lld pending · Size unavailable"
           }
         },
         "zh-Hans": {
@@ -257,34 +310,53 @@
         }
       }
     },
-    "待删 %lld 项 · 至少 %@": {
+    "待删 %lld 项 · 将腾出 %@": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To delete: %lld · At least %@"
+            "value": "%1$lld pending · Will free %2$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "待删 %lld 项 · 至少 %@"
+            "value": "待删 %lld 项 · 将腾出 %@"
           }
         }
       }
     },
-    "待删 %lld 项 · 计算中": {
+    "待删 %lld 项 · 将腾出至少 %@": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To delete: %lld · Calculating"
+            "value": "%1$lld pending · Will free at least %2$@"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "待删 %lld 项 · 计算中"
+            "value": "待删 %lld 项 · 将腾出至少 %@"
+          }
+        }
+      }
+    },
+    "待删 %lld 项 · 正在计算可腾出空间": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pending · Calculating space"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待删 %lld 项 · 正在计算可腾出空间"
           }
         }
       }
@@ -321,6 +393,40 @@
         }
       }
     },
+    "按大小": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By Size"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按大小"
+          }
+        }
+      }
+    },
+    "按日期": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "By Date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按日期"
+          }
+        }
+      }
+    },
     "排序": {
       "localizations": {
         "en": {
@@ -333,6 +439,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "排序"
+          }
+        }
+      }
+    },
+    "推荐": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recommended"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "推荐"
           }
         }
       }
@@ -433,6 +556,40 @@
         }
       }
     },
+    "放大两张照片": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom in on both photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "放大两张照片"
+          }
+        }
+      }
+    },
+    "文件更大": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Larger file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件更大"
+          }
+        }
+      }
+    },
     "无法分享这项内容": {
       "localizations": {
         "en": {
@@ -481,34 +638,36 @@
         }
       }
     },
-    "最新优先": {
+    "更清晰": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Newest first"
+            "value": "Sharper"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "最新优先"
+            "value": "更清晰"
           }
         }
       }
     },
-    "最早优先": {
+    "本机没有可显示的图像": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Oldest first"
+            "value": "No image available on this device"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "最早优先"
+            "value": "本机没有可显示的图像"
           }
         }
       }
@@ -641,6 +800,40 @@
         }
       }
     },
+    "留这张": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep This One"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留这张"
+          }
+        }
+      }
+    },
+    "留这张，%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep this one, %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "留这张，%@"
+          }
+        }
+      }
+    },
     "移到最近删除": {
       "localizations": {
         "en": {
@@ -653,6 +846,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "移到最近删除"
+          }
+        }
+      }
+    },
+    "第一张，%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First photo, %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第一张，%@"
+          }
+        }
+      }
+    },
+    "第二张，%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Second photo, %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第二张，%@"
           }
         }
       }
@@ -749,6 +976,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "返回"
+          }
+        }
+      }
+    },
+    "还原两张照片大小": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reset zoom on both photos"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还原两张照片大小"
           }
         }
       }

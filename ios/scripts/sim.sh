@@ -5,6 +5,11 @@
 #   ios/scripts/sim.sh run [app args...]             build + boot + install + launch (+ screenshot)
 #        e.g. ios/scripts/sim.sh run -demo 1 -screen book -page 8 -orient left
 #   ios/scripts/sim.sh launch [app args...]          relaunch the installed app with new arguments
+#        Cleanup labs with demo data:
+#        -demo 1 -screen cleanup
+#        -demo 1 -screen stats [-empty 1]
+#        -demo 1 -screen compare [-start demo/0] [-orient left]
+#        -demo 1 -screen trash
 #   ios/scripts/sim.sh shot <name>                   screenshot → ios/.shots/<name>.png
 #   ios/scripts/sim.sh record <name> <seconds>       screen recording → ios/.shots/<name>.mov
 #   ios/scripts/sim.sh log [minutes]                 the app's log lines (subsystem app.fliphoto)

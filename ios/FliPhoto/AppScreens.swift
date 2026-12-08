@@ -14,6 +14,9 @@ enum Route {
     case timeline
     case detail(String)
     case settings
+    case cleanup
+    case cleanupStats
+    case recentlyDeleted
     case coverPicker(String)
 
     var isNight: Bool {
@@ -67,15 +70,21 @@ struct AppScreen: View {
         case .home:
             if model.media.library.items.isEmpty {
                 EmptyLibraryScreen(access: model.media.library.access, onChooseMore: model.presentLimitedPicker)
+                    .overlay(alignment: .topTrailing) {
+                        StageIconButton(systemImage: "gearshape", label: Text("设置"),
+                                        iconRotation: .radians(model.orientation.orientation.contentRotation)) {
+                            push(.settings)
+                        }
+                        .stageAtmosphere(Stage.paper)
+                        .padding(12)
+                    }
             } else {
                 HomeWheelScreen(books: model.books, store: model.store, thumbnails: model.media.thumbnails,
                                 sensory: model.sensory, state: model.home,
                                 onOpenBook: { book, pose in push(.book(book.id), from: pose) },
                                 onPickCover: { book in push(.coverPicker(book.id)) },
                                 onOpenTimeline: { push(.timeline) }, onOpenSettings: { push(.settings) },
-                                onOpenCleanup: {
-                                    openWheel(model.media.library.items, title: String(localized: "全部照片"))
-                                })
+                                onOpenCleanup: { push(.cleanup) })
             }
         case .book(let id):
             if let index = model.books.firstIndex(where: { $0.id == id }) {
@@ -97,7 +106,7 @@ struct AppScreen: View {
         case .photoWheel(let request, _):
             PhotoWheelScreen(request: request, store: model.store, media: model.media, sensory: model.sensory,
                              similar: model.similar, onBack: back,
-                             onCommitDeletes: { model.commitDeletes(monthKey: request.monthKey) },
+                             onCommitDeletes: { model.commitDeletes() },
                              navigation: wheelNavigation)
         case .timeline:
             TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails, onBack: back,
@@ -111,13 +120,26 @@ struct AppScreen: View {
                                       if model.media.deleteQueue.contains(id) { model.media.deleteQueue.unmark(id) }
                                       else {
                                           model.media.deleteQueue.mark(photo)
-                                          model.commitDeletes(monthKey: nil, limitingTo: [id])
+                                          model.commitDeletes(limitingTo: [id])
                                       }
                                   }, commitsDeletion: true)
             } else { unavailable }
         case .settings:
             SettingsScreen(store: model.store, library: model.media.library, thumbnails: model.media.thumbnails,
-                           appVersion: model.appVersion, onBack: back, onManageLimitedAccess: model.presentLimitedPicker)
+                           appVersion: model.appVersion, onBack: back, onManageLimitedAccess: model.presentLimitedPicker,
+                           onOpenCleanupStats: { push(.cleanupStats) },
+                           onOpenRecentlyDeleted: { push(.recentlyDeleted) })
+        case .cleanup:
+            CleanupCategoryScreen(media: model.media, similar: model.similar, onBack: back) { category, photos in
+                openWheel(photos, title: CleanupCategoryScreen.title(for: category))
+            }
+        case .cleanupStats:
+            CleanupStatsScreen(store: model.store, photos: model.media.library.items, onBack: back,
+                               onStart: { push(.cleanup) }) { month, photos in
+                openMonth(BookShelf.monthSpread(year: month.year, month: month.month, photos: photos))
+            }
+        case .recentlyDeleted:
+            RecentlyDeletedScreen(onBack: back)
         case .coverPicker(let id):
             if let index = model.books.firstIndex(where: { $0.id == id }) {
                 CoverPickerScreen(book: model.books[index], bookIndexHint: index, store: model.store,

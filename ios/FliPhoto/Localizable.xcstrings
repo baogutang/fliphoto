@@ -1,6 +1,20 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "对比相似照片" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Compare Similar Photos" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "对比相似照片" } }
+      }
+    },
+    "没有可对比的照片" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "No photos to compare" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "没有可对比的照片" } }
+      }
+    },
     "全部照片" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "All Photos" } },
@@ -23,6 +37,13 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t Move Photos to Recently Deleted" } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法移到最近删除" } }
+      }
+    },
+    "设置" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Settings" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设置" } }
       }
     },
     "正在读取相册" : {

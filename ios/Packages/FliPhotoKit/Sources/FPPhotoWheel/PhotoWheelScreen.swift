@@ -31,7 +31,9 @@ public struct PhotoWheelScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.photoWheelDiagnostics) private var diagnostics
     @State private var controls = PhotoWheelControls()
-    @State private var order: PhotoWheelOrder = .newestFirst
+    @State private var order: PhotoWheelOrder = .recommended
+    @State private var sortExpanded = false
+    @State private var orderedSizes: [String: Int64] = [:]
     @State private var pendingExpanded = false
     @State private var measuredPending: Set<String>?
     @State private var similarityResult: [String: SimilarGroup] = [:]
@@ -60,11 +62,27 @@ public struct PhotoWheelScreen: View {
                 PhotoWheelRepresentable(
                     controls: controls, store: store, media: media, sensory: sensory,
                     request: request, revision: revision, pending: queue.pendingIDs, covers: store.dayCovers,
-                    groups: similarityResult, order: order, layout: layout, orientation: orientation,
+                    groups: similarityResult, order: order, sortSizes: orderedSizes, layout: layout, orientation: orientation,
                     reduceMotion: reduceMotion, diagnostics: diagnostics
                 )
-                if !controls.detailVisible {
+                .accessibilityHidden(controls.comparison != nil || sortExpanded)
+                .allowsHitTesting(controls.comparison == nil && !sortExpanded)
+                if sortExpanded {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { sortExpanded = false }
+                        .accessibilityHidden(true)
+                }
+                if !controls.detailVisible, controls.comparison == nil {
                     chrome(StageLayout(size: layout.size, safeArea: controls.safeInsets ?? layout.safeArea))
+                }
+                if let pair = controls.comparison {
+                    Stage.night.bg.color
+                    let safe = StageLayout(size: layout.size, safeArea: controls.safeInsets ?? layout.safeArea).safeRect
+                    PhotoCompareScreen(first: pair.first, second: pair.second, group: pair.group, media: media,
+                                       onBack: { controls.engine?.closeComparison() },
+                                       onKeep: { controls.engine?.keepCompared($0) })
+                        .frame(width: safe.width, height: safe.height)
+                        .position(x: safe.midX, y: safe.midY)
+                        .id(pair)
                 }
             }
         }
@@ -88,9 +106,16 @@ public struct PhotoWheelScreen: View {
                 PhotoWheelDiagnostics.log.info("similar photos=\(stats.photos) computed=\(stats.computed) cached=\(stats.fromCache) groups=\(stats.groups) seconds=\(stats.seconds)")
             }
         }
+        .task(id: request.items) {
+            let sizes = await media.sizes.resolveKnown(request.items.map(\.id))
+            if !Task.isCancelled { orderedSizes = sizes }
+        }
         .onAppear { [navigation, controls, media, onBack, onCommitDeletes] in
             navigation?.back = { [weak controls] in
-                guard let controls, controls.engine?.handleDetailBack() != true else { return }
+                guard let controls else { return }
+                if sortExpanded { sortExpanded = false; return }
+                if controls.comparison != nil { controls.engine?.closeComparison(); return }
+                guard controls.engine?.handleDetailBack() != true else { return }
                 Self.leave(controls, queue: media.deleteQueue, onBack: onBack, onCommitDeletes: onCommitDeletes)
             }
         }
@@ -106,9 +131,9 @@ public struct PhotoWheelScreen: View {
             if !Task.isCancelled, queue.pendingIDs == ids { measuredPending = ids }
         }
         .task(id: controls.shouldAutoLeave && queue.isEmpty) {
-            guard controls.shouldAutoLeave, queue.isEmpty else { return }
+            guard controls.shouldAutoLeave, controls.comparison == nil, queue.isEmpty else { return }
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, controls.shouldAutoLeave, queue.isEmpty else { return }
+            guard !Task.isCancelled, controls.shouldAutoLeave, controls.comparison == nil, queue.isEmpty else { return }
             leave()
         }
     }
@@ -146,9 +171,18 @@ public struct PhotoWheelScreen: View {
                 }
                 Spacer()
                 StageIconButton(systemImage: "arrow.up.arrow.down", label: Text("排序", bundle: .module),
-                                size: chromeSize, iconRotation: .radians(orientation.contentRotation)) { order = order.toggled }
-                    .accessibilityValue(order == .newestFirst ? Text("最新优先", bundle: .module) : Text("最早优先", bundle: .module))
+                                size: chromeSize, iconRotation: .radians(orientation.contentRotation)) {
+                    sortExpanded.toggle()
+                }
+                .accessibilityValue(sortLabel(order))
             }
+            .overlay(alignment: .topTrailing) {
+                if sortExpanded {
+                    sortMenu(maxWidth: width)
+                        .padding(.top, max(chromeSize, stageMinimumHitTarget) + 4)
+                }
+            }
+            .zIndex(1)
 
             Spacer()
             if controls.empty {
@@ -173,7 +207,49 @@ public struct PhotoWheelScreen: View {
         .frame(width: width, height: safe.height)
         .position(x: safe.midX, y: safe.midY)
         .disabled(controls.detailVisible)
-        .accessibilityAction(.escape, leave)
+        .accessibilityAction(.escape) {
+            if sortExpanded { sortExpanded = false } else { leave() }
+        }
+    }
+
+    private func sortLabel(_ choice: PhotoWheelOrder) -> Text {
+        switch choice {
+        case .recommended: Text("推荐", bundle: .module)
+        case .newestFirst, .oldestFirst: Text("按日期", bundle: .module)
+        case .largestFirst: Text("按大小", bundle: .module)
+        }
+    }
+
+    private func sortMenu(maxWidth: CGFloat) -> some View {
+        RotatedPendingControls(turn: orientation.isLandscape) {
+            VStack(spacing: 0) {
+                ForEach([PhotoWheelOrder.newestFirst, .largestFirst, .recommended], id: \.self) { choice in
+                    Button {
+                        order = choice
+                        sortExpanded = false
+                    } label: {
+                        HStack(spacing: 12) {
+                            sortLabel(choice)
+                                .stageScaledText(StageType.title(size: 15), color: Stage.night.ink, maximumScale: 2)
+                            Spacer(minLength: 4)
+                            Image(systemName: "checkmark")
+                                .opacity(order == choice ? 1 : 0)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: stageMinimumHitTarget)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(StagePressStyle())
+                    .accessibilityAddTraits(order == choice ? .isSelected : [])
+                }
+            }
+            .frame(width: min(220, maxWidth))
+            .background(Stage.night.chromeFill.color, in: .rect(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Stage.night.ink.color.opacity(0.20)) }
+            .rotationEffect(.radians(orientation.contentRotation))
+            .accessibilityElement(children: .contain)
+        }
     }
 
     private var pendingControls: some View {
@@ -192,7 +268,7 @@ public struct PhotoWheelScreen: View {
                     .accessibilityHint(Text("30 天内可在系统相册恢复", bundle: .module))
                     .disabled(media.deleter.isCommitting)
             }
-            StagePill(pendingTitle, systemImage: pendingExpanded ? "chevron.down" : "trash") {
+            StagePill(pendingTitle, systemImage: pendingExpanded ? "chevron.down" : "trash", allowsWrapping: true) {
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: Motion.transitionMin)) { pendingExpanded.toggle() }
             }
             .scaleEffect(reduceMotion ? 1 : controls.pillScale)
@@ -202,14 +278,17 @@ public struct PhotoWheelScreen: View {
 
     private var pendingTitle: Text {
         let queue = media.deleteQueue
+        let bytes = queue.pendingBytes
         if queue.isSizing {
-            if measuredPending != queue.pendingIDs {
-                return Text("待删 \(queue.count) 项 · 计算中", bundle: .module)
+            if bytes > 0 {
+                return Text("待删 \(queue.count) 项 · 将腾出至少 \(StageFormat.bytes(bytes, decimal: true))", bundle: .module)
             }
-            if queue.pendingBytes == 0 { return Text("待删 \(queue.count) 项 · 大小未知", bundle: .module) }
-            return Text("待删 \(queue.count) 项 · 至少 \(StageFormat.bytes(queue.pendingBytes))", bundle: .module)
+            if measuredPending == queue.pendingIDs {
+                return Text("待删 \(queue.count) 项 · 大小未知", bundle: .module)
+            }
+            return Text("待删 \(queue.count) 项 · 正在计算可腾出空间", bundle: .module)
         }
-        return Text("待删 \(queue.count) 项 · \(StageFormat.bytes(queue.pendingBytes))", bundle: .module)
+        return Text("待删 \(queue.count) 项 · 将腾出 \(StageFormat.bytes(bytes, decimal: true))", bundle: .module)
     }
 }
 
@@ -219,6 +298,7 @@ final class PhotoWheelControls {
     @ObservationIgnored var didLeave = false
     var safeInsets: StageInsets?
     var detailVisible = false
+    var comparison: WheelComparison?
     var empty = false
     var shouldAutoLeave = false
     var pillScale: CGFloat = 1
@@ -236,14 +316,17 @@ final class PhotoWheelControls {
 
 /// Report the rotated dimensions to the parent so expanded controls stay inside the safe area.
 private struct RotatedPendingControls: Layout {
+    var turn = true
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let content = subviews.first else { return .zero }
+        guard turn else { return content.sizeThatFits(proposal) }
         let size = content.sizeThatFits(.init(width: proposal.height, height: proposal.width))
         return CGSize(width: size.height, height: size.width)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.center, anchor: .center, proposal: .init(width: bounds.height, height: bounds.width))
+        let size = turn ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
+        subviews.first?.place(at: bounds.center, anchor: .center, proposal: .init(size))
     }
 }
 
@@ -275,6 +358,7 @@ private struct PhotoWheelRepresentable: UIViewControllerRepresentable {
     let covers: [String: String]
     let groups: [String: SimilarGroup]
     let order: PhotoWheelOrder
+    let sortSizes: [String: Int64]
     let layout: StageLayout
     let orientation: StageOrientation
     let reduceMotion: Bool
@@ -287,9 +371,10 @@ private struct PhotoWheelRepresentable: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ engine: PhotoWheelController, context: Context) {
-        engine.update(request: request, revision: revision, pending: pending, order: order)
-        engine.setDecorations(covers: covers, groups: groups)
         engine.place(layout: layout, orientation: orientation, reduceMotion: reduceMotion)
+        engine.update(request: request, revision: revision, pending: pending, order: order, sortSizes: sortSizes,
+                      sortGroups: order == .recommended ? groups : [:])
+        engine.setDecorations(covers: covers, groups: groups)
         engine.diagnostics = diagnostics
     }
 

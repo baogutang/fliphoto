@@ -1,0 +1,277 @@
+#if canImport(UIKit)
+import FPCore
+import FPMedia
+import FPStage
+import SwiftUI
+
+public struct CleanupCategoryScreen: View {
+    let media: MediaServices
+    let similar: any SimilarIndexing
+    let onBack: () -> Void
+    let onSelect: (CleanupCategory, [Photo]) -> Void
+
+    @State private var measured: [String: Int64]?
+    @State private var similarIDs: Set<String>?
+
+    public init(media: MediaServices, similar: any SimilarIndexing, onBack: @escaping () -> Void,
+                onSelect: @escaping (CleanupCategory, [Photo]) -> Void) {
+        self.media = media
+        self.similar = similar
+        self.onBack = onBack
+        self.onSelect = onSelect
+    }
+
+    public static func title(for category: CleanupCategory) -> String {
+        switch category {
+        case .all: String(localized: "全部", bundle: .module)
+        case .similar: String(localized: "相似照片", bundle: .module)
+        case .screenshots: String(localized: "截图", bundle: .module)
+        case .longVideos: String(localized: "长视频（≥ 60 秒）", bundle: .module)
+        case .largeFiles: String(localized: "大文件（≥ 20 MB）", bundle: .module)
+        case .bursts: String(localized: "连拍", bundle: .module)
+        }
+    }
+
+    public var body: some View {
+        let items = media.library.items
+        CleanupPaperPage(title: Text("清理", bundle: .module), onBack: onBack) {
+            VStack(spacing: 0) {
+                ForEach(CleanupCategory.allCases, id: \.self) { category in
+                    let matches = items.filter {
+                        category.matches($0, byteSize: measured?[$0.id], isSimilar: similarIDs?.contains($0.id) == true)
+                    }
+                    let counting = !items.isEmpty && ((category == .similar && similarIDs == nil)
+                        || (category == .largeFiles && measured == nil))
+                    row(category, items: matches, counting: counting)
+                    if category != .bursts { Divider().accessibilityHidden(true) }
+                }
+            }
+        }
+        .task(id: items) {
+            measured = nil
+            let sizes = await media.sizes.resolveKnown(items.map(\.id))
+            if !Task.isCancelled { measured = sizes }
+        }
+        .task(id: items) {
+            similarIDs = nil
+            let groups = await similar.groups(for: items) { _ in }
+            if !Task.isCancelled { similarIDs = Set(groups.flatMap(\.ids)) }
+        }
+    }
+
+    private func row(_ category: CleanupCategory, items: [Photo], counting: Bool) -> some View {
+        let enabled = !counting && !items.isEmpty
+        let lookup = measured
+        let known = items.compactMap { lookup?[$0.id] }
+        let total = StageFormat.bytes(known.reduce(0, +), decimal: true)
+        return Button { onSelect(category, items) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: Self.title(for: category))
+                        .stageScaledText(StageType.title(size: 20), color: Stage.paper.ink, maximumScale: 2)
+                    Group {
+                        if counting {
+                            Text("正在统计数量", bundle: .module)
+                        } else if items.isEmpty {
+                            if category == .largeFiles, let lookup, lookup.count < media.library.items.count {
+                                Text("没有已知的大文件，部分大小未知。", bundle: .module)
+                            } else {
+                                Text("0 项 · 没有符合条件的项目", bundle: .module)
+                            }
+                        } else {
+                            Text("\(items.count) 项", bundle: .module)
+                        }
+                    }
+                    .stageScaledText(StageType.body(size: 14), color: Stage.paper.inkSoft, maximumScale: 2)
+                }
+                Spacer(minLength: 0)
+                if enabled {
+                    Group {
+                        if lookup == nil {
+                            Text("正在统计大小", bundle: .module)
+                        } else if known.isEmpty {
+                            Text("大小未知", bundle: .module)
+                        } else if known.count < items.count {
+                            Text("至少可腾出 \(total)", bundle: .module)
+                        } else {
+                            Text("可腾出 \(total)", bundle: .module)
+                        }
+                    }
+                    .stageScaledText(StageType.body(size: 14), color: Stage.paper.inkSoft, maximumScale: 2)
+                    .multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+                        .foregroundStyle(Stage.paper.inkSoft)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.vertical, 12)
+            .frame(minHeight: stageMinimumHitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StagePressStyle())
+        .accessibilityElement(children: .combine)
+        .opacity(enabled ? 1 : 0.58)
+        .disabled(!enabled)
+    }
+}
+
+public struct CleanupStatsScreen: View {
+    let store: AtelierStore
+    let photos: [Photo]
+    let onBack: () -> Void
+    let onStart: () -> Void
+    let onMonth: (CleaningMonth, [Photo]) -> Void
+
+    public init(store: AtelierStore, photos: [Photo], onBack: @escaping () -> Void,
+                onStart: @escaping () -> Void, onMonth: @escaping (CleaningMonth, [Photo]) -> Void) {
+        self.store = store
+        self.photos = photos
+        self.onBack = onBack
+        self.onStart = onStart
+        self.onMonth = onMonth
+    }
+
+    public var body: some View {
+        let calendar = PhotoCalendar.current
+        let byMonth = Dictionary(grouping: photos) { CleaningMonth($0.date, calendar: calendar) }
+        let history = store.cleaningHistory
+        let recorded = history.keys.compactMap(CleaningMonth.init(key:))
+        let years = Set(byMonth.keys.map(\.year) + recorded.map(\.year)).sorted(by: >)
+        CleanupPaperPage(title: Text("清理记录", bundle: .module), onBack: onBack) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("累计已腾出", bundle: .module)
+                    .stageScaledText(StageType.body(size: 16), color: Stage.paper.inkSoft)
+                Text(verbatim: StageFormat.bytes(store.totalBytesCleaned, decimal: true))
+                    .stageScaledText(StageType.numeral(size: 48), color: Stage.paper.ink, maximumScale: 2)
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                Text("已清理 \(store.totalItemsCleaned) 项", bundle: .module)
+                    .stageScaledText(StageType.title(size: 20), color: Stage.paper.ink, maximumScale: 2)
+            }
+            if history.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    StagePill(Text("开始清理相册", bundle: .module), action: onStart)
+                    Text("确认移到最近删除后，这里会显示清理进度。", bundle: .module)
+                        .stageScaledText(StageType.body(size: 15), color: Stage.paper.inkSoft, maximumScale: 2)
+                }
+            }
+            if !years.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("按月清理", bundle: .module)
+                        .stageScaledText(StageType.title(size: 22), color: Stage.paper.ink, maximumScale: 2)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("颜色越深，该月已清理的比例越高。", bundle: .module)
+                        .stageScaledText(StageType.body(size: 14), color: Stage.paper.inkSoft, maximumScale: 2)
+                    heatmap(years: years, byMonth: byMonth, history: history)
+                }
+            }
+        }
+    }
+
+    private func heatmap(years: [Int], byMonth: [CleaningMonth: [Photo]],
+                         history: [String: CleaningMonthRecord]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear.frame(width: 56, height: 30)
+                ForEach(years, id: \.self) { year in
+                    Text(verbatim: String(year))
+                        .stageScaledText(StageType.numeral(size: 18), color: Stage.paper.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(width: 56, height: stageMinimumHitTarget, alignment: .leading)
+                }
+            }
+            .accessibilityHidden(true)
+            ScrollView(.horizontal) {
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    GridRow {
+                        ForEach(1...12, id: \.self) { month in
+                            Text(verbatim: String(month))
+                                .stageScaledText(StageType.numeral(size: 13), color: Stage.paper.inkSoft)
+                                .frame(width: stageMinimumHitTarget, height: 30)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                    ForEach(years, id: \.self) { year in
+                        GridRow {
+                            ForEach(1...12, id: \.self) { number in
+                                let month = CleaningMonth(year: year, month: number)
+                                cell(month, items: byMonth[month, default: []], record: history[month.key] ?? .init())
+                            }
+                        }
+                    }
+                }
+            }
+            .defaultScrollAnchor(.leading)
+        }
+    }
+
+    @ViewBuilder private func cell(_ month: CleaningMonth, items: [Photo], record: CleaningMonthRecord) -> some View {
+        if let level = record.heatLevel(remaining: items.count) {
+            let total = record.baseline(remaining: items.count)
+            let name = CalendarText.monthName(month.month)
+            Button { onMonth(month, items) } label: {
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Stage.paper.ink.color.opacity([0.09, 0.26, 0.46, 0.70, 0.95][level]))
+                    .frame(width: 32, height: 28)
+                    .frame(width: stageMinimumHitTarget, height: stageMinimumHitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(StagePressStyle())
+            .accessibilityLabel(Text("\(String(month.year)) · \(name)", bundle: .module))
+            .accessibilityValue(Text("已清理 \(record.count) 项，共 \(total) 项", bundle: .module))
+            .accessibilityHint(Text("打开该月开始清理", bundle: .module))
+        } else {
+            Color.clear.frame(width: stageMinimumHitTarget, height: stageMinimumHitTarget)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+public struct RecentlyDeletedScreen: View {
+    let onBack: () -> Void
+
+    public init(onBack: @escaping () -> Void) { self.onBack = onBack }
+
+    public var body: some View {
+        CleanupPaperPage(title: Text("最近删除", bundle: .module), onBack: onBack) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("确认后，照片和视频会移到系统相册的「最近删除」。", bundle: .module)
+                Text("30 天内，可在系统相册的「最近删除」中恢复。", bundle: .module)
+                Text("FliPhoto 没有永久删除功能。", bundle: .module)
+            }
+            .stageScaledText(StageType.body(size: 18), color: Stage.paper.ink, maximumScale: 2)
+        }
+    }
+}
+
+private struct CleanupPaperPage<Content: View>: View {
+    let title: Text
+    let onBack: () -> Void
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        PaperPage(upright: true) { layout in
+            let gutter = layout.pagesGutter
+            VStack(alignment: .leading, spacing: 0) {
+                PageBackButton(action: onBack)
+                    .padding(.horizontal, gutter)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: gutter) {
+                        title.stageScaledText(StageType.title(size: 36), color: Stage.paper.ink, maximumScale: 2)
+                            .accessibilityAddTraits(.isHeader)
+                        content()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, gutter)
+                    .padding(.top, gutter * 0.5)
+                    .padding(.bottom, gutter * 2)
+                }
+            }
+            .frame(width: min(layout.pagesContentWidth, 760))
+            .padding(.top, gutter * 0.5)
+        }
+        .accessibilityAction(.escape, onBack)
+    }
+}
+#endif

@@ -30,7 +30,7 @@ ios/
     ipa.sh           出不签名的 IPA
 ```
 
-协议：GPL-3.0（全工程）。没有第三方依赖，没有网络代码，没有统计和上报。
+协议：GPL-3.0（全工程）。没有第三方依赖，没有网络代码。清理记录保存在本机，无埋点或上报。
 
 ## 2. 模块依赖
 
@@ -56,12 +56,12 @@ ios/
 2. 部件只依赖地基，例外只有两条：FPPhotoWheel → FPWheel（转轮引擎），FPPages → FPWheel（封面绘制）。部件之间不互相 import 别的东西；FPBook、FPPhotoWheel、FPPages 谁也不 import。
 3. 只有 FPMedia 可以 `import Photos / PhotosUI`；只有 FPSensory 碰 `AVAudioEngine` 和 `UIFeedbackGenerator`。别的模块要相册数据、要声音，一律走它们的接口。
 4. 纯逻辑写成平台无关的代码，在 macOS 上用 `swift test` 测；UIKit 代码包在 `#if canImport(UIKit)` 里。部件也照此办理：几何、状态机、排版计算拆成纯函数，放进测试。
-5. 文字只有中文，但一律走 String Catalog：每个 target 有自己的 `Resources/Localizable.xcstrings`，代码里写 `Text("…", bundle: .module)`、`String(localized: "…", bundle: .module)`。键就是中文原文。调试界面可以用 `Text(verbatim:)`。
+5. 文字一律走 String Catalog，新增页面和控件提供简体中文与英文：每个 target 有自己的 `Resources/Localizable.xcstrings`，代码里写 `Text("…", bundle: .module)`、`String(localized: "…", bundle: .module)`。键就是中文原文。调试界面可以用 `Text(verbatim:)`。
 6. 部件只改自己 target 目录下的文件（含自己的字符串表）。App 壳和 Xcode 工程归集成任务。
 
 ## 3. 逐帧引擎规则
 
-转轮、翻书、照片详情的缩放和转场，这些每帧都在动的东西，全部用 UIKit + Core Animation 写成引擎视图；壳、路由、次级页面用 SwiftUI，通过 `UIViewRepresentable` 嵌入引擎。
+转轮、翻书、照片详情和对比的缩放与转场，这些每帧都在动的东西，全部用 UIKit + Core Animation 写成引擎视图；壳、路由、次级页面用 SwiftUI，通过 `UIViewRepresentable` 嵌入引擎。
 
 1. **帧驱动**：`FPStage.DisplayLinkDriver`（CADisplayLink，80–120 Hz，preferred 120；Info.plist 已开 `CADisableMinimumFrameDurationOnPhone`）。回调返回 `false` 就停；静止时不能有 display link 在跑。用 `DisplayFrame.delta`（已经夹在 1/20 s 以内）推进时间。
 2. **每帧只改变换**：每帧只设 `center / bounds / transform / opacity / zPosition`（或 layer 的 `position / transform`），而且包在 `CATransaction.begin(); setDisableActions(true) … commit()` 里。每帧不做：布局（不触发 `layoutSubviews` 链）、`draw(_:)`、图片解码、文字排版、写 SwiftUI 状态、分配对象。
@@ -79,10 +79,11 @@ ios/
 详细说明看源码里的文档注释，这里只列入口。
 
 ### FPCore
-- `Photo`（`id: String` = PhotoKit localIdentifier、`date`、`modified`、`pixelWidth/Height`（显示方向）、`kind`、`duration`、`isScreenshot`、`isFavorite`（系统收藏））、`withID`、`withFavorite`。
+- `Photo`（`id: String` = PhotoKit localIdentifier、`date`、`modified`、`pixelWidth/Height`（显示方向）、`kind`、`duration`、`isScreenshot`、`burstID`、`isFavorite`（系统收藏））、`withID`、`withFavorite`。
 - `BookKind`、`BookSpineColor`（8 色，`rgb / deepRGB / label`）、`BookCoverConfig(spineColor, customPhotoID, customTitle)`、`CustomBookRecord`、`MonthSpread`（`photos(on:)`、`automaticCover(on:)`、`monthKey`）、`BookCollection`（`coverPhoto(_:)`、`coverTitle(_:)`、`pageThicknessScore`）。
 - `BookShelf.build(photos:customBooks:now:calendar:)`：自定义书、那年今日、年份书（每本固定 12 个月）、收藏（系统收藏）、全部回忆。`BookID`。
-- `AtelierStore`（`@MainActor @Observable`，JSON 持久化）：声音、触感、`iCloudOriginalsEnabled`（默认开）、`totalBytesCleaned` / `recordCleanedBytes(_:monthKey:)`、`coverConfig(for:indexHint:)` / `saveCoverConfig(_:for:)`、`dayCoverPhotoID` / `setDayCoverPhoto` / `clearDayCoverPhoto` / `dayCover(in:day:)`、自定义书增删。**没有收藏**（见 §9）。
+- `AtelierStore`（`@MainActor @Observable`，JSON 持久化）：声音、触感、`iCloudOriginalsEnabled`（默认开）、`totalBytesCleaned`、`totalItemsCleaned`、`cleaningHistory` / `recordCleaned(_:byteSizes:countsBefore:calendar:)`、`coverConfig(for:indexHint:)` / `saveCoverConfig(_:for:)`、`dayCoverPhotoID` / `setDayCoverPhoto` / `clearDayCoverPhoto` / `dayCover(in:day:)`、自定义书增删。**没有收藏**（见 §9）。
+- `CleaningMonth` 使用相册书的公历和设备时区。`CleaningMonthRecord` 保存累计项目数、已知字节数和原有项目数，提供 `baseline(remaining:)` / `heatLevel(remaining:)`。清理记录随 `AtelierDocument` v2 保存。v1 的累计字节数、已清理月份保留，缺失的张数和基数从新版首次确认删除开始累计。
 - `LaunchOptions`：`-screen -demo -demo-count -repeat -orient -page -book -month -start`，别的键各部件自己读。
 - `PhotoCalendar`、`CalendarText`（月名、星期、「8月22日」）、`StageFormat`（「8.22」、「08」、时长、字节数）。
 
@@ -108,9 +109,10 @@ ios/
 - `MediaLibrary`（`@Observable`）：`items`（新→旧）、`access`、`isLoading`、`revision`、`reload()`、`removeLocally`、`setFavorite` / `toggleFavorite`（写系统收藏，先乐观更新，失败回滚）。系统相册的增量变化自动应用。
 - `ThumbnailLoader`：`request(_:pixelSize:mode:deliver:) -> ThumbnailTicket`（缓存里有同档或更大档时同步交付）、`image(_:pixelSize:mode:) async`、`cached`、`prefetch` / `cancelPrefetch`、`evict`。**永不联网**。
 - `FullImageLoader`：`screenImage(_:pixelSize:)`（永不联网）、`original(_:maxPixels:progress:)`（按设置开关决定是否从 iCloud 取原图，带进度，取消调用它的 Task 即可）。
-- `ByteSizeIndex`（异步取文件大小并缓存）、`DeleteQueue`（`pending`、`pendingIDs`、`pendingBytes`、`mark / unmark / undoLast / clear`、`settleConfirmed`）、`DeleteCommitter.commit(monthKey:) async throws -> DeleteResult?`（nil = 用户在系统确认框里取消）。
+- `ByteSizeIndex`（异步取文件大小并缓存，`resolveKnown(_:)` 限制并发，返回可取得的大小）、`DeleteQueue`（`pending`、`pendingIDs`、`pendingBytes`、`mark / unmark / undoLast / clear`、`settleConfirmed`）、`DeleteCommitter.commit(monthKey:) async throws -> DeleteResult?`（nil = 用户在系统确认框里取消）。
 - `MediaSource.exportFile(for:allowNetwork:progress:completion:)` → `MediaShareFile`（分享用的临时文件，用完 `discard()`）；`details(for:) async -> PhotoDetails?`（拍摄参数，只读本地文件）。
-- 相似分组的模型无关部分：`SimilarGroup`、`SimilarFeatures`、`SimilarFeatureExtracting`、`SimilarIndexing`、`SimilarClustering`（10 分钟窗口、贪心聚类、清晰度、亮度、余弦、量化）。
+- `CleanupCategory.matches(_:byteSize:isSimilar:)` 提供六种清理条件。长视频至少 60 秒，大文件至少 20,000,000 字节。清理相关界面的文件大小使用十进制单位。未知大小不计入大文件。PhotoKit 读取全部连拍成员并提供 `burstID`。重复相册继承原项目的标记、时长和大小。
+- 相似分组的模型无关部分：`SimilarGroup`、`SimilarFeatures`、`SimilarFeatureExtracting`、`SimilarIndexing`、`SimilarClustering`（10 分钟窗口、贪心聚类、清晰度、亮度、余弦、量化）。`SimilarGroup.sharpnessByID` 保留各项的清晰度。`DemoSimilarIndex` 按演示连拍 ID 返回确定的分组。
 
 ### FPSensory
 - `Sensory`（`sound: SoundEngine`、`haptics: HapticEngine`、`onEvent`、`live()`、`silent()`、`apply(soundEnabled:hapticsEnabled:)`）。
@@ -124,10 +126,10 @@ ios/
 - **缩略图**：一律按实际显示的像素请求（点 × `displayScale`），转轮、月历格子、网格只用缩略图；全尺寸只在详情里取。缩略图永不联网，iCloud 里的照片显示设备上留着的低清版。
 - **iCloud 原图**：只有详情页放大时（缩放超过 1 倍）才调 `FullImageLoader.original`，带进度，离开或缩回时取消；设置里关掉「放大时下载 iCloud 原图」后，`original` 只给本地能拿到的最好版本。视频同理（`requestPlayerItem(allowNetwork: store.iCloudOriginalsEnabled)`）。应用自己不写任何网络代码。
 - **收藏**：就是系统相册的收藏。读 `Photo.isFavorite`，写 `media.library.setFavorite / toggleFavorite`。
-- **删除**：只走 `media.deleteQueue` → `media.deleter.commit(monthKey:)` → `PHAssetChangeRequest.deleteAssets`，照片进系统「最近删除」，30 天内可恢复。没有永久删除的路径。界面统一说「移到最近删除」。
+- **删除**：只走 `media.deleteQueue` → `media.deleter.commit` → `PHAssetChangeRequest.deleteAssets`，照片进系统「最近删除」，30 天内可恢复。没有永久删除的路径。界面统一说「移到最近删除」。
 - **分享**：`media.source.exportFile(for:allowNetwork:...)` 拿到临时文件，交给 `UIActivityViewController`，结束后 `discard()`。
 - **Lab**：每个部件提供 `public struct XxxLab: View`，初始化统一是 `(options: LaunchOptions, store: AtelierStore, media: MediaServices, sensory: Sensory)`（FPPages 多一个 `page:`），回调用 `Logger(subsystem: "app.fliphoto", category: "lab")` 打日志。App 的 `DebugRouter` 按 `-screen` 分发。
-- **演示相册**：`-demo 1` 不碰 PhotoKit，生成 240 张（`-demo-count N`）带连拍、那年今日、视频、截屏、收藏的占位图；部件的验收截图都可以在演示相册上做。删除和收藏只改内存。
+- **演示相册**：`-demo 1` 不碰 PhotoKit，生成 240 张（`-demo-count N`）带连拍、那年今日、视频、截屏、收藏的占位图；部件的验收截图都可以在演示相册上做。删除、收藏和清理记录只改内存。重复调试数据的清理记录也只保留在内存中。
 - **调试日志**：`os.Logger(subsystem: "app.fliphoto", category: <部件>)`，`sim.sh log` 能捞到。帧耗时自查建议用 `os_signpost`，或在 Lab 里加 `-frames 1` 记录每帧间隔。
 
 ## 6. 部件
@@ -304,7 +306,8 @@ public struct BookLab: View { public init(options:store:media:sensory:) }
 | `DetailLayout.swift` | `DetailLayout`（纯函数，转场终点和实际摆放一致） | 定稿 |
 | `PhotoWheelScreen.swift` | `PhotoWheelScreen` | **占位**：竖向列表、长按删除、待删按钮 |
 | `PhotoDetail.swift` | `ZoomableMediaView`、`DetailTopInfo`、`DetailActionBar`、`DetailInfoCard`、`PhotoDetailScreen` | **占位**：只显示屏幕尺寸的图，按钮可用 |
-| `VisionSimilarIndex.swift` | `VisionSimilarIndex: SimilarIndexing` | **空壳**：返回空分组 |
+| `VisionSimilarIndex.swift` | `VisionSimilarIndex: SimilarIndexing` | 本地识别并缓存特征 |
+| `PhotoCompareScreen.swift` | `PhotoCompareScreen` | 对比两张相似照片、同步查看和保留 |
 | `PhotoWheelLab.swift` | `PhotoWheelLab`（`-screen wheel [-month N] [-start id]`）、`PhotoDetailLab`（`-screen detail [-video 1] [-id x]`） | 可用 |
 
 公开签名：
@@ -312,11 +315,14 @@ public struct BookLab: View { public init(options:store:media:sensory:) }
 ```swift
 public struct PhotoWheelRequest: Hashable, Sendable {
     public var items: [Photo]; startPhotoID: String?; scopeTitle: String
-    public var monthKey: String?          // iOS 新增：按月记录腾出的空间
+    public var monthKey: String?          // 记录当前路由的月份范围
     public init(items:startPhotoID:scopeTitle:monthKey: = nil)
 }
-public enum PhotoWheelOrder: String { case newestFirst, oldestFirst
-    public var toggled: PhotoWheelOrder; public func sorted(_ items: [Photo]) -> [Photo] }
+public enum PhotoWheelOrder: String {
+    case recommended, newestFirst, largestFirst, oldestFirst
+    public static func recommendationScore(for photo: Photo, byteSize: Int64?, group: SimilarGroup?) -> Int
+    public func sorted(_ items: [Photo], sizes: [String: Int64] = [:], groups: [String: SimilarGroup] = [:]) -> [Photo]
+}
 
 public struct PhotoWheelScreen: View {
     public init(request: PhotoWheelRequest, store: AtelierStore, media: MediaServices, sensory: Sensory,
@@ -371,23 +377,25 @@ public struct PhotoDetailLab: View { public init(options:store:media:sensory:) }
 
 实现要点：
 
-- 转盘用部件 A 的 `OrbitalWheelView`，`Stage.night`，几何用默认值，`itemBox` 按照片比例（竖图约 0.30u × 0.535u，横图宽不超过 0.48u），视频项 `rasterizesItems = false`。标签两行：「8.22」（numeral，约 0.085u）和文件大小（`media.sizes`，异步）或「N 张相似」。角标：封面黄胶囊、星标（收藏或组内最清晰）、视频时长。
+- 转盘用部件 A 的 `OrbitalWheelView`，`Stage.night`，几何用默认值，`itemBox` 按照片比例（竖图约 0.30u × 0.535u，横图宽不超过 0.48u），视频项 `rasterizesItems = false`。标签始终保留日期和文件大小。相似组内有可对比的另一张时，增加「对比 N 张相似照片」，点当前项的标签进入对比。角标：封面黄胶囊、星标（收藏或组内最清晰）、视频时长。
 - 右拖删除：在选中卡片上加自己的 `UIPanGestureRecognizer`（只在横向越过阈值时开始），和 `wheel.panRecognizer` 互斥。红光、垃圾桶、染红、过阈值（约 0.22u）一次触感；松手飞出后 `deleteQueue.mark`、`sensory.sound.playDelete()`、`haptics.bookThud(heavy: true)`，然后 `wheel.reloadData(selecting:)` + `wheel.animateShift(fromIndex: i, initialShift: 1)`（REPORT-D 的位移规则）。REPORT-D 已知问题第一条（删除那一帧重画槽位）在 iOS 上要避免：槽位内容随下标整体挪位，不重新栅格化。
 - 详情转场在转盘内部做：卡片从 `wheel.itemPose(at:in:)` 飞到 `DetailLayout.screenPose(of: mediaFrame, ...)`，其余卡片和标签淡出（可加模糊，只在转场期间），到位后换成 `ZoomableMediaView`，顶部信息和操作栏淡入；关闭时从 `onDismiss` 交出的位置飞回卡片。转场可打断。
 - 详情：从 1 倍起就能双指捏合；1–5 倍；双击 1 ↔ 2.5 倍；放大后才取原图（`FullImageLoader.original`，iCloud 进度显示在 `DetailTopInfo`）；视频用 `AVPlayerLayer`，播放器提前建或复用（REPORT-D 已知问题第二条）；分享走 `exportFile`；拍摄参数走 `details(for:)`。
 - 相似分组：`VisionSimilarIndex` 用 Vision 的 feature print（iOS 18 的 `GenerateImageFeaturePrintRequest`）在 256 px 本地缩略图上算向量，`SimilarClustering.cluster` 只比较 10 分钟内的照片，清晰度用 `SimilarClustering.sharpness(luma:)` 选 `bestID`；向量按「id + 修改时间」缓存到 Application Support（量化成 Int8）。相似阈值用演示相册的连拍和真实连拍调，写进报告。
-- 待删胶囊：「待删 3 项 · 12 MB」（字节数来自 `deleteQueue.pendingBytes`，没算完时显示「计算中」）；展开为「撤销上一项」和红色「移到最近删除」。
+- 右上排序按钮锚定三项浮层。默认推荐，依次按相似组非最佳项（8）、截图（4）、长视频（2）、大文件（1）累加本地分数，同分按日期降序。大小排序将未知项置于末尾。切换时按 ID 保留当前项，用 `OrbitalWheelView.reloadData(selecting:animatingReorder:)` 和现有补位弹簧移动、插入和移出槽位，减弱动态效果时直接换序。
+- 对比从当前项和组内另一张开始，优先选当前项之外的最佳项。iPhone 直握上下排，横握和 iPad 全屏左右排。两张图只取本机可用版本，共享缩放和平移，手势与帧更新留在 UIKit 图层。标出更清晰和文件更大的一张。点「留这张」将另一张加入 `DeleteQueue`，回到转盘后可撤销。
+- 待删胶囊：「待删 3 项 · 将腾出 12 MB」。已知量来自 `deleteQueue.pendingBytes`，部分大小未知时显示已知下限。展开为「撤销上一项」和红色「移到最近删除」。
 - 离开时队列不空：先 `onCommitDeletes()`，紧接着 `onBack()`；系统确认框由集成方在根上处理（见 §7）。
 
 验收要点：
 
-1. 静态对照 `f_76.5.jpg`：纯黑、卡片和标签各在弧上、选中项正立、▶ 指针、标签两行、角标位置、卡片不重叠。
+1. 静态对照 `f_76.5.jpg`：纯黑、卡片和标签各在弧上、选中项正立、▶ 指针、日期和大小标签、角标位置、卡片不重叠。
 2. 手感同部件 A（快甩转过多张并吸附、按住即停、慢拖跟手）。
 3. 右拖删除对照 `sheet_05.jpg` 76–83 秒：红光、垃圾桶、染红；过阈值飞出、后面补位有动画；没过阈值弹回；拖过去再拖回来不删；删除那一帧不掉帧。
 4. 待删胶囊计数和跳动；撤销把照片放回原位并选中；「移到最近删除」触发 `onCommitDeletes`。
 5. 详情转场：卡片连续放大归正到 `DetailLayout` 的位置，其余淡出；关闭原路返回；中途能反向。
 6. 详情操作：删除、留着、收藏（系统相册里同步变化）、设封面、分享；视频进入即播、循环、进度条、暂停；捏合、双击、放大后拖动有边界；iCloud 原图有进度、关掉设置开关后不下载。
-7. 排序切换后仍选中同一张；相似组出现「N 张相似」和星标（演示相册里每 9 张就有一组连拍）。
+7. 排序浮层三项勾选、换序进出场、当前项保持居中。相似组标签可进入对比，按设备姿态排布，捏合和平移同步，「留这张」和撤销可往返验证。
 8. iPhone 横屏对照 `f_107.5.jpg`、`f_110.5.jpg`；`-repeat` 到 1000 张以上连续快甩无 hitch。
 
 ### 部件 E：封面选择、设置、时间轴、权限页、空状态（FPPages）
@@ -400,6 +408,7 @@ public struct PhotoDetailLab: View { public init(options:store:media:sensory:) }
 | `SettingsScreen.swift` | `SettingsScreen` | **占位**：系统 List，开关可用 |
 | `TimelineScreen.swift` | `TimelineScreen` | **占位**：LazyVGrid |
 | `PermissionScreen.swift` | `PermissionScreen`、`EmptyLibraryScreen` | 简版可用 |
+| `CleanupScreens.swift` | `CleanupCategoryScreen`、`CleanupStatsScreen`、`RecentlyDeletedScreen` | 清理分类、记录热力图、系统回收说明 |
 | `PagesLab.swift` | `PagesLab`（`-screen picker / settings / timeline / permission [-denied 1] / empty [-limited 1]`） | 可用 |
 
 公开签名：
@@ -411,7 +420,8 @@ public struct CoverPickerScreen: View {
 }
 public struct SettingsScreen: View {
     public init(store: AtelierStore, library: MediaLibrary, thumbnails: ThumbnailLoader, appVersion: String,
-                onBack: @escaping () -> Void, onManageLimitedAccess: (() -> Void)? = nil)
+                onBack: @escaping () -> Void, onManageLimitedAccess: (() -> Void)? = nil,
+                onOpenCleanupStats: (() -> Void)? = nil, onOpenRecentlyDeleted: (() -> Void)? = nil)
 }
 public struct TimelineScreen: View {
     public init(photos: [Photo], thumbnails: ThumbnailLoader, onBack: @escaping () -> Void,
@@ -430,7 +440,9 @@ public struct PagesLab: View { public init(page: String, options:store:media:sen
 
 - 全部 `Stage.paper`，只用 `StageIconButton` / `StagePill` 做边角控件，大字小标题，不用卡片套卡片。iPhone 横屏整页 `StageUpright` 转正（时间轴和设置可以不转，写进报告）；iPad 上内容区限宽居中。
 - 封面选择：两列候选（`CoverFaceView`，当前封面 + 5 张 + 「自定义」），选中的右下角绿色对勾；8 个书脊色圆点；「换一批」；自定义从这本书全部照片的 4 列网格里选。确认写 `store.saveCoverConfig`，选中默认封面时 `customPhotoID = nil`。首页那本书立刻更新（首页读同一个 store）。
-- 设置：手感（声音、触感）、原图（放大时下载 iCloud 原图，默认开）、已腾出的空间（numeral 大数字 + 「删除的照片会先进系统的最近删除，30 天内可以恢复」）、相册数量（「1,234 张照片 · 56 个视频」，仅部分访问时加「选择可访问的照片」）、我的翻页书（新建：起名、书脊色、多选照片；删除要 4 秒内点两次）、关于（版本号、开源协议 GPL-3.0、「所有处理都在这台设备上完成。FliPhoto 自己不联网。」——打开 iCloud 原图开关时，下载由系统照片服务完成，文案要写准确）。
+- 设置：手感（声音、触感）、原图（放大时下载 iCloud 原图，默认开）、清理记录和最近删除说明、相册数量（「1,234 张照片 · 56 个视频」，仅部分访问时加「选择可访问的照片」）、我的翻页书（新建：起名、书脊色、多选照片；删除要 4 秒内点两次）、关于（版本号、开源协议 GPL-3.0、「所有处理都在这台设备上完成。FliPhoto 自己不联网。」——打开 iCloud 原图开关时，下载由系统照片服务完成，文案要写准确）。
+- 清理分类显示全部、相似照片、截图、长视频、大文件、连拍。直接可知的数量先显示，文件大小异步统计。依赖大小或相似结果的数量显示统计状态，空分类置灰并说明。有部分大小不可用时显示已知下限。
+- 清理记录顶部显示累计字节数和已清理项目数。热力图每年一行、每月一列，未清理为浅灰，已清理按原有项目比例分四档。基数在成功提交前采集，保留已记录基数并纳入后来新增的项目。无项目且无记录的月份留空，点有数据的格子打开该月转盘。设置另提供最近删除与 30 天恢复说明。
 - 时间轴：**已定**用 `UICollectionView` + compositional layout（4 列正方形、2 pt 间距、月份标题 pinned boundary supplementary 吸顶），`UIViewRepresentable` 包起来；cell 只放一个缩略图 layer，复用时取消请求；视频格右下角时长；右侧可拖的快速滚动手柄带年月气泡（建议按月份累计高度定位，避开 REPORT-E 里「按项数算导致不匀速」的问题）。
 - 权限页：`ClosedBookView(.blank(year:))` 当主视觉；未询问时「把相册变成一本本能翻的书」/「照片只在这台设备上处理，不会上传。」/「允许访问相册」；拒绝后说明换成去系统设置打开，按钮「去设置」；受限（家长控制）时不显示按钮。
 - 空状态：「相册里还没有照片。」；仅部分访问时加「选择更多照片」。
@@ -449,7 +461,7 @@ public struct PagesLab: View { public init(page: String, options:store:media:sen
 
 现在的 App 壳是**骨架**：`AppModel` 建好全部服务，`RootView` 按权限显示权限页 / 空状态 / 首页，路由是一个 `[Route]` 栈，换屏没有转场。集成任务在此基础上做：
 
-1. **路由**：首页 → 书 → 照片转盘（→ 转盘内的详情）；首页 → 时间轴 → 详情；首页「清理」→ 全部照片的转盘；书「清理八月」→ 那个月的转盘；书「全部照片」→ 这本书的转盘；首页长按 → 封面选择；首页 → 设置。返回：每层有返回按钮，另加 iOS 的左缘右滑返回（在根上的覆盖层里做，书和转盘这两层要能和转场共用同一套动画，可中途反向）。
+1. **路由**：首页 → 书 → 照片转盘（→ 转盘内的详情）；首页 → 时间轴 → 详情；首页「清理」→ 清理分类 → 对应转盘；书「清理八月」→ 直接打开当月转盘；设置 → 清理记录 → 从热力图打开对应转盘；设置 → 最近删除说明；相册清空后首页仍可打开设置；书「全部照片」→ 这本书的转盘；首页长按 → 封面选择；首页 → 设置。返回：每层有返回按钮，另加 iOS 的左缘右滑返回（在根上的覆盖层里做，书和转盘这两层要能和转场共用同一套动画，可中途反向）。
 2. **状态保留**：`HomeWheelState` 和每本书的 `BookState`（`AppModel.bookState(for:)`）放在 `AppModel` 里，回来时停在原来那本书、原来那个月；`BookScreen` 的 `bookIndexHint` 传这本书在书架里的真实下标（封面颜色和首页一致）。
 3. **三段转场**（全部可打断，转场中不响应点击，两屏同时存在时不要都在做逐帧工作）：
    - 首页 → 书：从 `HomeWheelState.bookPose(bookID:)` 起飞，用 `CoverRenderer.closedBook` 画的图飞到 `onSpreadPlaced` 报的矩形，转正、放大，和封面跨页交叉淡化；其余书和标签向左滑出淡出；书页面控件淡入；约 450 ms 弹簧收尾。停一拍（约 200 ms）后 `state.flipTo(目标月)`（今年翻到本月，往年翻到一月），用户触摸就交出控制。声音由书引擎自己发，不要重复调用；飞到中央落定那一下可以加一次 `haptics.bookThud()`。返回：书合上（`flipTo(0)`），飞回转轮原位（`hiddenBookID` 在飞行期间隐藏转轮上那本）。
@@ -457,7 +469,7 @@ public struct PagesLab: View { public init(page: String, options:store:media:sen
    - 转盘 → 详情：部件 C+D 在转盘内部完成，集成方只确认。
    - 时间轴、设置、封面选择：从右侧推入（约 300 ms），返回推出。不用整屏淡入淡出。
 4. **权限流程**：首次启动显示 `PermissionScreen`；点「允许访问相册」→ `media.library.requestAccess()`（系统弹框，读写权限）；`.full` / `.limited` 进首页（`reload()`）；`.denied` → 「去设置」打开本应用的系统设置页；从设置回来时 `refreshAccess()`（监听 `scenePhase` 变成 active）；`.limited` 在设置和空状态里给「选择可访问的照片」（`PhotoKitSource.presentLimitedLibraryPicker`，Info.plist 已关掉系统自动弹的提示）。
-5. **删除提交**：`PhotoWheelScreen.onCommitDeletes` → `AppModel.commitDeletes(monthKey:)`（已写好：`media.deleter.commit`，系统确认框出现在当前窗口上；确认后书架自动更新，不整库重读；取消时队列保留）。转盘的 `onBack` 紧跟着来，所以确认框不能挂在转盘上。测试时不要在系统确认框里点「删除」（只用演示相册或专门的测试照片验证确认后的路径，`DeleteQueue.settleConfirmed` 已有单元测试）。
+5. **删除提交**：`PhotoWheelScreen.onCommitDeletes` → `AppModel.commitDeletes(limitingTo:)`（已写好：`media.deleter.commit`，系统确认框出现在当前窗口上；确认后按项目拍摄月份更新清理记录，书架同步更新；取消时队列保留）。转盘的 `onBack` 紧跟着来，所以确认框不能挂在转盘上。测试时不要在系统确认框里点「删除」（只用演示相册或专门的测试照片验证确认后的路径，`DeleteQueue.settleConfirmed` 已有单元测试）。
 6. **设置的副作用**：声音、触感开关已经在 `RootView` 里同步到 `Sensory.apply`；iCloud 开关由 `FullImageLoader` 每次请求时读取，不需要额外接线。
 7. **方向和窗口**：`AppDelegate` 返回 `orientation.supportedInterfaceOrientations`，`SceneAdopter` 在首次出现和窗口尺寸变化时调 `orientation.adopt(scene)`（折叠屏展开时策略切换）。状态栏：纸面页深色图标，夜色页浅色图标（按当前顶层页面的氛围设 `preferredColorScheme` 或 `UIViewController` 的 `preferredStatusBarStyle`）。
 8. **iPad**：所有页面在 split view 的窄窗口（约 320 点宽）到 12.9 寸全屏都可用；`StageSizeClass.medium / large` 下转轮、书、转盘的摆法由各部件给出，集成方统一检查。只有一个窗口（Info.plist 关了多场景），台前调度可以缩放。
@@ -479,6 +491,10 @@ cd ios/Packages/FliPhotoKit && xcodebuild -scheme FliPhotoKit -destination 'gene
 ios/scripts/sim.sh run -demo 1 -screen home
 ios/scripts/sim.sh run -demo 1 -screen book -page 8 -orient left
 ios/scripts/sim.sh launch -demo 1 -repeat 6 -screen home
+ios/scripts/sim.sh launch -demo 1 -screen cleanup
+ios/scripts/sim.sh launch -demo 1 -screen stats             # 加 -empty 1 验证无清理记录
+ios/scripts/sim.sh launch -demo 1 -screen compare -orient left
+ios/scripts/sim.sh launch -demo 1 -screen trash
 ios/scripts/sim.sh shot home_idle
 ios/scripts/sim.sh record fling 5
 ios/scripts/sim.sh log

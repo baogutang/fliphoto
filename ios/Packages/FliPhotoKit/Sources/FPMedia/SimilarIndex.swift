@@ -6,9 +6,12 @@ import Foundation
 public struct SimilarGroup: Hashable, Sendable {
     public var ids: [String]
     public var bestID: String
-    public init(ids: [String], bestID: String) {
+    public var sharpnessByID: [String: Float]
+
+    public init(ids: [String], bestID: String, sharpnessByID: [String: Float] = [:]) {
         self.ids = ids
         self.bestID = bestID
+        self.sharpnessByID = sharpnessByID
     }
 }
 
@@ -82,7 +85,11 @@ public enum SimilarClustering {
                     best = m
                 }
             }
-            out.append(SimilarGroup(ids: members.map { stills[$0].id }, bestID: stills[best].id))
+            let ids = members.map { stills[$0].id }
+            let sharpness = Dictionary(uniqueKeysWithValues: ids.compactMap { id in
+                features[id].map { (id, $0.sharpness) }
+            })
+            out.append(SimilarGroup(ids: ids, bestID: stills[best].id, sharpnessByID: sharpness))
         }
         // Stable: equal sizes keep capture order.
         return out.enumerated().sorted { $0.element.ids.count != $1.element.ids.count ? $0.element.ids.count > $1.element.ids.count : $0.offset < $1.offset }.map(\.element)

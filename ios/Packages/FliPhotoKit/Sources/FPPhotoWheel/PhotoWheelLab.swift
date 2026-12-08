@@ -13,7 +13,7 @@ public struct PhotoWheelLab: View {
     let store: AtelierStore
     let media: MediaServices
     let sensory: Sensory
-    @State private var similar: VisionSimilarIndex?
+    @State private var similar: (any SimilarIndexing)?
     private static let log = Logger(subsystem: "app.fliphoto", category: "lab")
 
     public init(options: LaunchOptions, store: AtelierStore, media: MediaServices, sensory: Sensory) {
@@ -54,7 +54,11 @@ public struct PhotoWheelLab: View {
             frames: options.bool("frames") == true,
             similarity: options.bool("similar") ?? !stressTest
         ))
-        .onAppear { if similar == nil { similar = VisionSimilarIndex(thumbnails: media.thumbnails) } }
+        .onAppear {
+            if similar == nil {
+                similar = media.isDemo ? DemoSimilarIndex() : VisionSimilarIndex(thumbnails: media.thumbnails)
+            }
+        }
     }
 }
 

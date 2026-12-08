@@ -16,6 +16,9 @@ public final class OrbitalWheelSlot {
     /// Free storage for the data source (its content views / layers).
     public var content: AnyObject?
     fileprivate var key: AnyHashable?
+    fileprivate var reorderOrigin: Double?
+    fileprivate var entering = false
+    fileprivate var departing = false
     public internal(set) var index: Int = -1
     public internal(set) var isSelected = false
     /// `displayIndex(index) − position`, updated every frame before `wheel(_:didUpdate:)`.
@@ -141,6 +144,7 @@ public final class OrbitalWheelView: UIView {
     var reducesMotion: Bool {
         didSet {
             guard reducesMotion != oldValue else { return }
+            finishReorder()
             let target = pendingIndex ?? motion.animationTarget
             fade = nil
             pendingIndex = nil
@@ -171,6 +175,8 @@ public final class OrbitalWheelView: UIView {
     private var clock: CFTimeInterval = 0
     private var contentRotation = SpringValue(0, spring: .rotation)
     private var fade: WheelFade?
+    private var reorderSpring = SpringValue(1)
+    private var reorderStart: Double?
     private var pendingIndex: Int?
     private var pendingRotation: Double?
     private var needsSettleEvent = false
@@ -215,7 +221,7 @@ public final class OrbitalWheelView: UIView {
     /// Fractional index currently shown. Read it in the delegate's frame callback.
     public var position: Double { motion.shown }
     public var nearestIndex: Int { motion.nearestIndex }
-    public var isMoving: Bool { motion.isMoving || fade != nil }
+    public var isMoving: Bool { motion.isMoving || fade != nil || reorderStart != nil }
     public var itemCount: Int { motion.itemCount }
     public var unit: CGFloat { unitOverride ?? StageLayout(size: bounds.size).unit }
     public var pitch: CGFloat { configuration.geometry.pitch(unit: Double(unit)) }
@@ -251,7 +257,11 @@ public final class OrbitalWheelView: UIView {
 
     /// Reconfigures the visible slots. If a key is supplied, it remains selected after a list edit.
     /// Visible keys retain their slot contents even when their indices change.
-    public func reloadData(selecting key: AnyHashable? = nil) {
+    public func reloadData(selecting key: AnyHashable? = nil, animatingReorder: Bool = false) {
+        finishReorder()
+        let animate = animatingReorder && !reducesMotion && window != nil && activeRange.count > 1
+        let previousPosition = position
+        let previousRange = activeRange
         dataRevision &+= 1
         let count = max(0, dataSource?.numberOfItems(in: self) ?? 0)
         var keep: Int?
@@ -268,9 +278,19 @@ public final class OrbitalWheelView: UIView {
         motion.setItemCount(count, keepIndex: keep)
         lastDetent = motion.nearestIndex
         slotWindow.reset()
-        prepareSlots()
+        prepareSlots(reserving: animate ? previousRange.count : 0)
+        if animate {
+            reorderSpring = SpringValue(0)
+            reorderSpring.retarget(to: 1, at: 0)
+            reorderStart = clock
+            needsSettleEvent = true
+            for slot in pool where slot.index >= 0 {
+                slot.reorderOrigin = Double(slot.index) - previousPosition
+            }
+        }
         syncSlots(reloading: true)
         applyPoses()
+        if animate { startDriver() }
         updatePointer()
         delegate?.wheel(self, didUpdate: motion.shown)
     }
@@ -299,6 +319,7 @@ public final class OrbitalWheelView: UIView {
 
     /// Stops the current move and jumps directly to an index, without emitting detents.
     public func snap(toIndex index: Int) {
+        finishReorder()
         dataRevision &+= 1
         pendingIndex = nil
         if pendingRotation == nil { fade = nil }
@@ -356,6 +377,7 @@ public final class OrbitalWheelView: UIView {
             setNeedsLayout()
         } else {
             driver.stop()
+            finishReorder()
             motion.snap(to: motion.nearestIndex)
             contentRotation.snap(to: orientation.contentRotation)
             pendingIndex = nil
@@ -366,9 +388,9 @@ public final class OrbitalWheelView: UIView {
         }
     }
 
-    private func prepareSlots() {
+    private func prepareSlots(reserving departures: Int = 0) {
         guard bounds.width > 0, unit > 0 else { return }
-        let capacity = min(itemCount, slotRadius * 2 + 2)
+        let capacity = min(itemCount, slotRadius * 2 + 2) + departures
         while pool.count < capacity {
             let slot = OrbitalWheelSlot()
             pool.append(slot)
@@ -404,12 +426,18 @@ public final class OrbitalWheelView: UIView {
         if reloading {
             // This runs on data or layout changes. Reassociate existing views by their keys
             // before assigning any spare slot, including when the entire index range changed.
-            for slot in pool { slot.index = -1 }
+            for slot in pool where !slot.departing { slot.index = -1 }
             for index in wanted {
                 let key = dataSource.wheel(self, keyForItemAt: index)
-                pool.first { $0.index < 0 && $0.key == key }?.index = index
+                pool.first { $0.index < 0 && !$0.departing && $0.key == key }?.index = index
             }
-            for slot in pool where slot.index < 0 && slot.key != nil { recycle(slot) }
+            for slot in pool where slot.index < 0 && slot.key != nil && !slot.departing {
+                if slot.reorderOrigin != nil {
+                    slot.departing = true
+                } else {
+                    recycle(slot)
+                }
+            }
         } else if wanted != previousRange {
             for slot in pool where slot.index >= 0 && !wanted.contains(slot.index) { recycle(slot) }
         }
@@ -419,10 +447,11 @@ public final class OrbitalWheelView: UIView {
                 guard reloading || selected != slot.isSelected else { continue }
                 slot.isSelected = selected
                 dataSource.wheel(self, configure: slot)
-            } else if let slot = pool.first(where: { $0.index < 0 }) {
+            } else if let slot = pool.first(where: { $0.index < 0 && !$0.departing }) {
                 slot.key = dataSource.wheel(self, keyForItemAt: index)
                 slot.index = index
                 slot.isSelected = selected
+                slot.entering = reorderStart != nil
                 dataSource.wheel(self, configure: slot)
                 slot.itemView.isHidden = false
                 slot.labelView.isHidden = false
@@ -435,6 +464,19 @@ public final class OrbitalWheelView: UIView {
         slot.labelView.isHidden = true
         slot.index = -1
         slot.key = nil
+        slot.departing = false
+        slot.entering = false
+        slot.reorderOrigin = nil
+    }
+
+    private func finishReorder() {
+        guard reorderStart != nil else { return }
+        reorderStart = nil
+        for slot in pool {
+            if slot.departing { recycle(slot) }
+            slot.reorderOrigin = nil
+            slot.entering = false
+        }
     }
 
     private func updatePointer() {
@@ -473,22 +515,38 @@ public final class OrbitalWheelView: UIView {
         let shown = position
         let selected = nearestIndex
         let opacity = fade?.opacity ?? (reducesMotion && motion.phase == .dragging ? dragOpacity : 1)
+        let movement = reorderStart.map { reorderSpring.value(at: clock - $0) } ?? 1
+        let blend = min(max(movement, 0), 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for slot in pool where slot.index >= 0 {
-            slot.distance = motion.displayIndex(slot.index) - shown
-            let d = reducesMotion ? Double(slot.index - selected) : slot.distance
+        for slot in pool where slot.index >= 0 || slot.departing {
+            var d: Double
+            var alpha = opacity
+            if slot.departing {
+                let origin = slot.reorderOrigin ?? 0
+                d = origin + (origin < 0 ? -movement : movement)
+                alpha *= 1 - blend
+            } else {
+                let target = motion.displayIndex(slot.index) - shown
+                d = reducesMotion ? Double(slot.index - selected) : target
+                if let origin = slot.reorderOrigin { d += (origin - target) * (1 - movement) }
+                if slot.entering {
+                    d += (d < 0 ? -1 : 1) * (1 - movement)
+                    alpha *= blend
+                }
+            }
+            slot.distance = d
             let item = slot.itemView.layer
             item.position = CGPoint(x: g.itemCenterX(d, unit: u) + x, y: g.itemCenterY(d, unit: u, height: h))
             let scale = g.itemScale(d)
             item.setAffineTransform(CGAffineTransform(rotationAngle: g.itemAngle(d) + extra).scaledBy(x: scale, y: scale))
-            item.opacity = slot.index == hiddenIndex ? 0 : Float(opacity)
+            item.opacity = slot.index == hiddenIndex ? 0 : Float(alpha)
             item.zPosition = 10 - min(abs(d), 9)
             let label = slot.labelView.layer
             label.position = CGPoint(x: g.labelCenterX(d, unit: u) + x, y: g.labelCenterY(d, unit: u, height: h))
             let labelScale = g.labelScale(d)
             label.setAffineTransform(CGAffineTransform(rotationAngle: g.labelAngle(d) + extra).scaledBy(x: labelScale, y: labelScale))
-            label.opacity = Float(g.labelAlpha(d) * opacity)
+            label.opacity = Float(g.labelAlpha(d) * alpha)
         }
         CATransaction.commit()
     }
@@ -528,13 +586,14 @@ public final class OrbitalWheelView: UIView {
     }
 
     private var needsFrames: Bool {
-        motion.phase == .animating || motion.isShifting || fade != nil || !contentRotation.isSettled(at: clock)
+        motion.phase == .animating || motion.isShifting || fade != nil || reorderStart != nil || !contentRotation.isSettled(at: clock)
     }
 
     private func tick(_ frame: DisplayFrame) -> Bool {
         frameObserver?(frame)
         clock += frame.delta
         motion.step(frame.delta)
+        if let reorderStart, reorderSpring.isSettled(at: clock - reorderStart) { finishReorder() }
         if var fade {
             let wasBeforeMidpoint = !fade.hasReachedMidpoint
             fade.step(frame.delta)

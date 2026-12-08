@@ -172,21 +172,22 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
             let burst = n % 9 == 0 ? 3 : 1
             for k in 0..<burst where out.count < count {
                 let index = out.count
-                let isVideo = index % 11 == 5
-                let isShot = !isVideo && index % 17 == 3
-                let portrait = index % 3 == 1
+                let isVideo = burst == 1 && index % 11 == 5
+                let isShot = burst == 1 && !isVideo && index % 17 == 3
+                let portrait = burst == 1 && index % 3 == 1
                 let (w, h): (Int, Int) = isShot ? (1179, 2556) : isVideo ? (1920, 1080) : portrait ? (3024, 4032) : (4032, 3024)
                 let shotDate = date.addingTimeInterval(-Double(k) * 4)
                 out.append(Photo(
                     id: "demo/\(index)",
                     date: shotDate,
                     modified: shotDate,
-                    pixelWidth: w,
-                    pixelHeight: h,
+                    pixelWidth: k == 2 ? w * 3 / 2 : w,
+                    pixelHeight: k == 2 ? h * 3 / 2 : h,
                     kind: isVideo ? .video : .image,
-                    duration: isVideo ? Double(6 + index % 50) : 0,
+                    duration: isVideo ? Double(6 + index % 115) : 0,
                     isScreenshot: isShot,
-                    isFavorite: index % 13 == 2
+                    isFavorite: index % 13 == 2,
+                    burstID: burst > 1 ? "demo-burst/\(n)" : nil
                 ))
             }
         }

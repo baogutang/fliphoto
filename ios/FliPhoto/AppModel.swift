@@ -21,7 +21,7 @@ final class AppModel {
     let sensory: Sensory
     let orientation: StageOrientationController
     let home = HomeWheelState()
-    let similar: VisionSimilarIndex
+    let similar: any SimilarIndexing
     var nightStage = false
     var deleteFailed = false
     private(set) var refreshingAccess = false
@@ -38,14 +38,14 @@ final class AppModel {
     init(options: LaunchOptions) {
         self.options = options
         let demo = options.isDemo || options.screen != nil
-        let store: AtelierStore = demo ? .inMemory() : .live()
+        let store: AtelierStore = demo || options.repeatCount > 1 ? .inMemory() : .live()
         self.store = store
         media = demo ? .demo(store: store, count: options.demoCount, repeatCount: options.repeatCount)
             : .make(options: options, store: store)
         let sensory = Sensory.live()
         self.sensory = sensory
         orientation = StageOrientationController(forced: options.orient.flatMap(StageOrientation.init(launchValue:)))
-        similar = VisionSimilarIndex(thumbnails: media.thumbnails)
+        similar = demo ? DemoSimilarIndex() : VisionSimilarIndex(thumbnails: media.thumbnails)
         _ = StageType.registerFonts()
 
         func settings() -> SensorySettings {
@@ -72,6 +72,24 @@ final class AppModel {
         orientation.start()
         media.library.refreshAccess()
         if media.library.access.canRead { await media.library.reload() }
+        if options.screen == "stats", options.bool("empty") != true { seedDemoCleaningHistory() }
+    }
+
+    private func seedDemoCleaningHistory() {
+        let calendar = PhotoCalendar.current
+        let byMonth = Dictionary(grouping: media.library.items) { CleaningMonth($0.date, calendar: calendar) }
+        let months = byMonth.keys.sorted {
+            $0.year == $1.year ? $0.month > $1.month : $0.year > $1.year
+        }
+        for (index, month) in months.prefix(6).enumerated() {
+            let items = byMonth[month, default: []]
+            let exampleCount = max(1, items.count * [1, 3, 8, 20][index % 4] / 4)
+            let examples = (0..<exampleCount).map { offset in
+                items[offset % items.count].withID("cleaned/\(month.key)/\(offset)")
+            }
+            store.recordCleaned(examples, byteSizes: Dictionary(uniqueKeysWithValues: examples.map { ($0.id, 4_000_000) }),
+                                countsBefore: [month: items.count + examples.count], calendar: calendar)
+        }
     }
 
     func refreshAccess() async {
@@ -123,11 +141,11 @@ final class AppModel {
         return state
     }
 
-    func commitDeletes(monthKey: String?, limitingTo ids: Set<String>? = nil) {
+    func commitDeletes(limitingTo ids: Set<String>? = nil) {
         guard !media.deleteQueue.isEmpty, !media.deleter.isCommitting else { return }
         Task {
             do {
-                if let result = try await media.deleter.commit(monthKey: monthKey, limitingTo: ids) {
+                if let result = try await media.deleter.commit(limitingTo: ids) {
                     Self.log.info("deleted \(result.count) items, \(result.bytes) bytes")
                 }
             } catch {

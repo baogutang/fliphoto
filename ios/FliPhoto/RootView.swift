@@ -38,7 +38,7 @@ struct RootView: View {
     }
 
     private var nightStage: Bool {
-        if let screen = model.options.screen { return screen == "wheel" || screen == "detail" }
+        if let screen = model.options.screen, ["wheel", "detail", "compare"].contains(screen) { return true }
         return model.media.library.access.canRead && model.nightStage
     }
 }

@@ -1,4 +1,5 @@
 import FPCore
+import FPMedia
 import Foundation
 
 /// What one photo wheel shows (Android `PhotoWheelRequest`).
@@ -9,8 +10,7 @@ public struct PhotoWheelRequest: Hashable, Sendable {
     public var startPhotoID: String?
     /// Text of the back pill, e.g. "2026" or "八月".
     public var scopeTitle: String
-    /// "2026-8" when the scope is one month: deletes committed from here are recorded for that
-    /// month (`AtelierStore.recordCleanedBytes(_:monthKey:)`). nil otherwise.
+    /// "2026-8" when the scope is one month. The cleanup record uses individual capture dates.
     public var monthKey: String?
 
     public init(items: [Photo], startPhotoID: String?, scopeTitle: String, monthKey: String? = nil) {
@@ -21,20 +21,41 @@ public struct PhotoWheelRequest: Hashable, Sendable {
     }
 }
 
-/// The photo wheel's sort toggle (top-right button). The selection stays on the same photo.
+/// The photo wheel's sort choices. Date breaks score and size ties, newest first.
 public enum PhotoWheelOrder: String, Sendable, Hashable, CaseIterable {
-    case newestFirst
+    case recommended, newestFirst, largestFirst
+    /// Retained for callers of the earlier date toggle.
     case oldestFirst
 
     public var toggled: PhotoWheelOrder { self == .newestFirst ? .oldestFirst : .newestFirst }
 
-    /// [items] in this order (stable for equal dates).
-    public func sorted(_ items: [Photo]) -> [Photo] {
-        items.enumerated().sorted { a, b in
-            if a.element.date != b.element.date {
-                return self == .newestFirst ? a.element.date > b.element.date : a.element.date < b.element.date
+    /// Each condition adds priority independently. Extra shots in a group take precedence.
+    public static func recommendationScore(for photo: Photo, byteSize: Int64?, group: SimilarGroup?) -> Int {
+        var score = 0
+        if let group, group.ids.count > 1, group.bestID != photo.id { score += 8 }
+        if CleanupCategory.screenshots.matches(photo) { score += 4 }
+        if CleanupCategory.longVideos.matches(photo) { score += 2 }
+        if CleanupCategory.largeFiles.matches(photo, byteSize: byteSize) { score += 1 }
+        return score
+    }
+
+    /// Stable for equal dates and equal priority. Unknown sizes come after known sizes.
+    public func sorted(_ items: [Photo], sizes: [String: Int64] = [:],
+                       groups: [String: SimilarGroup] = [:]) -> [Photo] {
+        items.enumerated().map { offset, photo in
+            let size = sizes[photo.id]
+            let rank: Int64 = switch self {
+            case .recommended: Int64(Self.recommendationScore(for: photo, byteSize: size, group: groups[photo.id]))
+            case .largestFirst: size ?? -1
+            case .newestFirst, .oldestFirst: 0
+            }
+            return (offset: offset, photo: photo, rank: rank)
+        }.sorted { a, b in
+            if a.rank != b.rank { return a.rank > b.rank }
+            if a.photo.date != b.photo.date {
+                return self == .oldestFirst ? a.photo.date < b.photo.date : a.photo.date > b.photo.date
             }
             return a.offset < b.offset
-        }.map(\.element)
+        }.map(\.photo)
     }
 }
