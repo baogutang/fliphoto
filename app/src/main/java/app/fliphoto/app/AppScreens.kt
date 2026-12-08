@@ -1,6 +1,6 @@
 package app.fliphoto.app
 
-import android.widget.Toast
+import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,6 +27,7 @@ import app.fliphoto.book.BookScreen
 import app.fliphoto.book.rememberBookState
 import app.fliphoto.cleanup.CleanupCategory
 import app.fliphoto.data.BookCollection
+import app.fliphoto.data.BookKind
 import app.fliphoto.data.Photo
 import app.fliphoto.detail.PhotoDetailScreen
 import app.fliphoto.home.HomeWheelScreen
@@ -45,6 +46,7 @@ import app.fliphoto.stats.TrashInfoPage
 import app.fliphoto.studio.YearbookStudioScreen
 import app.fliphoto.timeline.TimelineScreen
 import java.time.YearMonth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -204,6 +206,15 @@ internal fun wheelData(app: AppState, scope: WheelScope, formats: LocalizedForma
         return WheelData(all, null, context.getString(R.string.cleanup_all), CurtainText(context.getString(R.string.all_photos), false, count, SoftWhite))
     }
     val book: BookCollection = app.book(scope.bookId) ?: return null
+    // The shelf rebuilds in the background. Use live membership for books the user can edit.
+    val customIds = if (book.kind == BookKind.CUSTOM) {
+        app.store.customBooks.firstOrNull { it.id == book.id }?.photoIds.orEmpty().toHashSet()
+    } else emptySet()
+    fun currentMembers(photos: List<Photo>): List<Photo> = when (book.kind) {
+        BookKind.FAVORITES -> photos.filter { app.store.isFavorite(it.id) }
+        BookKind.CUSTOM -> photos.filter { it.id in customIds }
+        else -> photos
+    }
     if (scope.month != null) {
         val m = book.months.firstOrNull { it.month == scope.month && (scope.year == null || it.year == scope.year) }
             ?: return null
@@ -212,7 +223,7 @@ internal fun wheelData(app: AppState, scope: WheelScope, formats: LocalizedForma
         val start = scope.day?.let { d -> m.days[d]?.maxByOrNull { it.dateMillis }?.id }
         val line = if (scope.day != null) formats.monthDay(m.month, scope.day) else monthName
         return WheelData(
-            items = m.photos,
+            items = currentMembers(m.photos),
             startId = start,
             title = monthName,
             text = CurtainText(formats.digits(m.year), true, line, Stage.monthColor(m.month)),
@@ -220,7 +231,7 @@ internal fun wheelData(app: AppState, scope: WheelScope, formats: LocalizedForma
     }
     val year = book.year
     return WheelData(
-        items = book.photos,
+        items = currentMembers(book.photos),
         startId = null,
         title = book.title,
         text = if (year != null) {
@@ -241,7 +252,9 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
     val similar = app.similarCleanup
     val formats = rememberLocalizedFormats()
     val accessibleIds = app.library.accessibleIds
-    val data = remember(route.scope, items, shelf, catalog, similar, formats) {
+    val favorites = app.store.favoriteIds.toMap()
+    val customBooks = app.store.customBooks.toList()
+    val data = remember(route.scope, items, shelf, catalog, similar, formats, favorites, customBooks) {
         wheelData(app, route.scope, formats)?.let { data ->
             if (data.items === items) data else data.copy(items = data.items.filter { it.id in accessibleIds })
         }
@@ -260,10 +273,15 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
     var sessionReady by remember(route.scope) { mutableStateOf(false) }
     LaunchedEffect(route.scope) {
         val restored = app.deleteQueue.enterSession(route.scope.encode())
-        if (restored > 0) {
-            val message = app.context.resources.getQuantityString(R.plurals.cleanup_marks_restored, restored, restored)
-            Toast.makeText(app.context, message, Toast.LENGTH_SHORT).show()
+        val outOfScope = try {
+            app.restoreOutOfScopeMarks(route.scope, formats)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("WheelRoute", "Could not check pending media access on entry", e)
+            0
         }
+        app.showRestoredMarks(restored + outOfScope)
         sessionReady = true
     }
     Box(Modifier.fillMaxSize()) {
@@ -285,7 +303,7 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
                     deleteQueue = app.deleteQueue,
                     similar = app.similar,
                     onBack = { if (nav.top == route) nav.pop() },
-                    onCommitDeletes = { finished -> app.commitDeletes(route.scope, finished) },
+                    onCommitDeletes = { finished -> app.commitDeletes(route.scope, formats, finished) },
                     accessibleIds = accessibleIds,
                 )
             }

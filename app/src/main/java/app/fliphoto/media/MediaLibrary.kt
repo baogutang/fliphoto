@@ -49,6 +49,32 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
     val items: List<Photo> get() = snapshot.first
     internal val accessibleIds: Set<Long> get() = snapshot.second
 
+    /** Checks only queued IDs when permissions or the system library may have changed since reload. */
+    internal suspend fun readAccessibleIds(photos: List<Photo>): Set<Long> = withContext(Dispatchers.IO) {
+        val resolver = app.contentResolver
+        val column = MediaStore.MediaColumns._ID
+        val accessible = HashSet<Long>()
+        for ((video, items) in photos.groupBy { it.isVideo }) {
+            val collection = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val visible = HashSet<Long>()
+            try {
+                for (batch in items.chunked(500)) {
+                    val args = batch.map { it.id.toString() }.toTypedArray()
+                    val placeholders = List(args.size) { "?" }.joinToString()
+                    val cursor = checkNotNull(resolver.query(collection, arrayOf(column), "$column IN ($placeholders)", args, null))
+                    cursor.use {
+                        while (it.moveToNext()) visible.add(it.getLong(0))
+                    }
+                }
+                accessible.addAll(visible)
+            } catch (_: SecurityException) {
+                // Access can be revoked for one collection while the other remains readable.
+            }
+        }
+        accessible
+    }
+
     private fun publish(photos: List<Photo>) {
         if (photos != items) snapshot = photos to photos.mapTo(HashSet(photos.size)) { it.id }
     }

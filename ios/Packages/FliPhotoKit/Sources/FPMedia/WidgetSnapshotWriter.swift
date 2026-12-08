@@ -163,7 +163,7 @@ public struct WidgetSnapshotStore: Sendable {
     }
 }
 
-/// Serializes shared files and invalidates older writes as soon as a new sync is scheduled.
+/// Invalidates older writes as soon as a new sync is scheduled.
 public final class WidgetSnapshotPublication: Sendable {
     private let latest = LockedBox(0)
 
@@ -180,12 +180,18 @@ public final class WidgetSnapshotPublication: Sendable {
         fileprivate let publication: WidgetSnapshotPublication
         fileprivate let number: Int
 
-        fileprivate func perform(_ write: () throws -> Bool) rethrows -> Bool {
-            try publication.latest.withLock { latest in
-                guard latest == number, !Task.isCancelled else { return false }
-                return try write()
-            }
+        fileprivate var isCurrent: Bool {
+            publication.latest.withLock { $0 == number }
         }
+    }
+}
+
+/// Runs each filesystem operation to completion on a serial executor off the main actor.
+private actor WidgetSnapshotIO {
+    static let shared = WidgetSnapshotIO()
+
+    func perform<T: Sendable>(_ operation: @Sendable () throws -> T) rethrows -> T {
+        try operation()
     }
 }
 
@@ -213,37 +219,45 @@ public enum WidgetSnapshotGenerator {
         case .notDetermined, .denied, .restricted: .noAccess
         }
 
-        func publish(_ write: () throws -> Bool) rethrows -> Bool {
-            if let generation { return try generation.perform(write) }
-            return try write()
+        let io = WidgetSnapshotIO.shared
+        func publish(_ write: @Sendable () throws -> Bool) async rethrows -> Bool {
+            try await io.perform {
+                guard !Task.isCancelled, generation?.isCurrent != false else { return false }
+                return try write()
+            }
         }
-        var previous = store.loadManifest()
+        guard !Task.isCancelled, generation?.isCurrent != false else { return false }
+        var previous = await io.perform { store.loadManifest() }
         var cleared = false
-        var shouldClear = clearOnly || !access.canRead || (access == .limited && previous?.access == .authorized)
-        #if canImport(UIKit) && canImport(Photos)
-        if access == .limited, let previous, !shouldClear {
-            let ids = Set(previous.days.flatMap { $0.items.map(\.assetID) })
-            shouldClear = WidgetPhotoKitFallback.accessibleIDs(Array(ids)) != ids
-        }
-        #endif
-        if shouldClear {
+        if clearOnly || access != .full {
+            let days: [WidgetMemoryDay]
+            if access == .limited, let previous, previous.isDemo == isDemo {
+                let ids = Set(previous.days.flatMap { $0.items.map(\.assetID) })
+                let visible = limitedIDs(ids, photos: photos, isDemo: isDemo)
+                days = previous.days.map { day in
+                    let items = day.items.filter { visible.contains($0.assetID) }
+                    return WidgetMemoryDay(date: day.date, kind: items.isEmpty ? .empty : day.kind, items: items)
+                }
+            } else {
+                days = []
+            }
             let manifest = WidgetMemoryManifest(
                 generatedAt: now,
                 access: accessState,
                 isDemo: isDemo,
-                days: []
+                days: days
             )
             do {
-                cleared = try publish {
+                cleared = try await publish {
                     let changed = store.loadManifest()?.hasSameContent(as: manifest) != true
                     if changed { try store.writeManifest(manifest) }
                     store.pruneUnusedImages(keeping: [])
                     return changed
                 }
                 if clearOnly || !access.canRead { return cleared }
-                previous = store.loadManifest()
+                previous = manifest
             } catch {
-                log.error("failed to write no-access widget manifest: \(String(describing: error), privacy: .public)")
+                log.error("failed to restrict widget manifest: \(String(describing: error), privacy: .public)")
                 return false
             }
         }
@@ -263,12 +277,10 @@ public enum WidgetSnapshotGenerator {
                 uniquePhotos[candidate.photo.id] = candidate.photo
             }
         }
-        #if canImport(UIKit) && canImport(Photos)
         if access == .limited {
-            let visible = WidgetPhotoKitFallback.accessibleIDs(Array(uniquePhotos.keys))
+            let visible = limitedIDs(Set(uniquePhotos.keys), photos: photos, isDemo: isDemo)
             uniquePhotos = uniquePhotos.filter { visible.contains($0.key) }
         }
-        #endif
 
         var availableFiles: [String: String] = [:]
         let targetSize = CGSize(
@@ -277,9 +289,9 @@ public enum WidgetSnapshotGenerator {
         )
 
         for (id, photo) in uniquePhotos {
-            if Task.isCancelled { return false }
+            if Task.isCancelled || generation?.isCurrent == false { return cleared }
             let fileName = WidgetSnapshotStore.imageFileName(for: photo)
-            if store.imageExists(fileName) {
+            if await io.perform({ store.imageExists(fileName) }) {
                 availableFiles[id] = fileName
                 continue
             }
@@ -288,7 +300,7 @@ public enum WidgetSnapshotGenerator {
                 continue
             }
             do {
-                guard try publish({
+                guard try await publish({
                     try store.writeImage(jpeg, fileName: fileName)
                     return true
                 }) else { return cleared }
@@ -326,15 +338,16 @@ public enum WidgetSnapshotGenerator {
             days: manifestDays
         )
 
+        let referencedFiles = activeFiles
         if let previous, previous.hasSameContent(as: manifest),
-           activeFiles.allSatisfy({ store.imageExists($0) }) {
+           await io.perform({ referencedFiles.allSatisfy { store.imageExists($0) } }) {
             return cleared
         }
 
         do {
-            let written = try publish {
+            let written = try await publish {
                 try store.writeManifest(manifest)
-                store.pruneUnusedImages(keeping: activeFiles)
+                store.pruneUnusedImages(keeping: referencedFiles)
                 return true
             }
             return written || cleared
@@ -342,6 +355,13 @@ public enum WidgetSnapshotGenerator {
             log.error("failed to write widget manifest: \(String(describing: error), privacy: .public)")
             return cleared
         }
+    }
+
+    private static func limitedIDs(_ ids: Set<String>, photos: [Photo], isDemo: Bool) -> Set<String> {
+        #if canImport(UIKit) && canImport(Photos)
+        if !isDemo { return WidgetPhotoKitFallback.accessibleIDs(Array(ids)) }
+        #endif
+        return ids.intersection(photos.map(\.id))
     }
 
     private static func fetchImageOffMain(

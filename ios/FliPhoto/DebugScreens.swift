@@ -66,13 +66,18 @@ private struct ComparisonDebugScreen: View {
                 if showingComparison {
                     PhotoCompareScreen(first: pair[0], second: pair[1], group: group, media: model.media,
                                        onBack: { showingComparison = false }) { kept in
-                        if let other = pair.first(where: { $0.id != kept.id }) { model.media.deleteQueue.mark(other) }
+                        // Same rule as the wheel: keeping one side queues the other, and only the other.
+                        guard let other = pair.first(where: { $0.id != kept.id }) else { return }
+                        model.media.deleteQueue.unmark(kept.id)
+                        if !model.media.deleteQueue.contains(other.id) { model.media.deleteQueue.mark(other) }
                     }
                 } else {
-                    PhotoWheelScreen(request: .init(items: pair, startPhotoID: nil, scopeTitle: String(localized: "对比相似照片")),
+                    let request = PhotoWheelRequest(items: pair, startPhotoID: nil,
+                                                    scopeTitle: String(localized: "对比相似照片"))
+                    PhotoWheelScreen(request: request,
                                      store: model.store, media: model.media, sensory: model.sensory, similar: model.similar,
                                      onBack: { showingComparison = model.media.deleteQueue.isEmpty },
-                                     onCommitDeletes: { model.commitDeletes() })
+                                     onCommitDeletes: { model.commitDeletes(in: .photoWheel(request, nil)) })
                 }
             } else {
                 Text("没有可对比的照片")
@@ -87,8 +92,11 @@ private struct ComparisonDebugScreen: View {
             let wanted = model.options["start"]
             guard !Task.isCancelled,
                   let chosen = groups.first(where: { wanted.map($0.ids.contains) == true }) ?? groups.first else { return }
-            let ids = chosen.ids.sorted { ($0 == wanted ? 0 : ($0 == chosen.bestID ? 1 : 2)) <
-                ($1 == wanted ? 0 : ($1 == chosen.bestID ? 1 : 2)) }
+            let ids = chosen.ids.sorted { a, b in
+                let rankA: Int = a == wanted ? 0 : (a == chosen.bestID ? 1 : 2)
+                let rankB: Int = b == wanted ? 0 : (b == chosen.bestID ? 1 : 2)
+                return rankA < rankB
+            }
             pair = ids.prefix(2).compactMap { model.media.library.photo(id: $0) }
             group = chosen
         }

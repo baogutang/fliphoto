@@ -91,7 +91,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         insert(home)
         mount(home)
         if let initialRoute {
-            model.enterDeleteSession(initialRoute.deleteSession)
+            model.enterDeleteSession(for: initialRoute)
             let entry = RouteEntry(initialRoute)
             stack.append(entry)
             home.surface.isHidden = true
@@ -225,7 +225,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
 
     func push(_ route: Route, from entry: RouteEntry, position: WheelItemPose?) {
         guard motion == nil, stack.last === entry else { return }
-        model.enterDeleteSession(route.deleteSession)
+        model.enterDeleteSession(for: route)
         cancelAutoOpen()
         if let id = entry.route.bookID { model.bookState(for: id).prepareForNavigation() }
         if case .home = entry.route, position == nil { model.home.stopScrolling() }

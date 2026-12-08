@@ -446,11 +446,13 @@ fun PhotoWheelScreen(
                         else -> null
                     },
                     onMark = { remove, keep ->
-                        if (comparison != null && isAccessible(remove.id)) {
+                        if (comparison != null && isAccessible(remove.id) &&
+                            (remove.id !in deleteQueue.pendingIds || keep.id in deleteQueue.pendingIds)
+                        ) {
                             editKeepingSelection(animate = true, preferred = keep.id) {
                                 deleteQueue.unmark(keep.id)
                                 model.unhide(keep.id)
-                                stage.markFromComparison(remove)
+                                if (remove.id !in deleteQueue.pendingIds) stage.markFromComparison(remove)
                             }
                         }
                     },

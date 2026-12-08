@@ -221,23 +221,32 @@ final class AppModel {
         return state
     }
 
-    func enterDeleteSession(_ session: DeleteSession?) {
-        guard let session, session != media.deleteQueue.session else { return }
+    func enterDeleteSession(for route: Route) {
+        guard let session = route.deleteSession else { return }
+        let restored = media.deleteQueue.enter(session)
+        let outOfScope = media.deleteQueue.isEmpty ? 0
+            : media.deleter.restoreOutOfScopeMarks(route.deleteScopeIDs(in: self))
+        showRestoredMarks(restored + outOfScope)
+    }
+
+    private func showRestoredMarks(_ count: Int) {
+        guard count > 0 else { return }
         restoredPendingNotice?.cancel()
-        restoredPendingCount = media.deleteQueue.enter(session)
-        guard restoredPendingCount > 0 else { return }
+        restoredPendingCount += count
         restoredPendingNotice = Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { self?.restoredPendingCount = 0 }
         }
     }
 
-    func commitDeletes(limitingTo ids: Set<String>? = nil, session: DeleteSession = .standalone) {
-        guard media.deleteQueue.session == session,
+    func commitDeletes(in route: Route) {
+        guard let session = route.deleteSession, media.deleteQueue.session == session,
               !media.deleteQueue.isEmpty, !media.deleter.isCommitting else { return }
         Task {
             do {
-                if let result = try await media.deleter.commit(limitingTo: ids, session: session) {
+                if let result = try await media.deleter.commit(
+                    session: session, scopeIDs: { route.deleteScopeIDs(in: self) }, onRestored: showRestoredMarks
+                ) {
                     Self.log.info("deleted \(result.count) items, \(result.bytes) bytes")
                 }
             } catch {

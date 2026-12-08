@@ -643,6 +643,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         let other = kept.id == pair.first.id ? pair.second : pair.first
         guard let photo = media.library.photo(id: other.id),
               media.library.photo(id: kept.id) != nil else { closeComparison(); return }
+        media.deleteQueue.unmark(kept.id)
+        guard !media.deleteQueue.contains(photo.id) else { return }
         media.deleteQueue.mark(photo)
         sensory.sound.playDelete()
         sensory.haptics.bookThud(heavy: true)

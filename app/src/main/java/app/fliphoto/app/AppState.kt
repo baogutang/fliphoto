@@ -9,11 +9,13 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.Display
+import android.widget.Toast
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import app.fliphoto.R
 import app.fliphoto.book.BookState
 import app.fliphoto.cleanup.CleanupCatalog
 import app.fliphoto.cleanup.SimilarSelection
@@ -29,6 +31,7 @@ import app.fliphoto.home.HomeWheelState
 import app.fliphoto.sensory.BookSoundEngine
 import app.fliphoto.sensory.HapticEngine
 import app.fliphoto.stage.StageOrientation
+import app.fliphoto.stage.LocalizedFormats
 import app.fliphoto.wheel.WheelItemPose
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -131,8 +134,29 @@ class AppState(
     fun bookIndex(id: String): Int = shelf?.indexOfFirst { it.id == id } ?: -1
 
     /** The wheel's queue goes to the system confirmation (it raises its own dialog). */
-    fun commitDeletes(scope: WheelScope, onFinished: () -> Unit) {
-        committer?.commit(scope.encode(), onFinished)
+    internal fun commitDeletes(scope: WheelScope, formats: LocalizedFormats, onFinished: () -> Unit) {
+        committer?.commit(scope.encode(), beforeBatch = {
+            showRestoredMarks(restoreOutOfScopeMarks(scope, formats))
+        }, onFinished = onFinished)
+    }
+
+    internal suspend fun restoreOutOfScopeMarks(scope: WheelScope, formats: LocalizedFormats): Int {
+        val key = scope.encode()
+        val marked = deleteQueue.pendingFor(key)
+        if (marked.isEmpty()) return 0
+        val checked = marked.mapTo(HashSet(), Photo::id)
+        val currentlyAccessible = if (hasMediaAccess(context)) library.readAccessibleIds(marked) else emptySet()
+        val ids = wheelData(this, scope, formats)?.items.orEmpty().mapTo(HashSet(), Photo::id)
+        val accessible = deleteQueue.pendingFor(key).mapNotNullTo(HashSet()) { photo ->
+            photo.id.takeIf { it in library.accessibleIds && (it !in checked || it in currentlyAccessible) }
+        }
+        return deleteQueue.retainInScope(key, ids, accessible)
+    }
+
+    internal fun showRestoredMarks(count: Int) {
+        if (count == 0) return
+        val message = context.resources.getQuantityString(R.plurals.cleanup_marks_restored, count, count)
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
     /** Delete from the timeline detail: this one photo, straight to the system confirmation. */

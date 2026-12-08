@@ -222,11 +222,7 @@ internal fun PhotoCompareScreen(
     BackHandler(enabled = active, onBack = onBack)
     fun keep(photo: Photo) {
         val other = if (photo.id == pair.first.id) pair.second else pair.first
-        if (pendingId == other.id) {
-            onUndo(other.id)
-        } else {
-            onMark(other, photo)
-        }
+        onMark(other, photo)
     }
     val orientation = LocalStageOrientation.current
     val scope = rememberCoroutineScope()

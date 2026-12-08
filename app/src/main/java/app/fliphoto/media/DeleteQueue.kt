@@ -13,6 +13,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +22,9 @@ import app.fliphoto.R
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.data.Photo
 import app.fliphoto.stats.CleanedItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 /** What a confirmed commit achieved. */
 data class DeleteResult(val count: Int, val bytes: Long)
@@ -55,6 +59,14 @@ class DeleteQueue {
     }
 
     internal fun pendingFor(key: String?): List<Photo> = session.pendingFor(key)
+
+    internal fun retainInScope(key: String, scopeIds: Set<Long>, accessibleIds: Set<Long>): Int {
+        if (session.key != key || list.isEmpty()) return 0
+        val next = session.retainInScope(scopeIds, accessibleIds, Photo::id)
+        val restored = list.size - next.items.size
+        if (restored > 0) set(next.items)
+        return restored
+    }
 
     internal fun retainAccessible(ids: Set<Long>) {
         if (list.any { it.id !in ids }) set(list.filter { it.id in ids })
@@ -126,6 +138,7 @@ private inline fun DeleteQueue.settleDeletion(
 @Stable
 class DeleteCommitter internal constructor(
     private val context: Context,
+    private val scope: CoroutineScope,
     private val queue: DeleteQueue,
     private val launch: (IntentSenderRequest) -> Unit,
     private val readInFlight: () -> LongArray,
@@ -134,14 +147,39 @@ class DeleteCommitter internal constructor(
 ) {
     private var remaining = emptyList<Photo>()
     private var sessionKey: String? = null
+    private var beforeBatch: (suspend () -> Unit)? = null
+    private var preparing = false
     private var onFinished: () -> Unit = {}
 
-    fun commit(session: String? = null, onFinished: () -> Unit = {}) {
-        if (readInFlight().isNotEmpty()) return
+    fun commit(session: String? = null, beforeBatch: (suspend () -> Unit)? = null, onFinished: () -> Unit = {}) {
+        if (preparing || readInFlight().isNotEmpty()) return
         sessionKey = session
         remaining = queue.pendingFor(session)
+        this.beforeBatch = beforeBatch
         this.onFinished = onFinished
-        launchNext()
+        prepareNext()
+    }
+
+    private fun prepareNext() {
+        val prepare = beforeBatch
+        if (prepare == null || remaining.isEmpty()) {
+            launchNext()
+            return
+        }
+        preparing = true
+        scope.launch {
+            try {
+                prepare()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(R.string.cleanup_trash_access_failed, e)
+                return@launch
+            } finally {
+                preparing = false
+            }
+            launchNext()
+        }
     }
 
     private fun launchNext() {
@@ -187,13 +225,14 @@ class DeleteCommitter internal constructor(
             resultCode != Activity.RESULT_OK -> finish()
             else -> {
                 settle(List(saved.size / 3) { i -> CleanedItem(saved[i * 3], saved[i * 3 + 1], saved[i * 3 + 2]) })
-                launchNext()
+                prepareNext()
             }
         }
     }
 
     private fun finish() {
         remaining = emptyList()
+        beforeBatch = null
         val callback = onFinished
         onFinished = {}
         callback()
@@ -203,6 +242,7 @@ class DeleteCommitter internal constructor(
         if (error != null) Log.w("DeleteCommitter", "Trash confirmation failed", error)
         writeInFlight(LongArray(0))
         remaining = emptyList()
+        beforeBatch = null
         onFinished = {}
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
@@ -217,6 +257,7 @@ fun rememberDeleteCommitter(
     onResult: (DeleteResult) -> Unit = {},
 ): DeleteCommitter {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var inFlight by rememberSaveable { mutableStateOf(LongArray(0)) }
     val currentOnResult by rememberUpdatedState(onResult)
     val holder = remember { arrayOfNulls<DeleteCommitter>(1) }
@@ -229,6 +270,7 @@ fun rememberDeleteCommitter(
     return remember(queue, library, store) {
         DeleteCommitter(
             context = context,
+            scope = scope,
             queue = queue,
             launch = { launcher.launch(it) },
             readInFlight = { inFlight },

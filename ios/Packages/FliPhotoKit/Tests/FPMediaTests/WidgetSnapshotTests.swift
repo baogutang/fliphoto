@@ -92,6 +92,22 @@ struct WidgetSnapshotTests {
         )
         #expect(changedSecond == false)
 
+        // Keep one previously published photo when access narrows and remove the other JPEGs.
+        let publishedItems = manifest.days.flatMap(\.items)
+        let kept = try #require(publishedItems.first)
+        let revokedItems = publishedItems.filter { $0.assetID != kept.assetID }
+        #expect(!revokedItems.isEmpty)
+        let limited = await WidgetSnapshotGenerator.writeSnapshot(
+            photos: photos.filter { $0.id == kept.assetID }, access: .limited, isDemo: true, source: demo,
+            store: store, now: now, calendar: utc, generation: publication.next(), clearOnly: true
+        )
+        #expect(limited)
+        let limitedManifest = try #require(store.loadManifest())
+        #expect(limitedManifest.access == .limited)
+        #expect(Set(limitedManifest.days.flatMap(\.items).map(\.assetID)) == [kept.assetID])
+        #expect(store.imageExists(kept.imageFileName))
+        #expect(revokedItems.allSatisfy { !store.imageExists($0.imageFileName) })
+
         // Revoking access writes `.noAccess` manifest and cleans up cached JPEGs.
         let stale = publication.next()
         let changedRevoked = await WidgetSnapshotGenerator.writeSnapshot(

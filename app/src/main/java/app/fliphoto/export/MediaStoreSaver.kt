@@ -93,7 +93,7 @@ object MediaStoreSaver {
                 null,
             )
             check(updated == 1) { "MediaStore did not publish the new item" }
-            jobContext.ensureActive()
+            // A successful update commits the export even if the screen's job was cancelled during it.
             published = true
             return uri
         } catch (e: CancellationException) {

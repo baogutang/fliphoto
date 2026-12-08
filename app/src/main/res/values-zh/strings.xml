@@ -44,7 +44,7 @@
     <string name="cleanup_trash_access_failed">无法访问选中的照片，已保留待删标记。</string>
     <string name="cleanup_trash_launch_failed">无法打开系统确认框，已保留待删标记。</string>
     <plurals name="cleanup_marks_restored">
-        <item quantity="other">上次取消的 %d 张已放回</item>
+        <item quantity="other">已放回 %d 张</item>
     </plurals>
     <string name="cleanup_trash_title">回收站</string>
     <string name="cleanup_trash_link">了解如何恢复照片</string>
