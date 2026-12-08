@@ -185,15 +185,7 @@ public enum MemoryWidgetSelector {
             return MemoryDaySelection(targetDate: targetDay, kind: .empty, items: [])
         }
 
-        let years = groups.keys.sorted(by: >)
-        let rotationSeed: Int = switch kind {
-        case .onThisDay:
-            targetDay.year + targetDay.month * 31 + targetDay.day
-        case .monthFallback, .empty:
-            targetDay.epochDay
-        }
-        let offset = positiveMod(rotationSeed, years.count)
-        let rotatedYears = Array(years[offset...] + years[..<offset])
+        let rotatedYears = orderedYears(Array(groups.keys), for: targetDay, kind: kind)
 
         var chosen: [MemoryCandidate] = []
         chosen.reserveCapacity(min(limit, rotatedYears.count))
@@ -234,6 +226,15 @@ public enum MemoryWidgetSelector {
         }
     }
 
+    package static func orderedYears(_ years: [Int], for targetDay: MemoryCalendarDate,
+                                     kind: MemorySelectionKind) -> [Int] {
+        guard !years.isEmpty else { return [] }
+        let sorted = years.sorted(by: >)
+        let seed = kind == .onThisDay ? targetDay.year + targetDay.month * 31 + targetDay.day : targetDay.epochDay
+        let offset = positiveMod(seed, sorted.count)
+        return Array(sorted[offset...] + sorted[..<offset])
+    }
+
     private static func positiveMod(_ value: Int, _ modulus: Int) -> Int {
         guard modulus > 0 else { return 0 }
         let r = value % modulus
@@ -241,7 +242,7 @@ public enum MemoryWidgetSelector {
     }
 
     /// Deterministic SplitMix64 hash so picking within a year is stable all day and order-independent.
-    private static func stablePickIndex(epochDay: Int, salt: Int, count: Int) -> Int {
+    package static func stablePickIndex(epochDay: Int, salt: Int, count: Int) -> Int {
         guard count > 1 else { return 0 }
         var z = UInt64(bitPattern: Int64(epochDay)) &* 0x9E37_79B9_7F4A_7C15
         z ^= UInt64(bitPattern: Int64(salt)) &* 0xBF58_476D_1CE4_E5B9

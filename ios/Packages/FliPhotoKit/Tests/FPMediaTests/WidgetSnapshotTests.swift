@@ -40,6 +40,7 @@ struct WidgetSnapshotTests {
         let now = utc.date(year: 2026, month: 12, day: 8, hour: 12)!
         let demo = DemoSource(count: 180, now: now, calendar: utc)
         let photos = await demo.loadAll()
+        let publication = WidgetSnapshotPublication()
 
         let changedFirst = await WidgetSnapshotGenerator.writeSnapshot(
             photos: photos,
@@ -48,7 +49,8 @@ struct WidgetSnapshotTests {
             source: demo,
             store: store,
             now: now,
-            calendar: utc
+            calendar: utc,
+            generation: publication.next()
         )
         #expect(changedFirst == true)
 
@@ -72,6 +74,10 @@ struct WidgetSnapshotTests {
                 #expect(decoded != nil)
             }
         }
+        try store.writeImage(Data(), fileName: "orphan.jpg")
+        store.pruneUnusedImages(keeping: [])
+        #expect(!store.imageExists("orphan.jpg"))
+        #expect(manifest.days.flatMap(\.items).allSatisfy { store.imageExists($0.imageFileName) })
 
         // Second sync with identical inputs produces no redundant reload.
         let changedSecond = await WidgetSnapshotGenerator.writeSnapshot(
@@ -81,11 +87,13 @@ struct WidgetSnapshotTests {
             source: demo,
             store: store,
             now: now,
-            calendar: utc
+            calendar: utc,
+            generation: publication.next()
         )
         #expect(changedSecond == false)
 
         // Revoking access writes `.noAccess` manifest and cleans up cached JPEGs.
+        let stale = publication.next()
         let changedRevoked = await WidgetSnapshotGenerator.writeSnapshot(
             photos: [],
             access: .denied,
@@ -93,7 +101,8 @@ struct WidgetSnapshotTests {
             source: demo,
             store: store,
             now: now,
-            calendar: utc
+            calendar: utc,
+            generation: publication.next()
         )
         #expect(changedRevoked == true)
         let revokedManifest = try #require(store.loadManifest())
@@ -101,5 +110,13 @@ struct WidgetSnapshotTests {
         #expect(revokedManifest.days.isEmpty)
         let leftover = (try? FileManager.default.contentsOfDirectory(atPath: store.imagesDirectoryURL.path)) ?? []
         #expect(leftover.isEmpty)
+
+        let changedStale = await WidgetSnapshotGenerator.writeSnapshot(
+            photos: photos, access: .full, isDemo: true, source: demo, store: store,
+            now: now, calendar: utc, generation: stale
+        )
+        #expect(!changedStale)
+        #expect(store.loadManifest()?.access == .noAccess)
+        #expect((try FileManager.default.contentsOfDirectory(atPath: store.imagesDirectoryURL.path)).isEmpty)
     }
 }

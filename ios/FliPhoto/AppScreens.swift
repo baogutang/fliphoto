@@ -1,5 +1,6 @@
 import FPBook
 import FPCore
+import FPMedia
 import FPPages
 import FPPhysics
 import FPPhotoWheel
@@ -30,6 +31,15 @@ enum Route {
         if case .book(let id) = self { return id }
         return nil
     }
+
+    var deleteSession: DeleteSession? {
+        switch self {
+        case .photoWheel(let request, _): request.deleteSession
+        case .detail: .timelineDetail
+        default: nil
+        }
+    }
+
     @MainActor func isAvailable(in model: AppModel) -> Bool {
         switch self {
         case .book(let id), .coverPicker(let id):
@@ -93,11 +103,11 @@ struct AppScreen: View {
                 BookScreen(book: book, bookIndexHint: index, store: model.store, thumbnails: model.media.thumbnails,
                            sensory: model.sensory, state: model.bookState(for: id), onBack: back,
                            onOpenDay: { month, day, _ in
-                               openMonth(month, day: day)
+                               openMonth(month, day: day, session: .bookMonth(bookID: id, month: month.monthKey, day: day))
                            },
                            onOpenAllPhotos: { openBookPhotos(book) },
                            onCleanMonth: { month in
-                               if let month { openMonth(month) }
+                               if let month { openMonth(month, session: .bookMonth(bookID: id, month: month.monthKey, day: nil)) }
                                else { openBookPhotos(book) }
                            },
                            onSpreadPlaced: { rect in if let entry { host?.spreadPlaced(rect, for: entry) } },
@@ -107,7 +117,7 @@ struct AppScreen: View {
         case .photoWheel(let request, _):
             PhotoWheelScreen(request: request, store: model.store, media: model.media, sensory: model.sensory,
                              similar: model.similar, onBack: back,
-                             onCommitDeletes: { model.commitDeletes() },
+                             onCommitDeletes: { model.commitDeletes(session: request.deleteSession) },
                              navigation: wheelNavigation)
         case .timeline:
             TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails, onBack: back,
@@ -116,12 +126,15 @@ struct AppScreen: View {
             if let photo = model.media.library.photo(id: id) {
                 PhotoDetailScreen(photo: photo, store: model.store, media: model.media, sensory: model.sensory,
                                   isMarkedForDelete: model.media.deleteQueue.contains(id),
-                                  onDismiss: back, onKeep: back,
+                                  onDismiss: back, onKeep: {
+                                      model.media.deleteQueue.unmark(id)
+                                      back()
+                                  },
                                   onDelete: {
                                       if model.media.deleteQueue.contains(id) { model.media.deleteQueue.unmark(id) }
                                       else {
                                           model.media.deleteQueue.mark(photo)
-                                          model.commitDeletes(limitingTo: [id])
+                                          model.commitDeletes(limitingTo: [id], session: .timelineDetail)
                                       }
                                   }, commitsDeletion: true)
             } else { unavailable }
@@ -132,12 +145,13 @@ struct AppScreen: View {
                            onOpenRecentlyDeleted: { push(.recentlyDeleted) })
         case .cleanup:
             CleanupCategoryScreen(media: model.media, similar: model.similar, onBack: back) { category, photos in
-                openWheel(photos, title: CleanupCategoryScreen.title(for: category))
+                openWheel(photos, title: CleanupCategoryScreen.title(for: category), session: .cleanupCategory(category))
             }
         case .cleanupStats:
             CleanupStatsScreen(store: model.store, photos: model.media.library.items, onBack: back,
                                onStart: { push(.cleanup) }) { month, photos in
-                openMonth(BookShelf.monthSpread(year: month.year, month: month.month, photos: photos))
+                let spread = BookShelf.monthSpread(year: month.year, month: month.month, photos: photos)
+                openMonth(spread, session: .cleanupStats(month: spread.monthKey))
             }
         case .recentlyDeleted:
             RecentlyDeletedScreen(onBack: back)
@@ -163,22 +177,22 @@ struct AppScreen: View {
     }
 
     private func openWheel(_ photos: [Photo], start: String? = nil, title: String,
-                           monthKey: String? = nil, curtain: CurtainCopy? = nil) {
+                           monthKey: String? = nil, curtain: CurtainCopy? = nil, session: DeleteSession) {
         push(.photoWheel(PhotoWheelRequest(items: photos, startPhotoID: start, scopeTitle: title,
-                                           monthKey: monthKey), curtain))
+                                           monthKey: monthKey, deleteSession: session), curtain))
     }
 
     private func openBookPhotos(_ book: BookCollection) {
         let title = book.coverTitle()
         let curtain = CurtainCopy(headline: book.year.map(String.init) ?? title,
                                   subhead: String(localized: "全部照片"), color: Stage.night.inkSoft)
-        openWheel(book.photos, title: title, curtain: curtain)
+        openWheel(book.photos, title: title, curtain: curtain, session: .book(book.id))
     }
 
-    private func openMonth(_ month: MonthSpread, day: Int? = nil) {
+    private func openMonth(_ month: MonthSpread, day: Int? = nil, session: DeleteSession) {
         let text = day.map { CalendarText.monthDay(month: month.month, day: $0) } ?? month.title
         let first = day.flatMap { month.photos(on: $0).max(by: { $0.date < $1.date })?.id }
         let curtain = CurtainCopy(headline: String(month.year), subhead: text, color: Stage.monthColor(month.month))
-        openWheel(month.photos, start: first, title: month.title, monthKey: month.monthKey, curtain: curtain)
+        openWheel(month.photos, start: first, title: month.title, monthKey: month.monthKey, curtain: curtain, session: session)
     }
 }

@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "上次取消的 %lld 张已放回": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "%lld items from the cancelled deletion were put back." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "上次取消的 %lld 张已放回" } }
+      }
+    },
     "对比相似照片" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -148,6 +148,57 @@ struct MediaLibraryTests {
         #expect(library.items.count == 29)
         #expect(await base.loadAll().count == 10)
     }
+
+    @Test func staleReloadDoesNotOverwriteANewerNotification() async {
+        let read = SuspendedCall<[Photo]>()
+        let source = ControlledSource(read: { await read.wait() })
+        let library = MediaLibrary(source: source)
+        let reload = Task { await library.reload() }
+        await read.waitUntilStarted()
+
+        let old = p("deleted")
+        let new = p("inserted")
+        library.apply(MediaLibraryChange(items: [new], removed: [old.id], inserted: [new.id]))
+        await read.resume(returning: [old])
+        await reload.value
+
+        #expect(library.items == [new])
+        #expect(library.lastChange?.inserted == [new.id])
+        #expect(!library.isLoading)
+    }
+
+    @Test(arguments: [false, true])
+    func lateDeleteCompletionDoesNotHideARestoredPhoto(restoredBeforeCompletion: Bool) async throws {
+        let deletion = SuspendedCall<Bool>()
+        let photo = p("restored")
+        let source = ControlledSource(read: { [photo] }, delete: { _ in await deletion.wait() })
+        let media = MediaServices(source: source, store: .inMemory())
+        await media.library.reload()
+        media.deleteQueue.mark(photo)
+        let commit = Task { try await media.deleter.commit() }
+        await deletion.waitUntilStarted()
+
+        media.library.apply(MediaLibraryChange(items: [], removed: [photo.id]))
+        let restoration = MediaLibraryChange(items: [photo], inserted: [photo.id])
+        if restoredBeforeCompletion { media.library.apply(restoration) }
+        await deletion.resume(returning: true)
+        #expect(try await commit.value?.count == 1)
+        if !restoredBeforeCompletion { media.library.apply(restoration) }
+
+        #expect(media.library.items == [photo])
+        #expect(media.deleteQueue.isEmpty)
+    }
+
+    @Test func insertionClearsALocalDeletionFilter() {
+        let photo = p("restored")
+        let library = MediaLibrary(source: SilentSource())
+        library.apply(MediaLibraryChange(items: [photo], inserted: [photo.id]))
+        library.removeLocally([photo.id])
+        #expect(library.items.isEmpty)
+
+        library.apply(MediaLibraryChange(items: [photo], inserted: [photo.id]))
+        #expect(library.items == [photo])
+    }
 }
 
 @MainActor
@@ -297,6 +348,52 @@ struct DeleteTests {
         #expect(media.deleteQueue.undoLast() == photo)
     }
 
+    @Test func cancelledMarksStayInTheSameSessionAndAreRestoredOnSwitch() async throws {
+        let timelinePhoto = p("timeline")
+        let wheelPhoto = p("wheel")
+        let source = ControlledSource(read: { [timelinePhoto, wheelPhoto] }, delete: { $0 == [wheelPhoto.id] })
+        let media = MediaServices(source: source, store: .inMemory())
+        await media.library.reload()
+        let queue = media.deleteQueue
+
+        #expect(queue.enter(.timelineDetail) == 0)
+        queue.mark(timelinePhoto)
+        #expect(try await media.deleter.commit(session: .timelineDetail) == nil)
+        #expect(queue.enter(.timelineDetail) == 0)
+        #expect(queue.pendingIDs == [timelinePhoto.id])
+
+        let wheelSession = DeleteSession.cleanupCategory(.all)
+        #expect(queue.enter(wheelSession) == 1)
+        #expect(queue.isEmpty)
+        queue.mark(wheelPhoto)
+        #expect(try await media.deleter.commit(session: .timelineDetail) == nil)
+        #expect(try await media.deleter.commit(session: wheelSession)?.count == 1)
+        #expect(media.library.items == [timelinePhoto])
+    }
+
+    @Test func undoDuringSizingKeepsThePhotoOutOfTheSystemRequest() async throws {
+        let size = SuspendedCall<Int64?>()
+        let undone = p("undone")
+        let keptPending = p("pending")
+        let source = ControlledSource(
+            read: { [undone, keptPending] },
+            size: { $0 == undone.id ? await size.wait() : 200 },
+            delete: { $0 == [keptPending.id] }
+        )
+        let media = MediaServices(source: source, store: .inMemory())
+        await media.library.reload()
+        media.deleteQueue.mark(undone)
+        media.deleteQueue.mark(keptPending)
+        await size.waitUntilStarted()
+
+        let commit = Task { try await media.deleter.commit() }
+        while !media.deleter.isCommitting { await Task.yield() }
+        media.deleteQueue.unmark(undone.id)
+        await size.resume(returning: 100)
+
+        #expect(try await commit.value == DeleteResult(count: 1, bytes: 200))
+        #expect(media.library.items == [undone])
+    }
 }
 
 @Suite("Similar clustering")
@@ -350,7 +447,7 @@ struct SimilarTests {
 }
 
 /// A source that never answers (cancellation tests).
-final class SilentSource: MediaSource, @unchecked Sendable {
+class SilentSource: MediaSource, @unchecked Sendable {
     func currentAccess() -> LibraryAccess { .full }
     func requestAccess() async -> LibraryAccess { .full }
     func loadAll() async -> [Photo] { [] }
@@ -369,6 +466,46 @@ final class SilentSource: MediaSource, @unchecked Sendable {
     func exportFile(for id: String, allowNetwork: Bool, progress: (@Sendable (Double) -> Void)?,
                     completion: @escaping @Sendable (Result<MediaShareFile, MediaError>) -> Void) -> MediaRequestToken { .done }
     func details(for id: String) async -> PhotoDetails? { nil }
+}
+
+private final class ControlledSource: SilentSource, @unchecked Sendable {
+    let read: @Sendable () async -> [Photo]
+    let size: @Sendable (String) async -> Int64?
+    let remove: @Sendable ([String]) async -> Bool
+
+    init(read: @escaping @Sendable () async -> [Photo],
+         size: @escaping @Sendable (String) async -> Int64? = { _ in nil },
+         delete: @escaping @Sendable ([String]) async -> Bool = { _ in false }) {
+        self.read = read
+        self.size = size
+        self.remove = delete
+    }
+
+    override func loadAll() async -> [Photo] { await read() }
+    override func byteSize(of id: String) async -> Int64? { await size(id) }
+    override func delete(_ ids: [String]) async throws -> Bool { await remove(ids) }
+}
+
+private actor SuspendedCall<Value: Sendable> {
+    private var result: CheckedContinuation<Value, Never>?
+    private var started: CheckedContinuation<Void, Never>?
+
+    func wait() async -> Value {
+        await withCheckedContinuation {
+            result = $0
+            started?.resume()
+            started = nil
+        }
+    }
+
+    func waitUntilStarted() async {
+        if result == nil { await withCheckedContinuation { started = $0 } }
+    }
+
+    func resume(returning value: Value) {
+        result?.resume(returning: value)
+        result = nil
+    }
 }
 
 @Suite struct ShareAndDetailsTests {

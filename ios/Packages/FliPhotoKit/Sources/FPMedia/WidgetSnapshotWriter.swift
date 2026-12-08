@@ -129,12 +129,14 @@ public struct WidgetSnapshotStore: Sendable {
     }
 
     public func pruneUnusedImages(keeping activeFileNames: Set<String>) {
+        let referenced = loadManifest()?.days.flatMap { $0.items.map(\.imageFileName) } ?? []
+        let keep = activeFileNames.union(referenced)
         guard let contents = try? FileManager.default.contentsOfDirectory(
             at: imagesDirectoryURL,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) else { return }
-        for url in contents where !activeFileNames.contains(url.lastPathComponent) {
+        for url in contents where !keep.contains(url.lastPathComponent) {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -161,6 +163,32 @@ public struct WidgetSnapshotStore: Sendable {
     }
 }
 
+/// Serializes shared files and invalidates older writes as soon as a new sync is scheduled.
+public final class WidgetSnapshotPublication: Sendable {
+    private let latest = LockedBox(0)
+
+    public init() {}
+
+    public func next() -> Generation {
+        latest.withLock { value in
+            value &+= 1
+            return Generation(publication: self, number: value)
+        }
+    }
+
+    public struct Generation: Sendable {
+        fileprivate let publication: WidgetSnapshotPublication
+        fileprivate let number: Int
+
+        fileprivate func perform(_ write: () throws -> Bool) rethrows -> Bool {
+            try publication.latest.withLock { latest in
+                guard latest == number, !Task.isCancelled else { return false }
+                return try write()
+            }
+        }
+    }
+}
+
 /// Builds the 14-day widget snapshot and writes JPEGs + JSON manifest to the shared store off the main thread.
 public enum WidgetSnapshotGenerator {
     private static let log = Logger(subsystem: "app.fliphoto", category: "widget")
@@ -175,7 +203,9 @@ public enum WidgetSnapshotGenerator {
         source: any MediaSource,
         store: WidgetSnapshotStore,
         now: Date = Date(),
-        calendar: PhotoCalendar = .current
+        calendar: PhotoCalendar = .current,
+        generation: WidgetSnapshotPublication.Generation? = nil,
+        clearOnly: Bool = false
     ) async -> Bool {
         let accessState: WidgetLibraryAccessState = switch access {
         case .full: .authorized
@@ -183,22 +213,35 @@ public enum WidgetSnapshotGenerator {
         case .notDetermined, .denied, .restricted: .noAccess
         }
 
-        let previous = store.loadManifest()
-
-        if !access.canRead {
+        func publish(_ write: () throws -> Bool) rethrows -> Bool {
+            if let generation { return try generation.perform(write) }
+            return try write()
+        }
+        var previous = store.loadManifest()
+        var cleared = false
+        var shouldClear = clearOnly || !access.canRead || (access == .limited && previous?.access == .authorized)
+        #if canImport(UIKit) && canImport(Photos)
+        if access == .limited, let previous, !shouldClear {
+            let ids = Set(previous.days.flatMap { $0.items.map(\.assetID) })
+            shouldClear = WidgetPhotoKitFallback.accessibleIDs(Array(ids)) != ids
+        }
+        #endif
+        if shouldClear {
             let manifest = WidgetMemoryManifest(
                 generatedAt: now,
                 access: accessState,
                 isDemo: isDemo,
                 days: []
             )
-            if let previous, previous.hasSameContent(as: manifest) {
-                return false
-            }
             do {
-                try store.writeManifest(manifest)
-                store.pruneUnusedImages(keeping: [])
-                return true
+                cleared = try publish {
+                    let changed = store.loadManifest()?.hasSameContent(as: manifest) != true
+                    if changed { try store.writeManifest(manifest) }
+                    store.pruneUnusedImages(keeping: [])
+                    return changed
+                }
+                if clearOnly || !access.canRead { return cleared }
+                previous = store.loadManifest()
             } catch {
                 log.error("failed to write no-access widget manifest: \(String(describing: error), privacy: .public)")
                 return false
@@ -220,6 +263,12 @@ public enum WidgetSnapshotGenerator {
                 uniquePhotos[candidate.photo.id] = candidate.photo
             }
         }
+        #if canImport(UIKit) && canImport(Photos)
+        if access == .limited {
+            let visible = WidgetPhotoKitFallback.accessibleIDs(Array(uniquePhotos.keys))
+            uniquePhotos = uniquePhotos.filter { visible.contains($0.key) }
+        }
+        #endif
 
         var availableFiles: [String: String] = [:]
         let targetSize = CGSize(
@@ -239,7 +288,10 @@ public enum WidgetSnapshotGenerator {
                 continue
             }
             do {
-                try store.writeImage(jpeg, fileName: fileName)
+                guard try publish({
+                    try store.writeImage(jpeg, fileName: fileName)
+                    return true
+                }) else { return cleared }
                 availableFiles[id] = fileName
             } catch {
                 log.error("failed to write widget JPEG \(fileName, privacy: .public): \(String(describing: error), privacy: .public)")
@@ -276,16 +328,19 @@ public enum WidgetSnapshotGenerator {
 
         if let previous, previous.hasSameContent(as: manifest),
            activeFiles.allSatisfy({ store.imageExists($0) }) {
-            return false
+            return cleared
         }
 
         do {
-            try store.writeManifest(manifest)
-            store.pruneUnusedImages(keeping: activeFiles)
-            return true
+            let written = try publish {
+                try store.writeManifest(manifest)
+                store.pruneUnusedImages(keeping: activeFiles)
+                return true
+            }
+            return written || cleared
         } catch {
             log.error("failed to write widget manifest: \(String(describing: error), privacy: .public)")
-            return false
+            return cleared
         }
     }
 

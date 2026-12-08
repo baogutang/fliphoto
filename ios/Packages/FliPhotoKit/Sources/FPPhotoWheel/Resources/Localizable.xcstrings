@@ -1,6 +1,18 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "待删": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Pending deletion" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "待删" } }
+      }
+    },
+    "撤销": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Undo" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "撤销" } }
+      }
+    },
     "%.1f 毫米": {
       "localizations": {
         "en": {

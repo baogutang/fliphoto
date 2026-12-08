@@ -25,6 +25,20 @@ struct RootView: View {
             SceneAdopter { scene in model.adopt(scene) }
                 .frame(width: 0, height: 0)
         }
+        .overlay(alignment: .top) {
+            if model.restoredPendingCount > 0 {
+                let notice = String(localized: "上次取消的 \(model.restoredPendingCount) 张已放回")
+                Text(verbatim: notice)
+                    .font(.subheadline.weight(.medium))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial, in: .capsule)
+                    .padding(8)
+                    .allowsHitTesting(false)
+                    .onAppear { AccessibilityNotification.Announcement(notice).post() }
+            }
+        }
         .preferredColorScheme(nightStage ? .dark : .light)
         .task { await model.start() }
         .onOpenURL { url in model.handleOpenURL(url) }

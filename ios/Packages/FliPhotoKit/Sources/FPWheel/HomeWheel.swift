@@ -19,6 +19,8 @@ public final class HomeWheelState {
     @ObservationIgnored fileprivate var currentBookID: String?
     @ObservationIgnored weak var view: HomeWheelView?
 
+    public func refreshWindowInsets() { view?.setNeedsLayout() }
+
     public init(selectedBookID: String? = nil) {
         self.selectedBookID = selectedBookID
         currentBookID = selectedBookID
@@ -267,7 +269,8 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
         wheel.bounds = CGRect(origin: .zero, size: bounds.size)
         wheel.center = CGPoint(x: bounds.midX, y: bounds.midY)
         let safeRect = window.map { window in
-            convert(window.bounds.inset(by: window.safeAreaInsets), from: window).intersection(bounds)
+            if bounds.size == window.bounds.size { return bounds.inset(by: window.safeAreaInsets) }
+            return convert(window.safeAreaLayoutGuide.layoutFrame, from: window).intersection(bounds)
         } ?? bounds
         CATransaction.begin()
         CATransaction.setDisableActions(true)

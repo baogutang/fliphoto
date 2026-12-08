@@ -12,12 +12,15 @@ public struct PhotoWheelRequest: Hashable, Sendable {
     public var scopeTitle: String
     /// "2026-8" when the scope is one month. The cleanup record uses individual capture dates.
     public var monthKey: String?
+    public var deleteSession: DeleteSession
 
-    public init(items: [Photo], startPhotoID: String?, scopeTitle: String, monthKey: String? = nil) {
+    public init(items: [Photo], startPhotoID: String?, scopeTitle: String, monthKey: String? = nil,
+                deleteSession: DeleteSession = .standalone) {
         self.items = items
         self.startPhotoID = startPhotoID
         self.scopeTitle = scopeTitle
         self.monthKey = monthKey
+        self.deleteSession = deleteSession
     }
 }
 

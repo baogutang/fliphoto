@@ -6,7 +6,7 @@ import FPStage
 import SwiftUI
 import UIKit
 
-/// Compares two stills with one linked viewing position. The caller handles the keep action.
+/// Compares two stills with one linked viewing position. The caller marks the other photo.
 public struct PhotoCompareScreen: View {
     let first: Photo
     let second: Photo
@@ -51,6 +51,19 @@ public struct PhotoCompareScreen: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
+                    if let pending = [first.id, second.id].first(where: media.deleteQueue.contains) {
+                        HStack {
+                            Text("另一张加入待删，可撤销", bundle: .module)
+                                .font(.footnote)
+                                .foregroundStyle(Stage.night.ink)
+                            StagePill(Text("撤销", bundle: .module), systemImage: "arrow.uturn.backward") {
+                                media.deleteQueue.unmark(pending)
+                            }
+                            .accessibilityIdentifier("compare.undo")
+                            .disabled(media.deleter.isCommitting)
+                        }
+                        .padding(.horizontal, 12)
+                    }
                 }
                 .frame(width: layout.width, height: layout.height, alignment: .top)
             }
@@ -63,6 +76,8 @@ public struct PhotoCompareScreen: View {
 
     private func pane(_ photo: Photo, other: Photo, leading: Bool) -> some View {
         let size = media.sizes.size(of: photo.id)
+        let isPending = media.deleteQueue.contains(photo.id)
+        let otherIsPending = media.deleteQueue.contains(other.id)
         let larger = size.flatMap { bytes in media.sizes.size(of: other.id).map { bytes > $0 } } == true
         let clearer = group.sharpnessByID[photo.id].flatMap { sharpness in
             group.sharpnessByID[other.id].map { sharpness > $0 }
@@ -75,16 +90,39 @@ public struct PhotoCompareScreen: View {
             ComparisonImage(photo: photo, media: media, zoom: zoom, leading: leading, label: label,
                             reduceMotion: reduceMotion)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(isPending ? 0.45 : 1)
+                .overlay(alignment: .topTrailing) {
+                    if isPending {
+                        Text("待删", bundle: .module)
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Stage.delete.color, in: .capsule)
+                            .padding(6)
+                            .accessibilityIdentifier(leading ? "compare.pending.first" : "compare.pending.second")
+                            .allowsHitTesting(false)
+                    }
+                }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { facts(photo, bytes: size, clearer: clearer, larger: larger) }
                 VStack(spacing: 2) { facts(photo, bytes: size, clearer: clearer, larger: larger) }
             }
             .stageScaledText(StageType.body(size: 13), color: Stage.night.ink, maximumScale: 2)
             .accessibilityElement(children: .combine)
-            StagePill(Text("留这张", bundle: .module), systemImage: "checkmark") { onKeep(photo) }
+            StagePill(Text("留这张", bundle: .module), systemImage: "checkmark") {
+                if otherIsPending {
+                    media.deleteQueue.unmark(other.id)
+                } else {
+                    media.deleteQueue.unmark(photo.id)
+                    onKeep(photo)
+                }
+            }
                 .accessibilityIdentifier(leading ? "compare.keep.first" : "compare.keep.second")
                 .accessibilityLabel(Text("留这张，\(label)", bundle: .module))
-                .accessibilityHint(Text("另一张加入待删，可撤销", bundle: .module))
+                .accessibilityHint(otherIsPending
+                    ? Text("撤销", bundle: .module)
+                    : Text("另一张加入待删，可撤销", bundle: .module))
                 .disabled(media.deleter.isCommitting)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

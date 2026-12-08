@@ -77,9 +77,20 @@ public struct DeleteResult: Hashable, Sendable {
     }
 }
 
+/// Stable entry points for pending deletions, independent of the currently selected photo.
+public enum DeleteSession: Hashable, Sendable {
+    case standalone
+    case timelineDetail
+    case book(String)
+    case bookMonth(bookID: String, month: String, day: Int?)
+    case cleanupCategory(CleanupCategory)
+    case cleanupStats(month: String)
+    case widgetDay(year: Int, month: Int, day: Int)
+}
+
 /// Photos marked for deletion but not yet handed to the system (Android `DeleteQueue`).
 ///
-/// Marking is cheap and reversible. The whole queue goes to the system at once through a
+/// Marking is cheap and reversible. One session's queue goes to the system through a
 /// ``DeleteCommitter``; iOS shows its own confirmation and moves the items to 最近删除
 /// (Recently Deleted, recoverable for 30 days). There is no permanent-delete path.
 @MainActor
@@ -88,9 +99,22 @@ public final class DeleteQueue {
     /// In the order they were marked.
     public private(set) var pending: [Photo] = []
     public private(set) var pendingIDs: Set<String> = []
+    public private(set) var session: DeleteSession = .standalone
+    @ObservationIgnored private(set) var sessionGeneration = 0
     @ObservationIgnored public let sizes: ByteSizeIndex
 
     public init(sizes: ByteSizeIndex) { self.sizes = sizes }
+
+    /// Keeps marks when returning to the same entry point. Returns the number put back on a switch.
+    @discardableResult
+    public func enter(_ session: DeleteSession) -> Int {
+        guard self.session != session else { return 0 }
+        let restored = count
+        clear()
+        self.session = session
+        sessionGeneration &+= 1
+        return restored
+    }
 
     public var isEmpty: Bool { pending.isEmpty }
     public var count: Int { pending.count }
@@ -137,14 +161,15 @@ public final class DeleteQueue {
     public func settleConfirmed(
         submitted: [Photo],
         removeLocally: (Set<String>) -> Void,
-        recordCleanedBytes: (Int64) -> Void
+        recordCleanedBytes: (Int64) -> Void,
+        inSessionGeneration generation: Int? = nil
     ) -> DeleteResult {
         guard !submitted.isEmpty else { return DeleteResult(count: 0, bytes: 0) }
         let ids = Set(submitted.map(\.id))
         let bytes = submitted.reduce(Int64(0)) { $0 + (sizes.size(of: $1.id) ?? 0) }
         removeLocally(ids)
         recordCleanedBytes(bytes)
-        removeAll(ids)
+        if generation == nil || generation == sessionGeneration { removeAll(ids) }
         return DeleteResult(count: ids.count, bytes: bytes)
     }
 
@@ -180,15 +205,20 @@ public final class DeleteCommitter {
     /// - Returns: the result, or nil if there was nothing to do, a commit is already running, or the
     ///   user cancelled the system dialog.
     @discardableResult
-    public func commit(monthKey _: String? = nil, limitingTo ids: Set<String>? = nil) async throws -> DeleteResult? {
+    public func commit(monthKey _: String? = nil, limitingTo ids: Set<String>? = nil,
+                       session: DeleteSession = .standalone) async throws -> DeleteResult? {
+        guard session == queue.session else { return nil }
         let queued = ids.map { ids in queue.pending.filter { ids.contains($0.id) } } ?? queue.pending
         guard !queued.isEmpty, !isCommitting else { return nil }
+        let generation = queue.sessionGeneration
         isCommitting = true
         defer { isCommitting = false }
         await queue.sizes.resolveAll(queued.map(\.id))
-        let snapshot = library.reloadCount == 0 ? queued : queued.compactMap { library.photo(id: $0.id) }
+        guard !Task.isCancelled, generation == queue.sessionGeneration else { return nil }
+        let stillPending = queued.filter { queue.contains($0.id) }
+        let snapshot = library.reloadCount == 0 ? stillPending : stillPending.compactMap { library.photo(id: $0.id) }
         let submittedIDs = Set(snapshot.map(\.id))
-        queue.removeAll(Set(queued.map(\.id)).subtracting(submittedIDs))
+        queue.removeAll(Set(stillPending.map(\.id)).subtracting(submittedIDs))
         guard !snapshot.isEmpty else { return nil }
 
         let calendar = PhotoCalendar.current
@@ -198,15 +228,18 @@ public final class DeleteCommitter {
             let month = CleaningMonth(photo.date, calendar: calendar)
             if months.contains(month) { countsBefore[month, default: 0] += 1 }
         }
+        library.beginDeletion(submittedIDs)
+        defer { library.endDeletion() }
         let confirmed = try await library.source.delete(snapshot.map(\.id))
         guard confirmed else { return nil }
         let sizes = queue.sizes.sizes
         return queue.settleConfirmed(
             submitted: snapshot,
-            removeLocally: { library.removeLocally($0) },
+            removeLocally: { library.finishDeletion($0) },
             recordCleanedBytes: { _ in
                 store.recordCleaned(snapshot, byteSizes: sizes, countsBefore: countsBefore, calendar: calendar)
-            }
+            },
+            inSessionGeneration: generation
         )
     }
 }
