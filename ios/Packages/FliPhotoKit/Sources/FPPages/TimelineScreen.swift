@@ -3,15 +3,8 @@ import FPCore
 import FPMedia
 import FPStage
 import SwiftUI
+import UIKit
 
-/// All photos by month (Android `TimelineScreen`, REPORT-E): 4 square columns, 2 pt gaps, pinned
-/// month headers 「2026 年 8 月」, video durations, a draggable fast-scroll handle with a year-month
-/// bubble. Decided: a `UICollectionView` with a compositional layout (pinned boundary supplementary
-/// headers), wrapped for SwiftUI; cells draw a thumbnail layer and cancel their request when reused.
-///
-/// `onOpenPhoto(photo, cellFrame)`: [cellFrame] is the cell in window coordinates.
-///
-/// **Placeholder body** (a LazyVGrid): part E replaces it; the signature is final.
 public struct TimelineScreen: View {
     let photos: [Photo]
     let thumbnails: ThumbnailLoader
@@ -27,44 +20,48 @@ public struct TimelineScreen: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            StageIconButton(systemImage: "chevron.left", label: Text("返回", bundle: .module), action: onBack)
-                .padding(.horizontal, 8)
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 2) {
-                    ForEach(photos) { photo in
-                        GridThumb(photo: photo, thumbnails: thumbnails, onTap: onOpenPhoto)
-                    }
+        PaperPage { layout in
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: layout.pagesGutter * 0.75) {
+                    PageBackButton(action: onBack)
+                    Text("时间轴", bundle: .module)
+                        .stageScaledText(StageType.title(size: 22), color: Stage.paper.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, layout.pagesGutter)
+                .padding(.top, layout.pagesGutter * 0.5)
+                .padding(.bottom, layout.pagesGutter * 0.5)
+                if photos.isEmpty {
+                    Text("相册里还没有照片。", bundle: .module)
+                        .stageScaledText(StageType.title(size: 18), color: Stage.paper.inkSoft, maximumScale: 2)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(layout.pagesGutter)
+                } else {
+                    TimelineCollection(photos: photos, thumbnails: thumbnails, onOpenPhoto: onOpenPhoto)
+                        .clipped()
                 }
             }
+            .frame(width: layout.pagesContentWidth)
         }
-        .background(Stage.paper.bg.color.ignoresSafeArea())
-        .stageAtmosphere(Stage.paper)
+        .accessibilityAction(.escape, onBack)
     }
 }
 
-struct GridThumb: View {
-    let photo: Photo
+private struct TimelineCollection: UIViewRepresentable {
+    let photos: [Photo]
     let thumbnails: ThumbnailLoader
-    let onTap: (Photo, CGRect) -> Void
-    @Environment(\.displayScale) private var scale
-    @State private var image: CGImage?
+    let onOpenPhoto: (Photo, CGRect) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                Stage.paper.inkFaint.color
-                if let image { Image(decorative: image, scale: scale).resizable().scaledToFill() }
-            }
-            .frame(width: proxy.size.width, height: proxy.size.width)
-            .clipped()
-            .contentShape(Rectangle())
-            .onTapGesture { onTap(photo, proxy.frame(in: .global)) }
-            .task(id: photo.id) {
-                image = await thumbnails.image(photo.id, pixelSize: CGSize(width: proxy.size.width * scale, height: proxy.size.width * scale))
-            }
-        }
-        .aspectRatio(1, contentMode: .fit)
+    func makeUIView(context: Context) -> TimelineCollectionView { TimelineCollectionView() }
+
+    func updateUIView(_ view: TimelineCollectionView, context: Context) {
+        view.update(photos: photos, thumbnails: thumbnails,
+                    textScale: StageType.dynamicScale(typeSize, maximum: 2), onOpenPhoto: onOpenPhoto)
     }
+
+    static func dismantleUIView(_ view: TimelineCollectionView, coordinator: ()) { view.tearDown() }
 }
 #endif

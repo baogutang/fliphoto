@@ -5,14 +5,6 @@ import FPStage
 import FPWheel
 import SwiftUI
 
-/// Asks for the photo library (Android `PermissionScreen`). The hero is a real `ClosedBookView` of
-/// `CoverContent.blank(year:)` (no illustration).
-///  - `.notDetermined`: 「把相册变成一本本能翻的书」/「照片只在这台设备上处理，不会上传。」/ 允许访问相册
-///    → `onRequest` (the system prompt).
-///  - `.denied`: 「需要相册权限才能生成翻页书。可以在系统设置里打开。」/ 去设置 → `onOpenSettings`
-///    (`UIApplication.openSettingsURLString`).
-///  - `.restricted`: same text without a button (the user cannot change it).
-/// `.full` and `.limited` never show this page.
 public struct PermissionScreen: View {
     let access: LibraryAccess
     let onRequest: () -> Void
@@ -25,40 +17,29 @@ public struct PermissionScreen: View {
     }
 
     public var body: some View {
-        StageLayoutReader { layout in
-            VStack(spacing: layout.u(0.06)) {
-                Spacer()
-                ClosedBookView(.blank(year: PhotoCalendar.current.year(Date())), thumbnails: nil)
-                    .frame(width: layout.u(0.41) * 1.3)
-                Text("把相册变成一本本能翻的书", bundle: .module)
-                    .stageText(StageType.title(size: layout.u(0.06)))
-                Group {
-                    if access == .notDetermined {
-                        Text("照片只在这台设备上处理，不会上传。", bundle: .module)
-                    } else {
-                        Text("需要相册权限才能生成翻页书。可以在系统设置里打开。", bundle: .module)
-                    }
-                }
-                .stageText(StageType.body(size: layout.u(0.04)), color: Stage.paper.inkSoft)
-                .multilineTextAlignment(.center)
-                if access == .notDetermined {
+        if !access.canRead {
+            LibraryMessage(title: Text("把相册变成一本本能翻的书", bundle: .module)) {
+                switch access {
+                case .notDetermined:
+                    note(Text("照片只在这台设备上处理，不会上传。", bundle: .module))
                     StagePill(Text("允许访问相册", bundle: .module), action: onRequest)
-                } else if access == .denied {
+                case .denied:
+                    note(Text("需要相册权限才能生成翻页书。可以在系统设置里打开。", bundle: .module))
                     StagePill(Text("去设置", bundle: .module), action: onOpenSettings)
+                case .restricted:
+                    note(Text("这台设备限制了相册访问。需要相册权限才能生成翻页书。", bundle: .module))
+                case .full, .limited:
+                    EmptyView()
                 }
-                Spacer()
             }
-            .padding(.horizontal, layout.u(0.08))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(PaperBackdrop().ignoresSafeArea())
         }
-        .stageAtmosphere(Stage.paper)
+    }
+
+    private func note(_ text: Text) -> some View {
+        text.stageScaledText(StageType.body(size: 16), color: Stage.paper.inkSoft, maximumScale: 2)
     }
 }
 
-/// The library is readable but empty (Android `EmptyLibraryScreen`): 「相册里还没有照片。」. With
-/// limited access the user may simply have picked nothing: then a 选择更多照片 pill calls
-/// [onChooseMore] (the app presents `PhotoKitSource.presentLimitedLibraryPicker`).
 public struct EmptyLibraryScreen: View {
     let access: LibraryAccess
     let onChooseMore: (() -> Void)?
@@ -69,20 +50,49 @@ public struct EmptyLibraryScreen: View {
     }
 
     public var body: some View {
-        StageLayoutReader { layout in
-            VStack(spacing: layout.u(0.06)) {
-                ClosedBookView(.blank(year: PhotoCalendar.current.year(Date())), thumbnails: nil)
-                    .frame(width: layout.u(0.41) * 1.3)
-                Text("相册里还没有照片。", bundle: .module)
-                    .stageText(StageType.title(size: layout.u(0.05)), color: Stage.paper.inkSoft)
-                if access == .limited, let onChooseMore {
-                    StagePill(Text("选择更多照片", bundle: .module), action: onChooseMore)
-                }
+        LibraryMessage(title: Text("相册里还没有照片。", bundle: .module)) {
+            if access == .limited, let onChooseMore {
+                StagePill(Text("选择更多照片", bundle: .module), action: onChooseMore)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(PaperBackdrop().ignoresSafeArea())
         }
-        .stageAtmosphere(Stage.paper)
+    }
+}
+
+private struct LibraryMessage<Details: View>: View {
+    let title: Text
+    @ViewBuilder var details: () -> Details
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        PaperPage(upright: true) { layout in
+            let sideBySide = layout.isLandscapeWindow && !typeSize.isAccessibilitySize
+                && layout.pagesContentWidth >= 500
+            let gap = max(22, layout.pagesGutter * 1.8)
+            let contentLayout = sideBySide
+                ? AnyLayout(HStackLayout(spacing: gap))
+                : AnyLayout(VStackLayout(spacing: gap))
+            let bookWidth = sideBySide ? min(layout.height * 0.43, layout.pagesContentWidth * 0.34) : layout.u(0.54)
+            ScrollView {
+                contentLayout {
+                    ClosedBookView(.blank(year: PhotoCalendar.current.year(Date())), thumbnails: nil)
+                        .frame(width: max(1, bookWidth))
+                        .rotationEffect(.degrees(-5))
+                        .accessibilityHidden(true)
+                    VStack(alignment: sideBySide ? .leading : .center, spacing: layout.pagesGutter) {
+                        title
+                            .stageScaledText(StageType.title(size: 28), color: Stage.paper.ink, maximumScale: 2)
+                            .accessibilityAddTraits(.isHeader)
+                        details()
+                    }
+                    .multilineTextAlignment(sideBySide ? .leading : .center)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(gap)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.center, for: .alignment)
+            .frame(width: min(layout.pagesContentWidth, 720))
+        }
     }
 }
 #endif
