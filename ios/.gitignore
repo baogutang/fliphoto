@@ -1,0 +1,6 @@
+build/
+.shots/
+*.ipa
+xcuserdata/
+.swiftpm/
+Packages/FliPhotoKit/.build/

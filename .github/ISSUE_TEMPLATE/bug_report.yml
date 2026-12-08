@@ -1,0 +1,61 @@
+name: "Bug report / 问题反馈"
+description: "Something does not work as expected. / 某个功能不正常。"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please fill in as much as you can.
+        FliPhoto never goes online, so there are no logs to upload: a short description or a screen recording is enough. Please do not attach private photos.
+
+        感谢反馈。请尽量填写完整。FliPhoto 不联网，没有日志可传，写清楚现象或附一段录屏即可。请不要附带隐私照片。
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Platform / 平台"
+      options:
+        - Android
+        - iOS
+        - iPadOS
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: "App version / 应用版本"
+      description: "Shown in Settings, or the release you installed. / 设置页里的版本号，或你安装的 Release。"
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: "Device and OS version / 设备和系统版本"
+      placeholder: "Pixel 8, Android 15"
+    validations:
+      required: true
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: "What happened? / 发生了什么？"
+      description: "What you did, what you expected, and what you got instead. / 你做了什么、期望什么、实际看到什么。"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce / 复现步骤"
+      placeholder: |
+        1. Open ...
+        2. Tap ...
+        3. See ...
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: "Screenshots or recordings / 截图或录屏"
+      description: "Optional. Drag files here. Hide anything private. / 可选，可直接拖入文件，请遮住隐私内容。"
+    validations:
+      required: false

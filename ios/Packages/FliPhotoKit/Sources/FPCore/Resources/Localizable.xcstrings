@@ -1,0 +1,176 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "%lld 张收藏": {
+      "extractionState": "manual"
+    },
+    "%lld 张照片": {
+      "extractionState": "manual"
+    },
+    "%lld 张精选照片": {
+      "extractionState": "manual"
+    },
+    "%lld月": {
+      "extractionState": "manual"
+    },
+    "%lld月%lld日": {
+      "extractionState": "manual"
+    },
+    "weekday.fri": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "五"
+          }
+        }
+      }
+    },
+    "weekday.mon": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一"
+          }
+        }
+      }
+    },
+    "weekday.sat": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "六"
+          }
+        }
+      }
+    },
+    "weekday.sun": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日"
+          }
+        }
+      }
+    },
+    "weekday.thu": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "四"
+          }
+        }
+      }
+    },
+    "weekday.tue": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "二"
+          }
+        }
+      }
+    },
+    "weekday.wed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三"
+          }
+        }
+      }
+    },
+    "一月": {
+      "extractionState": "manual"
+    },
+    "七月": {
+      "extractionState": "manual"
+    },
+    "三月": {
+      "extractionState": "manual"
+    },
+    "九月": {
+      "extractionState": "manual"
+    },
+    "二月": {
+      "extractionState": "manual"
+    },
+    "五月": {
+      "extractionState": "manual"
+    },
+    "今日": {
+      "extractionState": "manual"
+    },
+    "全部": {
+      "extractionState": "manual"
+    },
+    "全部回忆": {
+      "extractionState": "manual"
+    },
+    "八月": {
+      "extractionState": "manual"
+    },
+    "六月": {
+      "extractionState": "manual"
+    },
+    "十一月": {
+      "extractionState": "manual"
+    },
+    "十二月": {
+      "extractionState": "manual"
+    },
+    "十月": {
+      "extractionState": "manual"
+    },
+    "四月": {
+      "extractionState": "manual"
+    },
+    "我的翻页书": {
+      "extractionState": "manual"
+    },
+    "收藏": {
+      "extractionState": "manual"
+    },
+    "暖黄": {
+      "extractionState": "manual"
+    },
+    "曜黑": {
+      "extractionState": "manual"
+    },
+    "朱红": {
+      "extractionState": "manual"
+    },
+    "森绿": {
+      "extractionState": "manual"
+    },
+    "橘橙": {
+      "extractionState": "manual"
+    },
+    "绯红": {
+      "extractionState": "manual"
+    },
+    "那年今日": {
+      "extractionState": "manual"
+    },
+    "钴蓝": {
+      "extractionState": "manual"
+    },
+    "鸢尾": {
+      "extractionState": "manual"
+    }
+  },
+  "version": "1.0"
+}

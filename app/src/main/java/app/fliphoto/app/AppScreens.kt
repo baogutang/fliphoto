@@ -1,0 +1,335 @@
+package app.fliphoto.app
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import app.fliphoto.book.BookScreen
+import app.fliphoto.book.rememberBookState
+import app.fliphoto.data.BookCollection
+import app.fliphoto.data.Photo
+import app.fliphoto.detail.PhotoDetailScreen
+import app.fliphoto.home.HomeWheelScreen
+import app.fliphoto.onboarding.EmptyLibraryScreen
+import app.fliphoto.photowheel.PhotoWheelRequest
+import app.fliphoto.photowheel.PhotoWheelScreen
+import app.fliphoto.picker.CoverPickerScreen
+import app.fliphoto.settings.SettingsScreen
+import app.fliphoto.stage.LocalStageOrientation
+import app.fliphoto.stage.PaperBackdrop
+import app.fliphoto.stage.Stage
+import app.fliphoto.stage.animateStageRotation
+import app.fliphoto.studio.StickerLabScreen
+import app.fliphoto.studio.YearbookStudioScreen
+import app.fliphoto.timeline.TimelineScreen
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun RouteContent(route: Route, app: AppState) {
+    when (route) {
+        Route.Home -> HomeRoute(app)
+        is Route.Book -> BookRoute(route, app)
+        is Route.Wheel -> WheelRoute(route, app)
+        Route.Timeline -> TimelineRoute(app)
+        Route.Settings -> SettingsRoute(app)
+        is Route.Picker -> PickerRoute(route, app)
+        Route.StickerChoose -> StickerChooser(app)
+        is Route.Sticker -> StickerRoute(route, app)
+        Route.YearbookChoose -> YearbookChooser(app)
+        is Route.Yearbook -> YearbookRoute(route, app)
+    }
+}
+
+/** Waiting for data that a screen needs: the plain stage, nothing else. */
+@Composable
+private fun Waiting() = PaperBackdrop()
+
+/** The data behind a screen went away (all its photos deleted elsewhere): back to home. */
+@Composable
+private fun Gone(app: AppState) {
+    PaperBackdrop()
+    LaunchedEffect(Unit) { app.nav.resetTo() }
+}
+
+// ---------------------------------------------------------------------- home
+
+@Composable
+private fun HomeRoute(app: AppState) {
+    val shelf = app.shelf ?: return Waiting()
+    if (shelf.isEmpty()) return EmptyLibraryScreen()
+    val flight = app.flight
+    val nav = app.nav
+    HomeWheelScreen(
+        books = shelf,
+        store = app.store,
+        haptics = app.haptics,
+        state = app.home,
+        hiddenBookId = flight.hiddenBookId,
+        departure = { if (nav.transit == null && nav.stack.size == 1) 0f else flight.departure() },
+        onOpenBook = { book, _ -> nav.push(Route.Book(book.id)) },
+        onPickCover = { book -> nav.push(Route.Picker(book.id)) },
+        onOpenTimeline = { nav.push(Route.Timeline) },
+        onOpenSettings = { nav.push(Route.Settings) },
+        onOpenCleanup = { nav.push(Route.Wheel(WheelScope.All)) },
+    )
+}
+
+// ---------------------------------------------------------------------- book
+
+@Composable
+private fun BookRoute(route: Route.Book, app: AppState) {
+    val shelf = app.shelf ?: return Waiting()
+    val index = shelf.indexOfFirst { it.id == route.bookId }
+    if (index < 0) return Gone(app)
+    val book = shelf[index]
+    val nav = app.nav
+    val state = rememberBookState(book.id)
+    DisposableEffect(book.id, state) {
+        app.bookStates[book.id] = state
+        onDispose { if (app.bookStates[book.id] === state) app.bookStates.remove(book.id) }
+    }
+    // Shown without its opening flight (restored after the process was gone): fully open.
+    LaunchedEffect(Unit) {
+        val t = nav.transit
+        if (t == null || t.over != route) app.flight.progress.snapTo(1f)
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    app.onBookTouched()
+                }
+            },
+    ) {
+        BookScreen(
+            book = book,
+            bookIndexHint = index,
+            store = app.store,
+            haptics = app.haptics,
+            sounds = app.sounds,
+            state = state,
+            onBack = { nav.pop() },
+            onOpenDay = { month, day, _ ->
+                nav.push(Route.Wheel(WheelScope(book.id, month.year, month.month, day)))
+            },
+            onOpenAllPhotos = { nav.push(Route.Timeline) },
+            onCleanMonth = { month ->
+                nav.push(Route.Wheel(WheelScope(book.id, month?.year, month?.month, null)))
+            },
+            onSpreadPlaced = { app.flight.spreadBounds = it },
+            entrance = app.flight.entrance,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------- photo wheel
+
+/** What a wheel scope resolves to on the current shelf. */
+internal class WheelData(
+    val items: List<Photo>,
+    val startId: Long?,
+    val title: String,
+    val text: CurtainText,
+    val monthKey: String?,
+)
+
+private val SoftWhite = Color(0xB3FFFFFF)
+
+internal fun wheelData(app: AppState, scope: WheelScope): WheelData? {
+    if (scope.bookId == null) {
+        val all = app.library.items
+        return WheelData(all, null, "全部", CurtainText("全部照片", false, "${all.size} 项", SoftWhite), null)
+    }
+    val book: BookCollection = app.book(scope.bookId) ?: return null
+    if (scope.month != null) {
+        val m = book.months.firstOrNull { it.month == scope.month && (scope.year == null || it.year == scope.year) }
+            ?: return null
+        val monthName = Stage.MonthNamesCn[m.month - 1]
+        // The wheel runs newest first: the day's first card is its newest photo.
+        val start = scope.day?.let { d -> m.days[d]?.maxByOrNull { it.dateMillis }?.id }
+        val line = if (scope.day != null) "${m.month}月${scope.day}日" else monthName
+        return WheelData(
+            items = m.photos,
+            startId = start,
+            title = monthName,
+            text = CurtainText(m.year.toString(), true, line, Stage.monthColor(m.month)),
+            monthKey = "${m.year}-${m.month}",
+        )
+    }
+    val year = book.year
+    return WheelData(
+        items = book.photos,
+        startId = null,
+        title = year?.toString() ?: book.title,
+        text = if (year != null) {
+            CurtainText(year.toString(), true, "全年", SoftWhite)
+        } else {
+            CurtainText(book.title, false, "${book.photos.size} 项", SoftWhite)
+        },
+        monthKey = null,
+    )
+}
+
+@Composable
+private fun WheelRoute(route: Route.Wheel, app: AppState) {
+    val nav = app.nav
+    val curtain = app.curtain
+    val items = app.library.items
+    val shelf = app.shelf
+    val data = remember(route.scope, items, shelf) { wheelData(app, route.scope) }
+    val rotation = animateStageRotation(LocalStageOrientation.current)
+    // Shown without its opening (restored after the process was gone): curtain up, wheel in.
+    LaunchedEffect(Unit) {
+        val t = nav.transit
+        if (t == null || t.over != route) {
+            curtain.cover.snapTo(1f)
+            curtain.reveal.snapTo(1f)
+            curtain.textAlpha.snapTo(0f)
+            curtain.gateOpen = true
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+        CurtainLayer(curtain, rotation)
+        if (curtain.gateOpen) {
+            if (data == null) {
+                if (shelf != null) LaunchedEffect(Unit) { nav.pop() }
+                return@Box
+            }
+            val request = remember(data.items, data.startId, data.title) {
+                PhotoWheelRequest(data.items, data.startId, data.title)
+            }
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = curtain.wheelAlpha() }) {
+                PhotoWheelScreen(
+                    request = request,
+                    store = app.store,
+                    haptics = app.haptics,
+                    sounds = app.sounds,
+                    deleteQueue = app.deleteQueue,
+                    similar = app.similar,
+                    onBack = { nav.pop() },
+                    onCommitDeletes = { app.commitDeletes(data.monthKey) },
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------- timeline (+ detail)
+
+@Composable
+private fun TimelineRoute(app: AppState) {
+    var opened by remember { mutableStateOf<Photo?>(null) }
+    SideEffect { app.detailNight = opened != null }
+    DisposableEffect(Unit) { onDispose { app.detailNight = false } }
+    Box(Modifier.fillMaxSize()) {
+        TimelineScreen(
+            photos = app.library.items,
+            onBack = { app.nav.pop() },
+            onOpenPhoto = { opened = it },
+        )
+        opened?.let { photo ->
+            DetailOverlay(
+                photo = photo,
+                app = app,
+                onClosed = { opened = null },
+            )
+        }
+    }
+}
+
+/** The detail rises from the bottom; it closes itself (drag down / back) with its own motion. */
+@Composable
+private fun DetailOverlay(photo: Photo, app: AppState, onClosed: () -> Unit) {
+    val rise = remember(photo.id) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(rise) { rise.animateTo(1f, spring(dampingRatio = 0.9f, stiffness = 300f)) }
+    fun sink() {
+        scope.launch {
+            rise.animateTo(0f, spring(dampingRatio = 0.95f, stiffness = 360f))
+            onClosed()
+        }
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer { translationY = (1f - rise.value) * size.height }) {
+        PhotoDetailScreen(
+            photo = photo,
+            store = app.store,
+            haptics = app.haptics,
+            isMarkedForDelete = false,
+            onDismiss = onClosed,
+            onKeep = { sink() },
+            onDelete = {
+                app.deleteFromTimeline(photo)
+                sink()
+            },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------- settings & co.
+
+@Composable
+private fun SettingsRoute(app: AppState) {
+    val items = app.library.items
+    val counts = remember(items) {
+        val videos = items.count { it.isVideo }
+        (items.size - videos) to videos
+    }
+    SettingsScreen(
+        store = app.store,
+        libraryCount = counts,
+        onBack = { app.nav.pop() },
+        onOpenStickerLab = { app.nav.push(Route.StickerChoose) },
+        onOpenYearbook = { app.nav.push(Route.YearbookChoose) },
+        photos = items,
+    )
+}
+
+@Composable
+private fun PickerRoute(route: Route.Picker, app: AppState) {
+    val shelf = app.shelf ?: return Waiting()
+    val index = shelf.indexOfFirst { it.id == route.bookId }
+    if (index < 0) return Gone(app)
+    CoverPickerScreen(
+        book = shelf[index],
+        bookIndexHint = index,
+        store = app.store,
+        haptics = app.haptics,
+        onDone = { app.nav.pop() },
+    )
+}
+
+@Composable
+private fun StickerRoute(route: Route.Sticker, app: AppState) {
+    val photo = remember(route.photoId, app.library.items) { app.library.items.firstOrNull { it.id == route.photoId } }
+        ?: return Gone(app)
+    StickerLabScreen(
+        photo = photo,
+        haptics = app.haptics,
+        onBack = { app.nav.pop() },
+    )
+}
+
+@Composable
+private fun YearbookRoute(route: Route.Yearbook, app: AppState) {
+    val shelf = app.shelf ?: return Waiting()
+    val book = shelf.firstOrNull { it.id == route.bookId } ?: return Gone(app)
+    YearbookStudioScreen(book = book, haptics = app.haptics, onBack = { app.nav.pop() })
+}

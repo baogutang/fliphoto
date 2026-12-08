@@ -1,0 +1,415 @@
+package app.fliphoto.studio
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBackIosNew
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MovieCreation
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MusicOff
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.fliphoto.data.BookCollection
+import app.fliphoto.data.SmartEngines
+import app.fliphoto.data.YearbookTemplate
+import app.fliphoto.export.BookVideoExporter
+import app.fliphoto.export.MediaStoreSaver
+import app.fliphoto.sensory.HapticEngine
+import app.fliphoto.data.Photo
+import app.fliphoto.stage.InstrumentSerif
+import app.fliphoto.stage.PlayfairDisplay
+import app.fliphoto.stage.Stage
+import app.fliphoto.stage.StageIconButton
+import app.fliphoto.stage.StagePill
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.sin
+
+/**
+ * 年度影集: one book as a poster (PNG) or a 1080p page-turning video with music, rendered on the
+ * phone and saved into the photo library.
+ */
+@Composable
+fun YearbookStudioScreen(
+    book: BookCollection,
+    haptics: HapticEngine,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    BackHandler { onBack() }
+
+    var template by remember { mutableStateOf(YearbookTemplate.EDITORIAL_DEPTH) }
+    var includeMusic by remember { mutableStateOf(true) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportProgress by remember { mutableFloatStateOf(0f) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var exportedUri by remember { mutableStateOf<Uri?>(null) }
+
+    val curated = remember(book.id, book.photos) {
+        val clean = book.photos.filterNot { it.isScreenshot }.ifEmpty { book.photos }
+        if (clean.size <= 12) clean else List(12) { i -> clean[(i * (clean.size - 1)) / 11] }
+    }
+
+    var depthOverlay by remember(curated.firstOrNull()?.id) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(curated.firstOrNull()?.id) {
+        curated.firstOrNull()?.let { hero ->
+            depthOverlay = SmartEngines.getCachedDepthOverlay(context, hero)
+        }
+    }
+
+    val infinite = rememberInfiniteTransition(label = "ybPreview")
+    // Read in the graphics layer only; the photo index below changes a few times per cycle.
+    val previewCycle = infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(7200, easing = LinearEasing), RepeatMode.Restart),
+        label = "ybCycle",
+    )
+
+    val displayIndex by remember(curated) {
+        derivedStateOf {
+            ((previewCycle.value * curated.size).toInt()).coerceIn(0, (curated.size - 1).coerceAtLeast(0))
+        }
+    }
+    val activePreviewPhoto = curated.getOrNull(displayIndex) ?: book.defaultCover
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Stage.Paper.bg)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StageIconButton(Icons.Rounded.ArrowBackIosNew, "返回", onClick = onBack)
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = "${book.title} 年度影集",
+                style = Stage.title(20.sp, Stage.Paper.ink),
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            StageIconButton(
+                icon = if (includeMusic) Icons.Rounded.MusicNote else Icons.Rounded.MusicOff,
+                contentDescription = if (includeMusic) "关掉背景音乐" else "打开背景音乐",
+                fill = if (includeMusic) Stage.Paper.ink else Stage.Paper.chromeFill,
+                tint = if (includeMusic) Color.White else Stage.Paper.chromeInk,
+                onClick = {
+                    haptics.tapClick()
+                    includeMusic = !includeMusic
+                },
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 36.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.62f)
+                    .graphicsLayer {
+                        rotationY = sin(previewCycle.value * Math.PI * 2.0).toFloat() * 7f
+                        transformOrigin = TransformOrigin(0.18f, 0.5f)
+                        cameraDistance = 20f * density
+                    }
+                    .shadow(22.dp, RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(template.paperColor),
+            ) {
+                if (template == YearbookTemplate.EDITORIAL_DEPTH && displayIndex == 0) {
+                    PreviewPhoto(activePreviewPhoto, Modifier.fillMaxSize())
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                0f to Color.Black.copy(alpha = 0.40f),
+                                0.45f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.65f),
+                            ),
+                        ),
+                    )
+                    Text(
+                        text = book.title,
+                        fontFamily = PlayfairDisplay,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (book.title.length <= 4) 76.sp else 44.sp,
+                        color = Color(0xFFFCFBF8),
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp),
+                    )
+                    depthOverlay?.let { fg ->
+                        Image(
+                            bitmap = fg.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(book.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = template.accentColor)
+                            Spacer(Modifier.weight(1f))
+                            Text("${displayIndex + 1} / ${curated.size}", fontSize = 11.sp, color = template.inkColor.copy(alpha = 0.55f))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(if (template == YearbookTemplate.POLAROID_DIARY) 4.dp else 10.dp))
+                                .background(if (template == YearbookTemplate.POLAROID_DIARY) Color.White else Color.Transparent)
+                                .padding(if (template == YearbookTemplate.POLAROID_DIARY) 8.dp else 0.dp),
+                        ) {
+                            PreviewPhoto(activePreviewPhoto, Modifier.fillMaxSize())
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = book.subtitle,
+                            fontFamily = InstrumentSerif,
+                            fontStyle = FontStyle.Italic,
+                            fontSize = 20.sp,
+                            color = template.inkColor,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (exporting) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                LinearProgressIndicator(
+                    progress = { exportProgress },
+                    color = Stage.Paper.ink,
+                    trackColor = Stage.PageGridLine,
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                )
+                Text("正在生成 1080p 视频 ${(exportProgress * 100).toInt()}%", style = Stage.body(13.sp, Stage.Paper.inkSoft))
+            }
+        } else if (statusText != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(vertical = 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Stage.Paper.chromeFill)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = Stage.Selected, modifier = Modifier.size(15.dp))
+                Text(statusText!!, style = Stage.body(13.sp, Stage.Paper.ink))
+                exportedUri?.let { uri ->
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        Icons.Rounded.Share,
+                        contentDescription = "分享视频",
+                        tint = Stage.Paper.ink,
+                        modifier = Modifier.size(17.dp).clickable {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "video/mp4"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "分享年度影集"))
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            items(YearbookTemplate.entries) { tpl ->
+                val active = template == tpl
+                Column(
+                    modifier = Modifier
+                        .width(126.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (active) Stage.Paper.ink else Stage.Paper.chromeFill)
+                        .clickable {
+                            haptics.wheelDetent(0.45f)
+                            template = tpl
+                        }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = tpl.label,
+                        style = Stage.title(14.sp, if (active) Color.White else Stage.Paper.ink),
+                    )
+                    Text(
+                        text = tpl.tagline,
+                        style = Stage.body(12.sp, if (active) Color.White.copy(alpha = 0.7f) else Stage.Paper.inkSoft),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        ) {
+            StagePill(
+                text = "存为海报",
+                icon = Icons.Rounded.Image,
+                onClick = {
+                    if (exporting) return@StagePill
+                    haptics.tapClick()
+                    scope.launch {
+                        statusText = "正在生成海报"
+                        val saved = withContext(Dispatchers.IO) {
+                            val hero = SmartEngines.decodeOrientedBitmap(context, curated.first().uri, 1280)
+                                ?: return@withContext null
+                            val poster = BookVideoExporter().renderPosterBitmap(
+                                context = context,
+                                heroBitmap = hero,
+                                depthOverlay = depthOverlay,
+                                template = template,
+                                title = book.title,
+                                subtitle = book.subtitle,
+                            )
+                            hero.recycle()
+                            val uri = MediaStoreSaver.savePngSticker(context, poster, "FliPhoto-poster-${book.title}.png")
+                            poster.recycle()
+                            uri
+                        }
+                        haptics.celebrate()
+                        statusText = if (saved != null) "海报已存到相册 Pictures/${MediaStoreSaver.FOLDER}" else "海报保存失败"
+                    }
+                },
+            )
+            StagePill(
+                text = if (exporting) "导出中 ${(exportProgress * 100).toInt()}%" else "导出 1080p 视频",
+                icon = Icons.Rounded.MovieCreation,
+                fill = Stage.Keep,
+                ink = Color.White,
+                onClick = {
+                    if (exporting) return@StagePill
+                    exporting = true
+                    exportProgress = 0f
+                    statusText = null
+                    exportedUri = null
+                    haptics.bookThud(false)
+                    scope.launch {
+                        val savedUri = withContext(Dispatchers.IO) {
+                            val tmp = File(context.cacheDir, "fliphoto-yearbook-${book.title}.mp4")
+                            if (tmp.exists()) tmp.delete()
+                            val ok = BookVideoExporter().export(
+                                context = context,
+                                book = book,
+                                selectedPhotos = curated,
+                                template = template,
+                                title = book.title,
+                                subtitle = book.subtitle,
+                                includeMusic = includeMusic,
+                                outFile = tmp,
+                                onProgress = { p -> exportProgress = p },
+                            )
+                            if (ok) MediaStoreSaver.saveVideo(context, tmp, "FliPhoto-${book.title}-${System.currentTimeMillis() % 10000}.mp4")
+                            else null
+                        }
+                        exporting = false
+                        if (savedUri != null) {
+                            haptics.celebrate()
+                            exportedUri = savedUri
+                            statusText = "视频已存到相册 Movies/${MediaStoreSaver.FOLDER}"
+                        } else {
+                            statusText = "视频导出失败"
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** A photo of the preview, decoded at preview size and cropped to fill. */
+@Composable
+private fun PreviewPhoto(photo: Photo, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val request = remember(photo.uri) { ImageRequest.Builder(context).data(photo.uri).size(640).build() }
+    AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+}

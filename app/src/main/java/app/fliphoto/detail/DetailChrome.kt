@@ -1,0 +1,251 @@
+package app.fliphoto.detail
+
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.IosShare
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.fliphoto.data.ExifMeta
+import app.fliphoto.data.Photo
+import app.fliphoto.data.PhotoRepository
+import app.fliphoto.stage.Stage
+import app.fliphoto.stage.StageIconButton
+import app.fliphoto.stage.StagePill
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private val Night get() = Stage.Night
+
+/**
+ * Centre-top block: "8月30日" with a small "封面" pill, and the file size underneath.
+ *
+ * The pill sets this photo as the day's cover; it is highlighted in [Stage.Favorite] yellow when it
+ * already is. Tapping the size line asks for the shooting details ([onInfoClick]).
+ * [rotation] turns the whole block about its own centre (landscape).
+ */
+@Composable
+fun DetailTopInfo(
+    photo: Photo,
+    isCover: Boolean,
+    onToggleCover: () -> Unit,
+    modifier: Modifier = Modifier,
+    onInfoClick: () -> Unit = {},
+    rotation: () -> Float = { 0f },
+) {
+    val month = PhotoRepository.monthOf(photo.dateMillis)
+    val day = PhotoRepository.dayOf(photo.dateMillis)
+    val sizeText = buildString {
+        if (photo.isVideo && photo.durationMs > 0L) append(formatClock(photo.durationMs / 1000L)).append("  ")
+        append(PhotoRepository.humanBytes(photo.sizeBytes))
+    }
+    Column(
+        modifier = modifier.graphicsLayer { rotationZ = rotation() },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("${month}月${day}日", style = Stage.title(24.sp, Night.ink).copy(fontWeight = FontWeight.Black), maxLines = 1)
+            StagePill(
+                text = "封面",
+                onClick = onToggleCover,
+                atmosphere = Night,
+                icon = Icons.Outlined.Book,
+                fill = if (isCover) Stage.Favorite else Night.chromeFill,
+                ink = if (isCover) Color(0xFF1A1A1A) else Night.chromeInk,
+                height = 36.dp,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .height(32.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onInfoClick,
+                )
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(sizeText, style = Stage.body(13.sp, Night.inkSoft), maxLines = 1)
+        }
+    }
+}
+
+/**
+ * Bottom row: favourite (round, filled when favourite), share (round), "留着" (dark pill) and
+ * "删除" (red pill; "撤销删除" when [markedForDelete]). Everything is at least 48dp high.
+ * [rotation] turns each button's content upright in landscape; the buttons stay where they are.
+ */
+@Composable
+fun DetailActionBar(
+    isFavorite: Boolean,
+    markedForDelete: Boolean,
+    onFavorite: () -> Unit,
+    onShare: () -> Unit,
+    onKeep: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    rotation: () -> Float = { 0f },
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StageIconButton(
+            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+            contentDescription = if (isFavorite) "取消收藏" else "收藏",
+            onClick = onFavorite,
+            atmosphere = Night,
+            size = BarHeight,
+            iconRotation = rotation,
+            tint = if (isFavorite) Stage.Favorite else Night.chromeInk,
+        )
+        StageIconButton(
+            icon = Icons.Outlined.IosShare,
+            contentDescription = "分享",
+            onClick = onShare,
+            atmosphere = Night,
+            size = BarHeight,
+            iconRotation = rotation,
+        )
+        BarPill(
+            text = "留着",
+            icon = Icons.Outlined.Check,
+            fill = Stage.Keep,
+            onClick = onKeep,
+            rotation = rotation,
+            modifier = Modifier.weight(1f),
+        )
+        BarPill(
+            text = if (markedForDelete) "撤销删除" else "删除",
+            icon = if (markedForDelete) Icons.AutoMirrored.Outlined.Undo else Icons.Outlined.Delete,
+            fill = if (markedForDelete) Night.chromeFill else Stage.Delete,
+            onClick = onDelete,
+            rotation = rotation,
+            modifier = Modifier.weight(1.15f),
+        )
+    }
+}
+
+private val BarHeight = 54.dp
+
+/** Wide pill used only by the action bar (StagePill hugs its text; the bar wants equal-weight pills). */
+@Composable
+private fun BarPill(
+    text: String,
+    icon: ImageVector,
+    fill: Color,
+    onClick: () -> Unit,
+    rotation: () -> Float,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.95f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 600f),
+        label = "barPillPress",
+    )
+    Box(
+        modifier = modifier
+            .height(BarHeight)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(CircleShape)
+            .background(fill)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier.graphicsLayer { rotationZ = rotation() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = Night.ink, modifier = Modifier.size(20.dp))
+            Text(text, style = Stage.title(16.sp, Night.ink), maxLines = 1)
+        }
+    }
+}
+
+/** Shooting details, a few quiet lines. Loaded off the main thread. */
+@Composable
+fun DetailInfoCard(photo: Photo, modifier: Modifier = Modifier, rotation: () -> Float = { 0f }) {
+    val context = LocalContext.current
+    val meta by produceState<ExifMeta?>(null, photo.id) {
+        value = withContext(Dispatchers.IO) { PhotoRepository.readExif(context, photo) }
+    }
+    val m = meta
+    Column(
+        modifier = modifier
+            .graphicsLayer { rotationZ = rotation() }
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xE61C1C1E))
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (m == null) {
+            Text("读取中", style = Stage.body(13.sp, Night.inkSoft))
+        } else {
+            Text(m.camera ?: photo.name, style = Stage.title(15.sp, Night.ink), maxLines = 1)
+            m.lens?.let { Text(it, style = Stage.body(12.sp, Night.inkSoft), maxLines = 1) }
+            val optics = listOfNotNull(m.focalLength, m.aperture, m.shutter, m.iso).joinToString("  ")
+            if (optics.isNotEmpty()) Text(optics, style = Stage.body(13.sp, Night.ink), maxLines = 1)
+            Text("${m.resolution}  ${m.sizeFormatted}", style = Stage.body(12.sp, Night.inkSoft), maxLines = 1)
+            Text("${m.dateFormatted}  ${m.folder}", style = Stage.body(12.sp, Night.inkSoft), maxLines = 1)
+        }
+    }
+}
+
+/** Opens the system share sheet for [photo]. Grants read access to the chosen app. */
+fun sharePhoto(context: Context, photo: Photo) {
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = photo.mimeType
+        putExtra(Intent.EXTRA_STREAM, photo.uri)
+        clipData = ClipData.newRawUri("", photo.uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooser = Intent.createChooser(send, null).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching { context.startActivity(chooser) }
+}

@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Cancel superseded runs of the same branch / PR.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Decide which heavy jobs are needed. A change that only touches site/, docs or
+  # markdown files runs nothing expensive.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+      ios: ${{ steps.filter.outputs.ios }}
+      ios_project: ${{ steps.ios_project.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            android:
+              - 'app/**'
+              - 'build.gradle.kts'
+              - 'settings.gradle.kts'
+              - 'gradle.properties'
+              - 'gradle/**'
+              - 'gradlew'
+              - 'gradlew.bat'
+              - '.github/workflows/ci.yml'
+            ios:
+              - 'ios/**'
+              - '.github/workflows/ci.yml'
+
+      - name: Check that the iOS project exists
+        id: ios_project
+        run: |
+          if [ -f ios/FliPhoto.xcodeproj/project.pbxproj ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "ios/FliPhoto.xcodeproj not found, the iOS job will be skipped."
+          fi
+
+  android:
+    name: Android (build, test, lint)
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Make the Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build debug APK and run unit tests
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+
+      # Lint does not block merging yet; the report is uploaded for review.
+      - name: Lint
+        id: lint
+        continue-on-error: true
+        run: ./gradlew --no-daemon lintDebug
+
+      - name: Upload lint and test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports
+          path: |
+            app/build/reports/lint-results-*.html
+            app/build/reports/lint-results-*.xml
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: fliphoto-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: iOS (package tests, build)
+    needs: changes
+    if: needs.changes.outputs.ios == 'true' && needs.changes.outputs.ios_project == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift --version
+          major="$(xcodebuild -version | sed -n 's/^Xcode \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+          if [ -z "$major" ] || [ "$major" -lt 16 ]; then
+            echo "::error::FliPhoto needs Xcode 16 or newer (iOS 18 SDK, Swift 6, project format 77). This runner has Xcode '${major:-unknown}'. Pick a newer macOS runner image."
+            exit 1
+          fi
+
+      # FliPhotoKit declares macOS 15 next to iOS 18, so its pure-logic tests run natively.
+      - name: Swift package tests
+        working-directory: ios/Packages/FliPhotoKit
+        run: swift test
+
+      - name: Build the app for iOS Simulator (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project ios/FliPhoto.xcodeproj \
+            -scheme FliPhoto \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO

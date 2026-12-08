@@ -1,0 +1,367 @@
+package app.fliphoto.detail
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import app.fliphoto.data.Photo
+import app.fliphoto.data.SmartEngines
+import app.fliphoto.stage.LocalStageOrientation
+import app.fliphoto.stage.animateStageRotation
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** Composition counters, read by the debug lab to show that gestures do not recompose. */
+object DetailDebug {
+    @JvmField var zoomableComposes = 0
+    @JvmField var screenComposes = 0
+}
+
+@Composable
+fun rememberZoomableState(): ZoomableState = remember { ZoomableState() }
+
+/** Longest edge, in pixels, of the full-size image decode. Fits a 4096 GL texture. */
+private const val FullDecodeMaxEdge = 4096
+
+private enum class GestureMode { Undecided, Transform, Dismiss, SwipeUp, SwipeDown, Ignore }
+
+/**
+ * The picture or video of one photo, in the place [detailMediaFrame] says, with all touch handling.
+ *
+ * Fills the space it is given (the whole detail screen); the media sits in the frame inside it and can
+ * grow past the frame when zoomed.
+ *
+ * Images: thumbnail first, then a full-size decode (EXIF applied, capped to [FullDecodeMaxEdge]).
+ * Pinch 1x..5x works from 1x (the pinch is recognised at any scale, there is no "zoomed only" gate),
+ * double tap toggles 1x / 2.5x around the tap point, a zoomed picture pans with edge bounds and
+ * momentum. At 1x a one-finger vertical drag dismisses (down, if [dismissEnabled]) or reports a swipe
+ * ([onSwipe]).
+ *
+ * Videos: ExoPlayer, starts at once and loops, with a slim control bar under the frame. The player is
+ * released when the screen leaves composition or the app goes to the background.
+ *
+ * [rotation] is the content rotation in degrees (see `animateStageRotation`); [quarterTurn] must be
+ * true while the content is turned by 90 degrees, so the frame is computed for the swapped aspect.
+ *
+ * [onDismiss] is called at release when the drag passed the threshold or was thrown downwards. The
+ * content stays where the finger left it; the caller continues the exit ([ZoomableState.flingOut])
+ * or takes over with its own transition. Otherwise the content springs back.
+ */
+@Composable
+fun ZoomableMedia(
+    photo: Photo,
+    modifier: Modifier = Modifier,
+    state: ZoomableState = rememberZoomableState(),
+    rotation: () -> Float = { 0f },
+    quarterTurn: Boolean = false,
+    dismissEnabled: Boolean = true,
+    showVideoControls: Boolean = true,
+    onDismiss: () -> Unit = {},
+    onSwipe: ((up: Boolean) -> Unit)? = null,
+) {
+    SideEffect { DetailDebug.zoomableComposes++ }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    var container by remember { mutableStateOf(Size.Zero) }
+    val frame = remember(container, photo.aspectRatio, quarterTurn) {
+        detailMediaFrame(container, photo.aspectRatio, quarterTurn)
+    }
+    state.layout(container, frame)
+
+    val dismissEnabledNow by rememberUpdatedState(dismissEnabled)
+    val onDismissNow by rememberUpdatedState(onDismiss)
+    val onSwipeNow by rememberUpdatedState(onSwipe)
+
+    LaunchedEffect(photo.id) { state.reset() }
+    val video = rememberVideoController(photo.takeIf { it.isVideo })
+
+    val frameWDp = with(density) { frame.width.toDp() }
+    val frameHDp = with(density) { frame.height.toDp() }
+    val shape = remember(container) { RoundedCornerShape(with(density) { (container.width * DetailLayout.CornerRadius).toDp() }) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onSizeChanged { container = Size(it.width.toFloat(), it.height.toFloat()) }
+            .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                var lastTapUp = 0L
+                var lastTapPos = Offset.Zero
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    state.cancelAnimation()
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var mode = GestureMode.Undecided
+                    var zoomMotion = 0f
+                    var panMotion = Offset.Zero
+                    var drag = Offset.Zero
+                    var maxPointers = 1
+                    var aborted = false
+                    var lastUp = down.uptimeMillis
+                    var event: PointerEvent
+                    do {
+                        event = awaitPointerEvent()
+                        if (event.changes.any { it.isConsumed }) { aborted = true; break }
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed > maxPointers) maxPointers = pressed
+                        val zoomChange = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        val first = event.changes.first()
+                        lastUp = first.uptimeMillis
+                        if (centroid.isSpecified) tracker.addPosition(first.uptimeMillis, centroid)
+
+                        if (mode == GestureMode.Undecided) {
+                            zoomMotion += abs(1f - zoomChange)
+                            panMotion += pan
+                            val cs = event.calculateCentroidSize(useCurrent = false)
+                            if (zoomMotion * cs > slop || panMotion.getDistance() > slop) {
+                                val vertical = abs(panMotion.y) > abs(panMotion.x) * 1.1f
+                                mode = when {
+                                    maxPointers >= 2 || state.isZoomed -> GestureMode.Transform
+                                    vertical && panMotion.y > 0f && dismissEnabledNow -> GestureMode.Dismiss
+                                    vertical && panMotion.y < 0f && onSwipeNow != null -> GestureMode.SwipeUp
+                                    vertical && panMotion.y > 0f && onSwipeNow != null -> GestureMode.SwipeDown
+                                    else -> GestureMode.Ignore
+                                }
+                                if (mode != GestureMode.Transform) drag = Offset.Zero
+                            } else {
+                                continue
+                            }
+                        } else if (pressed >= 2 && mode != GestureMode.Transform) {
+                            // A second finger joined a drag (or a sideways move we left alone): pinch.
+                            mode = GestureMode.Transform
+                            if (state.dragX != 0f || state.dragY != 0f) {
+                                state.launchAnimation(scope) { state.springDragHome() }
+                            }
+                        }
+                        if (mode == GestureMode.Ignore) continue
+
+                        when (mode) {
+                            GestureMode.Transform -> {
+                                if (centroid.isSpecified && (zoomChange != 1f || pan != Offset.Zero)) {
+                                    state.applyTransform(centroid, zoomChange, pan)
+                                }
+                            }
+                            GestureMode.Dismiss -> {
+                                drag += pan
+                                state.dragX = drag.x
+                                state.dragY = max(0f, drag.y)
+                            }
+                            GestureMode.SwipeUp -> {
+                                drag += pan
+                                state.dragY = drag.y.coerceAtMost(0f) * 0.25f
+                            }
+                            GestureMode.SwipeDown -> {
+                                drag += pan
+                                state.dragY = drag.y.coerceAtLeast(0f) * 0.25f
+                            }
+                            else -> Unit
+                        }
+                        event.changes.forEach { if (it.positionChanged()) it.consume() }
+                    } while (event.changes.any { it.pressed })
+
+                    if (aborted) {
+                        if (mode != GestureMode.Undecided && (state.dragX != 0f || state.dragY != 0f)) {
+                            state.launchAnimation(scope) { state.springDragHome() }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    val v = tracker.calculateVelocity()
+                    val h = container.height
+                    when (mode) {
+                        GestureMode.Undecided -> {
+                            // A tap. Two taps close together zoom.
+                            if (maxPointers == 1 && lastUp - down.uptimeMillis < 300L) {
+                                if (lastTapUp > 0L && down.uptimeMillis - lastTapUp < 320L &&
+                                    (down.position - lastTapPos).getDistance() < slop * 10f
+                                ) {
+                                    lastTapUp = 0L
+                                    state.launchAnimation(scope) { state.toggleZoom(down.position) }
+                                } else {
+                                    lastTapUp = lastUp
+                                    lastTapPos = down.position
+                                }
+                            }
+                        }
+                        GestureMode.Transform -> {
+                            state.launchAnimation(scope) { state.settle(v.x, v.y) }
+                        }
+                        GestureMode.Dismiss -> {
+                            if (state.dragY > h * 0.16f || v.y > 1400f) {
+                                onDismissNow()
+                            } else {
+                                state.launchAnimation(scope) { state.springDragHome() }
+                            }
+                        }
+                        GestureMode.SwipeUp -> {
+                            if (drag.y < -h * 0.06f || v.y < -900f) onSwipeNow?.invoke(true)
+                            state.launchAnimation(scope) { state.springDragHome() }
+                        }
+                        GestureMode.SwipeDown -> {
+                            if (drag.y > h * 0.06f || v.y > 900f) onSwipeNow?.invoke(false)
+                            state.launchAnimation(scope) { state.springDragHome() }
+                        }
+                        GestureMode.Ignore -> Unit
+                    }
+                }
+            },
+    ) {
+        // Media, positioned at the frame and transformed by the gesture state.
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(frame.left.roundToInt(), frame.top.roundToInt()) }
+                .size(frameWDp, frameHDp)
+                .graphicsLayer {
+                    val s = state.scale * state.dragScale
+                    scaleX = s
+                    scaleY = s
+                    translationX = state.offsetX + state.dragX
+                    translationY = state.offsetY + state.dragY
+                    this.shape = shape
+                    clip = true
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            val innerW = if (quarterTurn) frameHDp else frameWDp
+            val innerH = if (quarterTurn) frameWDp else frameHDp
+            Box(
+                modifier = Modifier
+                    .requiredSize(innerW, innerH)
+                    .graphicsLayer { rotationZ = rotation() },
+            ) {
+                if (photo.isVideo) {
+                    VideoSurface(photo = photo, controller = video)
+                } else {
+                    PhotoSurface(photo)
+                }
+            }
+        }
+
+        if (video != null && showVideoControls) {
+            VideoControlsPlacement(
+                controller = video,
+                state = state,
+                frameW = frame.width,
+                frameH = frame.height,
+                frameCx = frame.center.x,
+                frameCy = frame.center.y,
+                rotation = rotation,
+            )
+        }
+    }
+}
+
+/** Convenience: [ZoomableMedia] wired to the current stage orientation. */
+@Composable
+fun ZoomableMediaOriented(
+    photo: Photo,
+    modifier: Modifier = Modifier,
+    state: ZoomableState = rememberZoomableState(),
+    dismissEnabled: Boolean = true,
+    onDismiss: () -> Unit = {},
+    onSwipe: ((up: Boolean) -> Unit)? = null,
+) {
+    val orientation = LocalStageOrientation.current
+    val rot = animateStageRotation(orientation)
+    ZoomableMedia(
+        photo = photo,
+        modifier = modifier,
+        state = state,
+        rotation = { rot.value },
+        quarterTurn = orientation.isLandscape,
+        dismissEnabled = dismissEnabled,
+        onDismiss = onDismiss,
+        onSwipe = onSwipe,
+    )
+}
+
+@Composable
+private fun PhotoSurface(photo: Photo) {
+    val context = LocalContext.current
+    val thumb = remember(photo.id) {
+        ImageRequest.Builder(context).data(photo.uri).size(680).build()
+    }
+    AsyncImage(
+        model = thumb,
+        contentDescription = null,
+        contentScale = ContentScale.FillBounds,
+        modifier = Modifier.fillMaxSize(),
+    )
+    val full by produceState<Bitmap?>(null, photo.id) {
+        value = withContext(Dispatchers.IO) { decodeFull(context, photo.uri, FullDecodeMaxEdge) }
+    }
+    val bmp = full
+    if (bmp != null) {
+        val image = remember(bmp) { bmp.asImageBitmap() }
+        Image(
+            bitmap = image,
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** Full-size decode with EXIF orientation applied; longest edge is at most [maxEdge]. */
+internal fun decodeFull(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val r = runCatching {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                val longest = max(info.size.width, info.size.height)
+                if (longest > maxEdge) decoder.setTargetSampleSize(ceil(longest.toFloat() / maxEdge).toInt())
+            }
+        }
+        r.getOrNull()?.let { return it }
+    }
+    return SmartEngines.decodeOrientedBitmap(context, uri, maxEdge)
+}

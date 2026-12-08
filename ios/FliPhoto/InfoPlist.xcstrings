@@ -1,0 +1,27 @@
+{
+  "sourceLanguage" : "zh-Hans",
+  "strings" : {
+    "CFBundleDisplayName" : {
+      "comment" : "Name under the icon on the home screen.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "FliPhoto" } }
+      }
+    },
+    "CFBundleName" : {
+      "comment" : "Bundle name.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "FliPhoto" } }
+      }
+    },
+    "NSPhotoLibraryUsageDescription" : {
+      "comment" : "Photo library permission prompt.",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "用来把相册里的照片按年份做成可以翻的书，并在你确认后把选中的照片移到「最近删除」。照片只在这台设备上处理，不会上传。" } }
+      }
+    }
+  },
+  "version" : "1.0"
+}

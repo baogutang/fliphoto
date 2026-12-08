@@ -1,0 +1,179 @@
+import FPCore
+import Foundation
+import Observation
+
+/// File sizes, asked lazily (PhotoKit has no cheap size column) and remembered.
+@MainActor
+@Observable
+public final class ByteSizeIndex {
+    public private(set) var sizes: [String: Int64] = [:]
+    @ObservationIgnored public let source: any MediaSource
+    @ObservationIgnored private var inFlight: [String: Task<Int64?, Never>] = [:]
+
+    public init(source: any MediaSource) { self.source = source }
+
+    /// Known size of [id], nil until resolved.
+    public func size(of id: String) -> Int64? { sizes[id] }
+
+    /// Resolves (or returns the remembered) size of [id].
+    @discardableResult
+    public func resolve(_ id: String) async -> Int64? {
+        if let known = sizes[id] { return known }
+        if let task = inFlight[id] { return await task.value }
+        let source = source
+        let task = Task.detached(priority: .utility) { await source.byteSize(of: id) }
+        inFlight[id] = task
+        let value = await task.value
+        inFlight[id] = nil
+        if let value { sizes[id] = value }
+        return value
+    }
+
+    /// Resolves all of [ids] (in parallel); returns the sum of the known ones.
+    @discardableResult
+    public func resolveAll(_ ids: [String]) async -> Int64 {
+        let tasks = ids.map { id in Task { await self.resolve(id) } }
+        var total: Int64 = 0
+        for task in tasks { total += await task.value ?? 0 }
+        return total
+    }
+
+    /// Starts resolving [ids] without waiting.
+    public func prefetch(_ ids: [String]) {
+        for id in ids where sizes[id] == nil && inFlight[id] == nil {
+            Task { await self.resolve(id) }
+        }
+    }
+
+    public func forget(_ ids: some Sequence<String>) {
+        for id in ids { sizes[id] = nil }
+    }
+}
+
+/// What a confirmed commit achieved.
+public struct DeleteResult: Hashable, Sendable {
+    public var count: Int
+    public var bytes: Int64
+    public init(count: Int, bytes: Int64) {
+        self.count = count
+        self.bytes = bytes
+    }
+}
+
+/// Photos marked for deletion but not yet handed to the system (Android `DeleteQueue`).
+///
+/// Marking is cheap and reversible. The whole queue goes to the system at once through a
+/// ``DeleteCommitter``; iOS shows its own confirmation and moves the items to 最近删除
+/// (Recently Deleted, recoverable for 30 days). There is no permanent-delete path.
+@MainActor
+@Observable
+public final class DeleteQueue {
+    /// In the order they were marked.
+    public private(set) var pending: [Photo] = []
+    public private(set) var pendingIDs: Set<String> = []
+    @ObservationIgnored public let sizes: ByteSizeIndex
+
+    public init(sizes: ByteSizeIndex) { self.sizes = sizes }
+
+    public var isEmpty: Bool { pending.isEmpty }
+    public var count: Int { pending.count }
+
+    /// Sum of the known sizes of the pending items (grows as sizes resolve).
+    public var pendingBytes: Int64 { pending.reduce(0) { $0 + (sizes.size(of: $1.id) ?? 0) } }
+
+    /// Some sizes are still being looked up.
+    public var isSizing: Bool { pending.contains { sizes.size(of: $0.id) == nil } }
+
+    public func contains(_ id: String) -> Bool { pendingIDs.contains(id) }
+
+    public func mark(_ photo: Photo) {
+        guard !pendingIDs.contains(photo.id) else { return }
+        set(pending + [photo])
+        sizes.prefetch([photo.id])
+    }
+
+    public func unmark(_ id: String) {
+        guard pendingIDs.contains(id) else { return }
+        set(pending.filter { $0.id != id })
+    }
+
+    /// Removes and returns the most recently marked photo.
+    @discardableResult
+    public func undoLast() -> Photo? {
+        guard let last = pending.last else { return nil }
+        set(Array(pending.dropLast()))
+        return last
+    }
+
+    public func clear() {
+        if !pending.isEmpty { set([]) }
+    }
+
+    func removeAll(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        set(pending.filter { !ids.contains($0.id) })
+    }
+
+    /// Everything that happens after the system confirmed the move to Recently Deleted, as a plain
+    /// function (testable with fakes). [submitted] is the snapshot sent to the system; items marked
+    /// while the dialog was open stay queued.
+    public func settleConfirmed(
+        submitted: [Photo],
+        removeLocally: (Set<String>) -> Void,
+        recordCleanedBytes: (Int64) -> Void
+    ) -> DeleteResult {
+        guard !submitted.isEmpty else { return DeleteResult(count: 0, bytes: 0) }
+        let ids = Set(submitted.map(\.id))
+        let bytes = submitted.reduce(Int64(0)) { $0 + (sizes.size(of: $1.id) ?? 0) }
+        removeLocally(ids)
+        recordCleanedBytes(bytes)
+        removeAll(ids)
+        return DeleteResult(count: ids.count, bytes: bytes)
+    }
+
+    private func set(_ next: [Photo]) {
+        pending = next
+        pendingIDs = Set(next.map(\.id))
+    }
+}
+
+/// Hands a ``DeleteQueue`` to the system (Android `DeleteCommitter`).
+///
+/// ``commit(monthKey:)`` resolves the sizes first (the items are gone afterwards), then calls
+/// `PHAssetChangeRequest.deleteAssets` through the source; iOS asks the user. Confirmed: the
+/// library drops the items from memory (no re-read), the store records the freed bytes (and the
+/// month as cleaned), the queue forgets them. Cancelled: nothing changes.
+@MainActor
+@Observable
+public final class DeleteCommitter {
+    public private(set) var isCommitting = false
+
+    @ObservationIgnored private let queue: DeleteQueue
+    @ObservationIgnored private let library: MediaLibrary
+    @ObservationIgnored private let store: AtelierStore
+
+    public init(queue: DeleteQueue, library: MediaLibrary, store: AtelierStore) {
+        self.queue = queue
+        self.library = library
+        self.store = store
+    }
+
+    /// - Returns: the result, or nil if there was nothing to do, a commit is already running, or the
+    ///   user cancelled the system dialog.
+    @discardableResult
+    public func commit(monthKey: String? = nil) async throws -> DeleteResult? {
+        let snapshot = queue.pending
+        guard !snapshot.isEmpty, !isCommitting else { return nil }
+        isCommitting = true
+        defer { isCommitting = false }
+        await queue.sizes.resolveAll(snapshot.map(\.id))
+        let confirmed = try await library.source.delete(snapshot.map(\.id))
+        guard confirmed else { return nil }
+        let store = store
+        return queue.settleConfirmed(
+            submitted: snapshot,
+            removeLocally: { library.removeLocally($0) },
+            recordCleanedBytes: { store.recordCleanedBytes($0, monthKey: monthKey) }
+        )
+    }
+}
