@@ -48,6 +48,8 @@ A() { local s=$1; shift; need_emu "$s"; adb -s "$s" "$@"; }
 
 # Running emulator serials (reads the adb server's list; only emulator-* lines are kept).
 running() { adb devices 2>/dev/null | awk '$1 ~ /^emulator-[0-9]+$/ {print $1}'; }
+# Console ports claimed by emulator processes that may not have registered with adb yet.
+claimed_ports() { ps -axo command | grep -E '[q]emu-system[^ ]* .*-port [0-9]+' | sed -E 's/.* -port ([0-9]+).*/\1/' || true; }
 
 avd_exists() { avdmanager list avd -c 2>/dev/null | grep -qx "$1"; }
 
@@ -92,10 +94,10 @@ cmd_boot() {
   avd_exists "$name" || die "no such AVD: $name (run: avd.sh create)"
   local headless=()
   [ "${1:-}" = "--headless" ] && headless=(-no-window)
-  local used; used=$(running | wc -l | tr -d ' ')
+  local used; used=$( { running | sed 's/emulator-//'; claimed_ports; } | sort -u | grep -c . || true)
   [ "$used" -lt "$MAX_RUNNING" ] || die "$used emulators already running (max $MAX_RUNNING); kill one first"
   # pick the first free even console port so the serial is known up front
-  local port=5554 taken; taken=$(running | sed 's/emulator-//')
+  local port=5554 taken; taken=$( { running | sed 's/emulator-//'; claimed_ports; } | sort -u)
   while echo "$taken" | grep -qx "$port"; do port=$((port+2)); done
   mkdir -p "$LOG_DIR"
   nohup "$EMU" -avd "$name" -port "$port" -no-snapshot-save -no-boot-anim -gpu host -no-audio \
@@ -117,7 +119,8 @@ cmd_kill() {
 cmd_shot() {
   local s=${1:-} out=${2:-}; need_emu "$s"; [ -n "$out" ] || die "usage: shot <serial> <out.png>"
   mkdir -p "$(dirname "$out")"
-  A "$s" exec-out screencap -p > "$out"
+  # multi-display AVDs (fold) print a text warning before the PNG bytes; drop everything before the PNG signature
+  A "$s" exec-out screencap -p | python3 -c 'import sys;d=sys.stdin.buffer.read();i=d.find(b"\x89PNG");sys.stdout.buffer.write(d[i:] if i>0 else d)' > "$out"
   echo "$out"
 }
 

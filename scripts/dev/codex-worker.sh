@@ -9,6 +9,8 @@
 # no account connectors, no browser or computer control. It never commits or pushes.
 set -euo pipefail
 
+MODEL="${CODEX_MODEL:-gpt-6.2-sol}"
+EFFORT="${CODEX_EFFORT:-high}"
 CODEX="${CODEX:-$(command -v codex || echo /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex)}"
 
 if [ $# -lt 2 ]; then
@@ -28,7 +30,7 @@ set +e
   --ignore-user-config --ignore-rules --ephemeral --skip-git-repo-check \
   -s workspace-write -C "$WORK" \
   -c sandbox_workspace_write.network_access=false \
-  -c model_reasoning_effort='"high"' \
+  -m "$MODEL" -c model_reasoning_effort="\"$EFFORT\"" \
   --disable apps --disable plugins --disable remote_plugin \
   --disable browser_use --disable browser_use_external --disable in_app_browser \
   --disable computer_use --disable hooks --disable memories --disable tool_suggest \
