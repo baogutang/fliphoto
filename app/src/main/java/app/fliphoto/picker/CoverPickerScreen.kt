@@ -90,6 +90,7 @@ fun CoverPickerScreen(
     var selected by remember(book.id) { mutableStateOf(startPhoto) }
     var spine by remember(book.id) { mutableStateOf(startConfig.spineColor) }
     var customPicked by remember(book.id) { mutableStateOf(false) }
+    var coverPicked by remember(book.id) { mutableStateOf(false) }
     var batch by remember(book.id) { mutableIntStateOf(0) }
     val shown = remember(book.id) { HashSet<Long>() }
     var showAll by remember(book.id) { mutableStateOf(false) }
@@ -103,7 +104,8 @@ fun CoverPickerScreen(
     val title = remember(book, startConfig.customTitle) { book.coverTitle(startConfig) }
 
     fun confirm() {
-        val photoId = if (selected.id == book.defaultCover.id) null else selected.id
+        val photoId = if (coverPicked) selected.id.takeUnless { it == book.defaultCover.id }
+        else startConfig.customPhotoId
         store.saveCoverConfig(book.id, startConfig.copy(spineColor = spine, customPhotoId = photoId))
         haptics.tapClick()
         onDone()
@@ -147,7 +149,12 @@ fun CoverPickerScreen(
                             cells = remember(pinned, others) { listOf(pinned) + others },
                             selectedId = selected.id,
                             customPicked = customPicked,
-                            onSelect = { selected = it; customPicked = false; haptics.tapClick() },
+                            onSelect = {
+                                selected = it
+                                coverPicked = true
+                                customPicked = false
+                                haptics.tapClick()
+                            },
                             onCustom = { haptics.tapClick(); showAll = true },
                         )
                     }
@@ -173,6 +180,7 @@ fun CoverPickerScreen(
                 onPick = { p ->
                     pinned = p
                     selected = p
+                    coverPicked = true
                     customPicked = true
                     showAll = false
                     haptics.tapClick()

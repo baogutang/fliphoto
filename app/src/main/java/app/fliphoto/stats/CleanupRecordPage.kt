@@ -37,6 +37,7 @@ internal fun CleanupRecordPage(
     history: Map<YearMonth, CleanedMonth>,
     remaining: Map<YearMonth, Int>,
     onBack: () -> Unit,
+    restoredByMonth: Map<YearMonth, Int> = emptyMap(),
     onOpen: (YearMonth) -> Unit,
 ) {
     val formats = rememberLocalizedFormats()
@@ -78,7 +79,7 @@ internal fun CleanupRecordPage(
                     for (month in 1..12) {
                         val key = YearMonth.of(year, month)
                         val active = remaining[key] ?: 0
-                        val cleaned = history[key]?.count ?: 0L
+                        val cleaned = ((history[key]?.count ?: 0L) - (restoredByMonth[key] ?: 0)).coerceAtLeast(0L)
                         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             if (active > 0 || cleaned > 0) {
                                 val fraction = cleanedFraction(active, cleaned)

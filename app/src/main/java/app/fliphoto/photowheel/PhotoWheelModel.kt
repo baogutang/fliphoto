@@ -10,6 +10,8 @@ import app.fliphoto.cleanup.recommendationScore
 import app.fliphoto.data.Photo
 import app.fliphoto.media.SimilarGroup
 import app.fliphoto.stage.LocalizedFormats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.util.Calendar
 import java.util.IdentityHashMap
@@ -76,15 +78,22 @@ private class PhotoFacts(
  * wheel position in step with them.
  */
 @Stable
-internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: List<SimilarGroup>?, private val formats: LocalizedFormats) {
+internal class PhotoWheelModel private constructor(
+    items: List<Photo>,
+    hidden: Set<Long>,
+    groups: List<SimilarGroup>?,
+    private val formats: LocalizedFormats,
+    order: PhotoWheelOrder,
+    cachedFacts: Map<Long, PhotoFacts>?,
+    cachedCovers: Set<Long>?,
+) {
+    constructor(formats: LocalizedFormats) :
+        this(emptyList(), emptySet(), null, formats, PhotoWheelOrder.Recommended, null, null)
 
     var source: List<Photo> = items
         private set
-    private var facts: HashMap<Long, PhotoFacts> = computeFacts(items, formats)
-    private var autoCovers: Set<Long> = computeAutoCovers(items, facts)
-
-    var order: PhotoWheelOrder by mutableStateOf(PhotoWheelOrder.Recommended)
-        private set
+    private var facts = cachedFacts ?: computeFacts(items, formats)
+    private var autoCovers = cachedCovers ?: computeAutoCovers(items, facts)
 
     private var groupById = groups.orEmpty().indexByMember()
 
@@ -105,7 +114,10 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: Li
     private var ordered: List<Photo> = emptyList()
     private var rank = HashMap<Long, Int>()
 
-    var entries: List<WheelEntry> by mutableStateOf(run { reorder(); buildVisible() })
+    var entries: List<WheelEntry> by mutableStateOf(run {
+        reorder(order)
+        buildVisible()
+    })
         private set
 
     fun comparisonOf(id: Long): Triple<Photo, Photo, SimilarGroup>? {
@@ -119,24 +131,43 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: Li
 
     fun indexOf(id: Long?): Int = if (id == null) -1 else indexById[id] ?: -1
 
-    fun replaceSource(items: List<Photo>) {
-        if (items === source) return
-        source = items
-        facts = computeFacts(items, formats)
-        autoCovers = computeAutoCovers(items, facts)
-        rebuild()
+    suspend fun prepare(
+        items: List<Photo>,
+        pendingIds: Set<Long>,
+        groups: List<SimilarGroup>?,
+        order: PhotoWheelOrder,
+    ): PhotoWheelModel {
+        // The maps are populated at construction and can be shared by orders of the same source.
+        val knownFacts = facts.takeIf { items === source }
+        val knownCovers = autoCovers.takeIf { items === source }
+        return withContext(Dispatchers.Default) {
+            PhotoWheelModel(items, pendingIds, groups, formats, order, knownFacts, knownCovers)
+        }
     }
 
-    fun changeOrder(next: PhotoWheelOrder) {
-        if (next == order) return
-        order = next
-        rebuild()
-    }
-
-    fun applyGroups(groups: List<SimilarGroup>) {
-        groupById = groups.indexByMember()
-        groupCount = groups.size
-        rebuild()
+    /** Installs a model built off the main thread, reconciling marks made during the build. */
+    fun applyPrepared(prepared: PhotoWheelModel, pendingIds: Set<Long>) {
+        if (prepared.hidden != pendingIds) {
+            val restore = prepared.hidden - pendingIds
+            val hide = pendingIds - prepared.hidden
+            if (restore.size + hide.size <= 4) {
+                restore.forEach(prepared::unhide)
+                hide.forEach(prepared::hide)
+            } else {
+                prepared.hidden = pendingIds
+                prepared.entries = prepared.buildVisible()
+            }
+        }
+        source = prepared.source
+        facts = prepared.facts
+        autoCovers = prepared.autoCovers
+        groupById = prepared.groupById
+        groupCount = prepared.groupCount
+        hidden = prepared.hidden
+        ordered = prepared.ordered
+        rank = prepared.rank
+        indexById = prepared.indexById
+        entries = prepared.entries
     }
 
     /** Takes one photo off the wheel (no re-sort: the others keep their order). */
@@ -186,11 +217,6 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: Li
         entries = next
     }
 
-    private fun rebuild() {
-        reorder()
-        entries = buildVisible()
-    }
-
     /** Refreshes the group action and best marker when a photo is marked or restored. */
     private fun relabel(list: MutableList<WheelEntry>, g: SimilarGroup) {
         val at = g.ids.mapNotNull { indexById[it] }.sorted()
@@ -223,7 +249,7 @@ internal class PhotoWheelModel(items: List<Photo>, hidden: Set<Long>, groups: Li
         )
     }
 
-    private fun reorder() {
+    private fun reorder(order: PhotoWheelOrder) {
         val date = compareByDescending<Photo> { it.dateMillis }.thenByDescending { it.id }
         val comparator = when (order) {
             PhotoWheelOrder.Date -> date

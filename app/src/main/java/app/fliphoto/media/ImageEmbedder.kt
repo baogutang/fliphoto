@@ -49,6 +49,8 @@ internal class ImageEmbedder private constructor(private val interpreter: Interp
         }
     }.onFailure { Log.w("SimilarIndex", "Embedding inference failed", it) }.getOrNull()
 
+    fun close() = interpreter.close()
+
     private fun tensorBuffer(floats: Int): ByteBuffer =
         ByteBuffer.allocateDirect(floats * Float.SIZE_BYTES).order(ByteOrder.nativeOrder())
 

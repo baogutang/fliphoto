@@ -38,6 +38,14 @@
     <string name="cleanup_compare_both">更清晰 · 文件更大</string>
     <string name="cleanup_compare_keep">留这张</string>
     <string name="cleanup_compare_kept">另一张已加入待删列表</string>
+    <string name="cleanup_compare_pending">待删</string>
+    <string name="cleanup_compare_undo">撤销</string>
+    <string name="cleanup_trash_request_failed">无法创建移到最近删除的请求，已保留待删标记。</string>
+    <string name="cleanup_trash_access_failed">无法访问选中的照片，已保留待删标记。</string>
+    <string name="cleanup_trash_launch_failed">无法打开系统确认框，已保留待删标记。</string>
+    <plurals name="cleanup_marks_restored">
+        <item quantity="other">上次取消的 %d 张已放回</item>
+    </plurals>
     <string name="cleanup_trash_title">回收站</string>
     <string name="cleanup_trash_link">了解如何恢复照片</string>
     <string name="cleanup_trash_move">移到系统相册的最近删除</string>

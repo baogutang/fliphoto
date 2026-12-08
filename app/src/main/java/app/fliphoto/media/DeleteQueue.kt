@@ -3,6 +3,8 @@ package app.fliphoto.media
 import android.app.Activity
 import android.content.Context
 import android.provider.MediaStore
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +17,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
+import app.fliphoto.R
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.data.Photo
 import app.fliphoto.stats.CleanedItem
@@ -25,13 +28,14 @@ data class DeleteResult(val count: Int, val bytes: Long)
 /**
  * Photos marked for deletion but not yet submitted to the system.
  *
- * Marking is cheap and reversible. The whole queue is submitted at once through a
+ * Marking is cheap and reversible. The active session is submitted through a
  * [DeleteCommitter]; the system shows its own confirmation and moves the items to
  * the "最近删除" (trash, recoverable for 30 days).
  */
 @Stable
 class DeleteQueue {
-    private var list by mutableStateOf<List<Photo>>(emptyList())
+    private var session by mutableStateOf(PendingDeleteSession<Photo>())
+    private val list get() = session.items
     private var idSet by mutableStateOf<Set<Long>>(emptySet())
     private var bytes by mutableStateOf(0L)
 
@@ -40,6 +44,21 @@ class DeleteQueue {
     val pendingIds: Set<Long> get() = idSet
     val pendingBytes: Long get() = bytes
     val isEmpty: Boolean get() = list.isEmpty()
+
+    fun enterSession(key: String): Int {
+        val next = session.enter(key)
+        if (next === session) return 0
+        val restored = list.size
+        session = next
+        set(emptyList())
+        return restored
+    }
+
+    internal fun pendingFor(key: String?): List<Photo> = session.pendingFor(key)
+
+    internal fun retainAccessible(ids: Set<Long>) {
+        if (list.any { it.id !in ids }) set(list.filter { it.id in ids })
+    }
 
     fun mark(photo: Photo) {
         if (photo.id in idSet) return
@@ -68,7 +87,7 @@ class DeleteQueue {
     }
 
     private fun set(next: List<Photo>) {
-        list = next
+        session = session.copy(items = next)
         idSet = next.mapTo(HashSet(next.size)) { it.id }
         bytes = next.sumOf { it.sizeBytes }
     }
@@ -103,10 +122,7 @@ private inline fun DeleteQueue.settleDeletion(
     return DeleteResult(ids.size, bytes)
 }
 
-/**
- * Submits a [DeleteQueue] to the system. Create with [rememberDeleteCommitter].
- * [commit] raises the system confirmation; cancelling leaves the queue untouched.
- */
+/** Sends the active session to the system in batches of at most 2,000 items. */
 @Stable
 class DeleteCommitter internal constructor(
     private val context: Context,
@@ -116,42 +132,83 @@ class DeleteCommitter internal constructor(
     private val writeInFlight: (LongArray) -> Unit,
     private val settle: (List<CleanedItem>) -> Unit,
 ) {
-    /**
-     * The only way the app removes a photo: [MediaStore.createTrashRequest] moves the queue to the
-     * system's "最近删除" (recoverable for 30 days), after the system's own confirmation. Nothing is
-     * deleted permanently, and nothing happens without that confirmation.
-     */
-    fun commit() {
-        val snapshot = queue.pending
-        if (snapshot.isEmpty() || readInFlight().isNotEmpty()) return
-        val ok = runCatching {
-            val pi = MediaStore.createTrashRequest(context.contentResolver, snapshot.map { it.uri }, true)
-            val saved = LongArray(snapshot.size * 3)
-            snapshot.forEachIndexed { index, photo ->
-                saved[index * 3] = photo.id
-                saved[index * 3 + 1] = photo.dateMillis
-                saved[index * 3 + 2] = photo.sizeBytes
-            }
-            writeInFlight(saved)
-            launch(IntentSenderRequest.Builder(pi.intentSender).build())
-        }.isSuccess
-        if (!ok) writeInFlight(LongArray(0))
+    private var remaining = emptyList<Photo>()
+    private var sessionKey: String? = null
+    private var onFinished: () -> Unit = {}
+
+    fun commit(session: String? = null, onFinished: () -> Unit = {}) {
+        if (readInFlight().isNotEmpty()) return
+        sessionKey = session
+        remaining = queue.pendingFor(session)
+        this.onFinished = onFinished
+        launchNext()
     }
 
-    internal fun onSystemResult(resultCode: Int) {
+    private fun launchNext() {
+        if (remaining.isNotEmpty()) {
+            val pendingIds = queue.pendingFor(sessionKey).mapTo(HashSet()) { it.id }
+            remaining = remaining.filter { it.id in pendingIds }
+        }
+        if (remaining.isEmpty()) {
+            finish()
+            return
+        }
+        val batch = remaining.take(2000)
+        remaining = remaining.drop(batch.size)
+        val request = try {
+            MediaStore.createTrashRequest(context.contentResolver, batch.map { it.uri }, true)
+        } catch (e: SecurityException) {
+            fail(R.string.cleanup_trash_access_failed, e)
+            return
+        } catch (e: Exception) {
+            fail(R.string.cleanup_trash_request_failed, e)
+            return
+        }
+        val saved = LongArray(batch.size * 3)
+        batch.forEachIndexed { index, photo ->
+            saved[index * 3] = photo.id
+            saved[index * 3 + 1] = photo.dateMillis
+            saved[index * 3 + 2] = photo.sizeBytes
+        }
+        try {
+            writeInFlight(saved)
+            launch(IntentSenderRequest.Builder(request.intentSender).build())
+        } catch (e: Exception) {
+            fail(R.string.cleanup_trash_launch_failed, e)
+        }
+    }
+
+    internal fun onSystemResult(resultCode: Int, launchFailed: Boolean) {
         val saved = readInFlight()
         writeInFlight(LongArray(0))
-        if (resultCode != Activity.RESULT_OK || saved.isEmpty()) return
-        settle(List(saved.size / 3) { i -> CleanedItem(saved[i * 3], saved[i * 3 + 1], saved[i * 3 + 2]) })
+        if (saved.isEmpty()) return
+        when {
+            launchFailed -> fail(R.string.cleanup_trash_launch_failed)
+            resultCode != Activity.RESULT_OK -> finish()
+            else -> {
+                settle(List(saved.size / 3) { i -> CleanedItem(saved[i * 3], saved[i * 3 + 1], saved[i * 3 + 2]) })
+                launchNext()
+            }
+        }
+    }
+
+    private fun finish() {
+        remaining = emptyList()
+        val callback = onFinished
+        onFinished = {}
+        callback()
+    }
+
+    private fun fail(message: Int, error: Exception? = null) {
+        if (error != null) Log.w("DeleteCommitter", "Trash confirmation failed", error)
+        writeInFlight(LongArray(0))
+        remaining = emptyList()
+        onFinished = {}
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 }
 
-/**
- * [commit][DeleteCommitter.commit] raises the system "move to recently deleted" confirmation for the
- * whole [queue]. When the user confirms: [library] drops the items from memory (no re-read),
- * [store] records the freed bytes and counts by capture month, the queue is cleared
- * of the submitted items, and [onResult] is called. Cancelling changes nothing.
- */
+/** Keeps the system result alive at the app root, independently of the wheel's transitions. */
 @Composable
 fun rememberDeleteCommitter(
     queue: DeleteQueue,
@@ -164,7 +221,10 @@ fun rememberDeleteCommitter(
     val currentOnResult by rememberUpdatedState(onResult)
     val holder = remember { arrayOfNulls<DeleteCommitter>(1) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
-        holder[0]?.onSystemResult(res.resultCode)
+        val launchFailed = res.data?.hasExtra(
+            ActivityResultContracts.StartIntentSenderForResult.EXTRA_SEND_INTENT_EXCEPTION,
+        ) == true
+        holder[0]?.onSystemResult(res.resultCode, launchFailed)
     }
     return remember(queue, library, store) {
         DeleteCommitter(
@@ -176,9 +236,10 @@ fun rememberDeleteCommitter(
             settle = { submitted ->
                 val ids = submitted.mapTo(HashSet(submitted.size)) { it.id }
                 val bytes = submitted.sumOf { it.sizeBytes }
-                currentOnResult(queue.settleDeletion(ids, bytes, library::removeLocally) {
+                val result = queue.settleDeletion(ids, bytes, library::removeLocally) {
                     store.recordCleanup(submitted, bytes)
-                })
+                }
+                currentOnResult(result)
             },
         ).also { holder[0] = it }
     }

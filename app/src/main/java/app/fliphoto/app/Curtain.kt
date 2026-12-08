@@ -38,7 +38,9 @@ import app.fliphoto.data.Photo
 import app.fliphoto.photowheel.PhotoThumbs
 import app.fliphoto.stage.Stage
 import app.fliphoto.stage.rememberLocalizedFormats
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** The two lines shown on the curtain: "2026" over "8月22日" (month colour). */
@@ -171,9 +173,11 @@ fun CurtainLayer(curtain: Curtain, rotation: State<Float>, modifier: Modifier = 
  */
 suspend fun prefetchWheelStart(context: Context, items: List<Photo>, startId: Long?, reach: Int = 4) {
     if (items.isEmpty()) return
-    val sorted = items.sortedByDescending { it.dateMillis }
-    val at = sorted.indexOfFirst { it.id == startId }.let { if (it < 0) 0 else it }
-    val wanted = (at - reach..at + reach).mapNotNull { sorted.getOrNull(it) }
+    val wanted = withContext(Dispatchers.Default) {
+        val sorted = items.sortedByDescending { it.dateMillis }
+        val at = sorted.indexOfFirst { it.id == startId }.coerceAtLeast(0)
+        (at - reach..at + reach).mapNotNull { sorted.getOrNull(it) }
+    }
     val jobs = wanted.map { PhotoThumbs.request(context, it.uri) }
     for (j in jobs) runCatching { j.await() }
 }

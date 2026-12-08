@@ -42,6 +42,9 @@ class AtelierStore(context: Context) {
     internal val cleanupHistory: Map<YearMonth, CleanedMonth>
         get() = cleanupState.months
 
+    internal val cleanupRecordedKeys: Set<String>
+        get() = cleanupState.recordedKeys
+
     val favoriteIds = mutableStateMapOf<Long, Boolean>()
     val coverConfigs = mutableStateMapOf<String, BookCoverConfig>()
     val dayCovers = mutableStateMapOf<String, Long>()

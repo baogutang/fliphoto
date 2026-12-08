@@ -61,6 +61,7 @@ import app.fliphoto.wheel.WheelGeometry
 import app.fliphoto.wheel.WheelItemBox
 import app.fliphoto.wheel.WheelTrace
 import app.fliphoto.wheel.rememberWheelState
+import kotlinx.coroutines.flow.first
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -107,8 +108,9 @@ fun HomeWheelScreen(
 
     LaunchedEffect(wheel, books) {
         if (books.isEmpty()) return@LaunchedEffect
-        val want = HomeWheelState.indexFor(books, state.selectedBookId)
-        if (want != wheel.nearestIndex) wheel.snapToIndex(want)
+        wheel.itemCount = books.size
+        snapshotFlow { wheel.isMoving }.first { moving -> !moving }
+        if (initialIndex != wheel.nearestIndex) wheel.snapToIndex(initialIndex)
         snapshotFlow { wheel.nearestIndex }.collect { i -> state.selectedBookId = books.getOrNull(i)?.id }
     }
 
@@ -161,16 +163,19 @@ fun HomeWheelScreen(
                 atmosphere = Stage.Paper,
                 itemBox = HomeBookBox,
                 orientation = orientation,
+                contentCount = books.size,
                 key = { books[it].id },
                 onDetent = { haptics.wheelDetent() },
                 onSelectedTap = { i ->
-                    val book = books[i]
+                    val book = books.getOrNull(i) ?: return@OrbitalWheel
                     val bounds = wheel.itemBoundsInRoot(i) ?: Rect.Zero
                     onOpenBook(book, bounds)
                 },
                 onSelectedLongPress = { i ->
-                    haptics.tapClick()
-                    onPickCover(books[i])
+                    books.getOrNull(i)?.let { book ->
+                        haptics.tapClick()
+                        onPickCover(book)
+                    }
                 },
                 label = { i, _ ->
                     if (WheelTrace.enabled) SideEffect { WheelTrace.content++ }

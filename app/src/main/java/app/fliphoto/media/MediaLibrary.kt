@@ -6,14 +6,15 @@ import android.content.Context
 import android.database.ContentObserver
 import android.os.Bundle
 import android.os.Handler
-import android.util.Log
 import android.os.Looper
+import android.util.Log
 import android.provider.MediaStore
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.fliphoto.app.hasPartialMediaAccess
 import app.fliphoto.data.Photo
 import app.fliphoto.data.PhotoRepository
 import kotlinx.coroutines.CoroutineScope
@@ -44,8 +45,13 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
     private val app: Application = context.applicationContext as Application
 
     /** Photos and videos, newest first. */
-    var items: List<Photo> by mutableStateOf(emptyList())
-        private set
+    private var snapshot by mutableStateOf(emptyList<Photo>() to emptySet<Long>())
+    val items: List<Photo> get() = snapshot.first
+    internal val accessibleIds: Set<Long> get() = snapshot.second
+
+    private fun publish(photos: List<Photo>) {
+        if (photos != items) snapshot = photos to photos.mapTo(HashSet(photos.size)) { it.id }
+    }
 
     /** True until the first [reload] has finished, and while any [reload] is running. */
     var isLoading: Boolean by mutableStateOf(true)
@@ -56,11 +62,10 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
         private set
 
     private val reloadMutex = Mutex()
-    private val locallyRemoved = HashSet<Long>()
+    private val trashFilter = InFlightTrashFilter()
     private var loadedOnce = false
     private var dirtyWhileBackground = false
     private var debounceJob: Job? = null
-    private var quietUntil = 0L
     private var loadedGeneration = -1L
     private var startedActivities = 0
 
@@ -76,7 +81,7 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
                 // cached, so also compare the library's generation counter with the one we read at.
                 val changed = dirtyWhileBackground || generation().let { it >= 0 && it != loadedGeneration }
                 dirtyWhileBackground = false
-                if (changed) scheduleReload()
+                if (changed && !hasPartialMediaAccess(app)) scheduleReload()
             }
         }
         override fun onActivityStopped(activity: Activity) { startedActivities = (startedActivities - 1).coerceAtLeast(0) }
@@ -101,34 +106,26 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
         reloadMutex.withLock {
             isLoading = true
             val genBefore = generation()
-            val loaded = withContext(Dispatchers.IO) { PhotoRepository.load(app) }
-            loadedGeneration = genBefore
-            // Items removed locally but possibly still present in a read that started earlier stay
-            // hidden; entries the system no longer reports are forgotten.
-            val result = if (locallyRemoved.isEmpty()) loaded else {
-                val ids = loaded.mapTo(HashSet(loaded.size)) { it.id }
-                locallyRemoved.retainAll(ids)
-                loaded.filterNot { it.id in locallyRemoved }
+            trashFilter.beginRead()
+            try {
+                val loaded = withContext(Dispatchers.IO) { PhotoRepository.load(app) }
+                loadedGeneration = genBefore
+                publish(trashFilter.filter(loaded, Photo::id))
+                loadedOnce = true
+                reloadCount++
+                Log.d("MediaLibrary", "reload #$reloadCount items=${items.size}")
+            } finally {
+                trashFilter.endRead()
+                isLoading = false
             }
-            if (result != items) items = result
-            loadedOnce = true
-            reloadCount++
-            Log.d("MediaLibrary", "reload #$reloadCount items=${items.size}")
-            isLoading = false
         }
     }
 
-    /**
-     * Drops [ids] from [items] right away, without reading the library again. Call after the system
-     * confirmed the delete / move to trash. The system's own change notification that follows is
-     * ignored for a couple of seconds so the app does not re-read for something it already knows.
-     */
+    /** Drops [ids] immediately after system confirmation, including from a read already underway. */
     fun removeLocally(ids: Set<Long>) {
         if (ids.isEmpty()) return
-        locallyRemoved += ids
-        val next = items.filterNot { it.id in ids }
-        if (next.size != items.size) items = next
-        quietUntil = System.currentTimeMillis() + QuietWindowMs
+        trashFilter.onCommitted(ids)
+        publish(items.filterNot { it.id in ids })
     }
 
     /** Monotonic change counter of the external media volume, or -1 if it cannot be read. */
@@ -143,7 +140,6 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
 
     private fun onExternalChange() {
         if (!loadedOnce) return
-        if (System.currentTimeMillis() < quietUntil) return
         if (startedActivities <= 0) {
             dirtyWhileBackground = true
             return
@@ -161,6 +157,5 @@ class MediaLibrary(context: Context, private val scope: CoroutineScope) {
 
     private companion object {
         const val DebounceMs = 800L
-        const val QuietWindowMs = 2500L
     }
 }

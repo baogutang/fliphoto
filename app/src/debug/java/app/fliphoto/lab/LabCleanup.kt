@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import android.widget.Toast
 import app.fliphoto.R
 import app.fliphoto.cleanup.CleanupCatalog
 import app.fliphoto.cleanup.CleanupCategory
@@ -31,7 +30,7 @@ import app.fliphoto.cleanup.similarSelection
 import app.fliphoto.compare.Comparison
 import app.fliphoto.compare.PhotoCompareScreen
 import app.fliphoto.media.DeleteQueue
-import app.fliphoto.media.SimilarIndex
+import app.fliphoto.media.rememberSimilarIndex
 import app.fliphoto.photowheel.PhotoWheelRequest
 import app.fliphoto.photowheel.PhotoWheelScreen
 import app.fliphoto.stage.PaperBackdrop
@@ -45,7 +44,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LabCleanup(env: LabEnv, page: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val similar = remember { SimilarIndex(context) }
+    val similar = rememberSimilarIndex(context)
     val queue = remember { DeleteQueue() }
 
     if (page == "trashInfo") {
@@ -59,12 +58,16 @@ internal fun LabCleanup(env: LabEnv, page: String, onBack: () -> Unit) {
     if (page == "compare") {
         val stills = remember(env.photos) { env.photos.filterNot { it.isVideo }.take(2) }
         if (stills.size == 2) {
-            val sound = stringResource(R.string.cleanup_compare_kept)
-            PhotoCompareScreen(Comparison(stills[0], stills[1], mapOf(stills[0].id to 1f, stills[1].id to 2f)), onBack) { keep ->
-                queue.mark(stills.first { it.id != keep.id })
-                Toast.makeText(context, sound, Toast.LENGTH_SHORT).show()
-                onBack()
-            }
+            PhotoCompareScreen(
+                Comparison(stills[0], stills[1], mapOf(stills[0].id to 1f, stills[1].id to 2f)),
+                onBack = onBack,
+                pendingId = queue.pending.lastOrNull()?.id,
+                onMark = { remove, keep ->
+                    queue.unmark(keep.id)
+                    queue.mark(remove)
+                },
+                onUndo = queue::unmark,
+            )
         } else {
             LabPlaceholder(stringResource(R.string.cleanup_empty_similar))
         }
@@ -85,7 +88,7 @@ internal fun LabCleanup(env: LabEnv, page: String, onBack: () -> Unit) {
     val request = wheel
     if (request != null) {
         PhotoWheelScreen(request, env.store, env.haptics, env.sounds, queue, similar,
-            onBack = { wheel = null }, onCommitDeletes = {})
+            onBack = { wheel = null }, onCommitDeletes = { finished -> finished() })
     } else if (page == "cleanupRecord") {
         val months = catalog?.months.orEmpty()
         val remaining = remember(months) { months.mapValues { it.value.size } }

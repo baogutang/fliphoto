@@ -1,5 +1,6 @@
 package app.fliphoto.app
 
+import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -163,7 +164,7 @@ private fun BookRoute(route: Route.Book, app: AppState) {
 // ---------------------------------------------------------------------- photo wheel
 
 /** What a wheel scope resolves to on the current shelf. */
-internal class WheelData(
+internal data class WheelData(
     val items: List<Photo>,
     val startId: Long?,
     val title: String,
@@ -239,7 +240,12 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
     val catalog = app.cleanup
     val similar = app.similarCleanup
     val formats = rememberLocalizedFormats()
-    val data = remember(route.scope, items, shelf, catalog, similar, formats) { wheelData(app, route.scope, formats) }
+    val accessibleIds = app.library.accessibleIds
+    val data = remember(route.scope, items, shelf, catalog, similar, formats) {
+        wheelData(app, route.scope, formats)?.let { data ->
+            if (data.items === items) data else data.copy(items = data.items.filter { it.id in accessibleIds })
+        }
+    }
     val rotation = animateStageRotation(LocalStageOrientation.current)
     // Shown without its opening (restored after the process was gone): curtain up, wheel in.
     LaunchedEffect(Unit) {
@@ -251,9 +257,18 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
             curtain.gateOpen = true
         }
     }
+    var sessionReady by remember(route.scope) { mutableStateOf(false) }
+    LaunchedEffect(route.scope) {
+        val restored = app.deleteQueue.enterSession(route.scope.encode())
+        if (restored > 0) {
+            val message = app.context.resources.getQuantityString(R.plurals.cleanup_marks_restored, restored, restored)
+            Toast.makeText(app.context, message, Toast.LENGTH_SHORT).show()
+        }
+        sessionReady = true
+    }
     Box(Modifier.fillMaxSize()) {
         CurtainLayer(curtain, rotation)
-        if (curtain.gateOpen) {
+        if (curtain.gateOpen && sessionReady) {
             if (data == null) {
                 if (shelf != null && route.scope.bookId != null) LaunchedEffect(Unit) { nav.pop() }
                 return@Box
@@ -269,8 +284,9 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
                     sounds = app.sounds,
                     deleteQueue = app.deleteQueue,
                     similar = app.similar,
-                    onBack = { nav.pop() },
-                    onCommitDeletes = app::commitDeletes,
+                    onBack = { if (nav.top == route) nav.pop() },
+                    onCommitDeletes = { finished -> app.commitDeletes(route.scope, finished) },
+                    accessibleIds = accessibleIds,
                 )
             }
         }
@@ -282,7 +298,11 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
 @Composable
 private fun TimelineRoute(app: AppState) {
     var opened by remember { mutableStateOf<Photo?>(null) }
-    SideEffect { app.detailNight = opened != null }
+    val accessible = opened?.takeIf { it.id in app.library.accessibleIds }
+    SideEffect {
+        app.detailNight = accessible != null
+        if (accessible == null && opened != null) opened = null
+    }
     DisposableEffect(Unit) { onDispose { app.detailNight = false } }
     Box(Modifier.fillMaxSize()) {
         TimelineScreen(
@@ -290,7 +310,7 @@ private fun TimelineRoute(app: AppState) {
             onBack = { app.nav.pop() },
             onOpenPhoto = { opened = it },
         )
-        opened?.let { photo ->
+        accessible?.let { photo ->
             DetailOverlay(
                 photo = photo,
                 app = app,
@@ -327,8 +347,7 @@ private fun DetailOverlay(photo: Photo, app: AppState, onClosed: () -> Unit) {
             onDismiss = onClosed,
             onKeep = { sink() },
             onDelete = {
-                app.deleteFromTimeline(photo)
-                sink()
+                app.deleteFromTimeline(photo, ::sink)
             },
         )
     }

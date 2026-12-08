@@ -19,8 +19,16 @@ fun decodeOrientedBitmap(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
     }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
+    if (maxEdge <= 0) return null
+    val pixelBudget = (maxEdge.toLong() * maxEdge).coerceAtMost(8_000_000L)
+    val longest = max(bounds.outWidth, bounds.outHeight)
     var sample = 1
-    while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxEdge) sample *= 2
+    while (sample < (1 shl 30) && (
+        longest.toLong() / (sample * 2L) >= maxEdge ||
+        ((bounds.outWidth.toLong() + sample - 1L) / sample) * ((bounds.outHeight.toLong() + sample - 1L) / sample) > pixelBudget
+    )) {
+        sample *= 2
+    }
     val raw = runCatching {
         context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(
@@ -34,24 +42,30 @@ fun decodeOrientedBitmap(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
         }
     }.getOrNull() ?: return null
 
-    val rot = readOrientationDegrees(context, uri)
-    val oriented = if (rot != 0f) {
-        val m = Matrix().apply { postRotate(rot) }
-        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
-        if (rotated !== raw) raw.recycle()
-        rotated
-    } else {
-        raw
-    }
+    var bitmap = raw
+    try {
+        val degrees = readOrientationDegrees(context, uri)
+        if (degrees != 0f) {
+            val matrix = Matrix().apply { postRotate(degrees) }
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) bitmap.recycle()
+            bitmap = rotated
+        }
 
-    val longest = max(oriented.width, oriented.height)
-    if (longest <= maxEdge) return oriented
-    val scale = maxEdge.toFloat() / longest
-    val nw = (oriented.width * scale).toInt().coerceAtLeast(1)
-    val nh = (oriented.height * scale).toInt().coerceAtLeast(1)
-    val scaled = Bitmap.createScaledBitmap(oriented, nw, nh, true)
-    if (scaled !== oriented) oriented.recycle()
-    return scaled
+        val edge = max(bitmap.width, bitmap.height)
+        if (edge > maxEdge) {
+            val scale = maxEdge.toFloat() / edge
+            val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+            val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+            if (scaled !== bitmap) bitmap.recycle()
+            bitmap = scaled
+        }
+        return bitmap
+    } catch (_: OutOfMemoryError) {
+        bitmap.recycle()
+        return null
+    }
 }
 
 private fun readOrientationDegrees(context: Context, uri: Uri): Float = runCatching {

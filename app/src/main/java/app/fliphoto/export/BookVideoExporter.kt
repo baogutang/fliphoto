@@ -17,8 +17,11 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.SystemClock
 import android.text.TextPaint
 import android.text.TextUtils
+import android.util.Log
+import android.view.Surface
 import androidx.core.content.res.ResourcesCompat
 import app.fliphoto.R
 import app.fliphoto.data.BookCollection
@@ -26,6 +29,9 @@ import app.fliphoto.data.Photo
 import app.fliphoto.data.decodeOrientedBitmap
 import app.fliphoto.data.YearbookTemplate
 import app.fliphoto.stage.LocalizedFormats
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
@@ -72,121 +78,128 @@ class BookVideoExporter(
         val picks = selectedPhotos.take(14)
         if (picks.isEmpty()) return false
 
-        val formats = LocalizedFormats(context)
-        val cover = coverCopy(context, template, title, subtitle, formats)
-        val brand = context.getString(R.string.app_name)
-        val outro = OutroCopy(
-            context.getString(R.string.yearbook_end),
-            context.resources.getQuantityString(R.plurals.yearbook_outro_count, book.photos.size, title, book.photos.size),
-            context.getString(R.string.yearbook_colophon),
-        )
-        onProgress(0.03f)
-        val serifType = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_regular) }.getOrNull() ?: Typeface.SERIF
-        val serifItalic = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_italic) }.getOrNull() ?: Typeface.SERIF
-        val displayType = runCatching { ResourcesCompat.getFont(context, R.font.playfair_display) }.getOrNull() ?: Typeface.SERIF
-        val monoType = runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
-
-        // 1. Decode oriented bitmaps cleanly (no OOM)
+        val jobContext = currentCoroutineContext()
+        var codec: MediaCodec? = null
+        var container: MediaMuxer? = null
+        var inputSurface: Surface? = null
+        var muxerStarted = false
         val scenes = ArrayList<PreparedScene>(picks.size)
-        for ((idx, photo) in picks.withIndex()) {
-            val bmp = decodeOrientedBitmap(context, photo.uri, 1080) ?: continue
-            val date = formats.dateOf(photo.dateMillis)
-            scenes += PreparedScene(
-                photo = photo,
-                bitmap = bmp,
-                dateText = formats.exportDate(date),
-                caption = context.getString(
+        return try {
+            val formats = LocalizedFormats(context)
+            val cover = coverCopy(context, template, title, subtitle, formats)
+            val brand = context.getString(R.string.app_name)
+            val outro = OutroCopy(
+                context.getString(R.string.yearbook_end),
+                context.resources.getQuantityString(R.plurals.yearbook_outro_count, book.photos.size, title, book.photos.size),
+                context.getString(R.string.yearbook_colophon),
+            )
+            onProgress(0.03f)
+            val serifType = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_regular) }.getOrNull() ?: Typeface.SERIF
+            val serifItalic = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_italic) }.getOrNull() ?: Typeface.SERIF
+            val displayType = runCatching { ResourcesCompat.getFont(context, R.font.playfair_display) }.getOrNull() ?: Typeface.SERIF
+            val monoType = runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
+
+            for ((idx, photo) in picks.withIndex()) {
+                jobContext.ensureActive()
+                val date = formats.dateOf(photo.dateMillis)
+                val dateText = formats.exportDate(date)
+                val caption = context.getString(
                     R.string.yearbook_photo_caption,
                     if (formats.chinese) formats.digits(date.monthValue) else formats.month(date.monthValue),
                     idx + 1,
-                ),
-                brand = brand,
-            )
-            onProgress(0.03f + 0.14f * (idx + 1).toFloat() / picks.size)
-        }
-        if (scenes.isEmpty()) return false
-
-        val introFrames = 45 // 1.5s cover hero + swing open
-        val holdFramesPerPage = 32 // ~1.07s calm Ken Burns viewing
-        val flipFrames = 18 // 0.6s crisp 3D physical page turn
-        val outroFrames = 45 // 1.5s colophon close
-        val totalFrames = introFrames + scenes.size * holdFramesPerPage + (scenes.size - 1).coerceAtLeast(0) * flipFrames + outroFrames
-        val totalDurationUs = totalFrames * 1_000_000L / fps
-
-        // 2. Pre-encode warm AAC BGM audio track into memory (fast, 100% deadlock-free muxing!)
-        val audioBundle = if (includeMusic) {
-            runCatching { encodeBgmTrack(context, totalDurationUs) }.getOrNull()
-        } else {
-            null
-        }
-        onProgress(0.22f)
-
-        // 3. Configure H.264 Hardware Encoder
-        val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, 9_500_000)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        }
-
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var inputSurface: android.view.Surface? = null
-        var muxerStarted = false
-        var videoTrack = -1
-        var audioTrack = -1
-        var encodedFrameCount = 0L
-        var ok = true
-
-        val info = MediaCodec.BufferInfo()
-
-        fun ensureMuxerStarted() {
-            if (!muxerStarted) {
-                videoTrack = muxer.addTrack(encoder.outputFormat)
-                if (audioBundle != null) {
-                    audioTrack = muxer.addTrack(audioBundle.format)
-                }
-                muxer.start()
-                muxerStarted = true
+                )
+                val bitmap = decodeOrientedBitmap(context, photo.uri, 1080) ?: continue
+                scenes += PreparedScene(photo, bitmap, dateText, caption, brand)
+                onProgress(0.03f + 0.14f * (idx + 1).toFloat() / picks.size)
             }
-        }
+            if (scenes.isEmpty()) return false
 
-        fun drainVideo(endOfStream: Boolean) {
-            while (true) {
-                val status = encoder.dequeueOutputBuffer(info, if (endOfStream) 12_000 else 0)
-                when {
-                    status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (!endOfStream) return
+            val introFrames = 45 // 1.5s cover hero + swing open
+            val holdFramesPerPage = 32 // ~1.07s calm Ken Burns viewing
+            val flipFrames = 18 // 0.6s crisp 3D physical page turn
+            val outroFrames = 45 // 1.5s colophon close
+            val totalFrames = introFrames + scenes.size * holdFramesPerPage + (scenes.size - 1).coerceAtLeast(0) * flipFrames + outroFrames
+            val totalDurationUs = totalFrames * 1_000_000L / fps
+
+            val audioBundle = if (includeMusic) {
+                try {
+                    encodeBgmTrack(context, totalDurationUs)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("BookVideoExporter", "Could not encode the soundtrack", e)
+                    null
+                }
+            } else null
+            jobContext.ensureActive()
+            onProgress(0.22f)
+
+            // 3. Configure H.264 Hardware Encoder
+            val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE, 9_500_000)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+
+            val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).also { codec = it }
+            val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                .also { container = it }
+            var videoTrack = -1
+            var audioTrack = -1
+            var encodedFrameCount = 0L
+
+            val info = MediaCodec.BufferInfo()
+
+            fun ensureMuxerStarted() {
+                if (!muxerStarted) {
+                    videoTrack = muxer.addTrack(encoder.outputFormat)
+                    if (audioBundle != null) {
+                        audioTrack = muxer.addTrack(audioBundle.format)
                     }
-                    status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        ensureMuxerStarted()
-                    }
-                    status >= 0 -> {
-                        val outBuf = encoder.getOutputBuffer(status)
-                        val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
-                        if (outBuf != null && info.size > 0 && !isConfig && muxerStarted) {
-                            outBuf.position(info.offset)
-                            outBuf.limit(info.offset + info.size)
-                            val writeInfo = MediaCodec.BufferInfo().apply {
-                                offset = info.offset
-                                size = info.size
-                                flags = info.flags
-                                presentationTimeUs = encodedFrameCount * 1_000_000L / fps
-                            }
-                            muxer.writeSampleData(videoTrack, outBuf, writeInfo)
-                            encodedFrameCount++
+                    muxer.start()
+                    muxerStarted = true
+                }
+            }
+
+            fun drainVideo(endOfStream: Boolean) {
+                val deadline = SystemClock.elapsedRealtime() + CodecTimeoutMs
+                while (true) {
+                    jobContext.ensureActive()
+                    check(SystemClock.elapsedRealtime() < deadline) { "Video encoder timed out" }
+                    val status = encoder.dequeueOutputBuffer(info, if (endOfStream) 12_000 else 0)
+                    when {
+                        status == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream) return
                         }
-                        val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
-                        encoder.releaseOutputBuffer(status, false)
-                        if (eos) return
+                        status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            ensureMuxerStarted()
+                        }
+                        status >= 0 -> {
+                            val outBuf = encoder.getOutputBuffer(status)
+                            val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+                            if (outBuf != null && info.size > 0 && !isConfig && muxerStarted) {
+                                outBuf.position(info.offset)
+                                outBuf.limit(info.offset + info.size)
+                                val writeInfo = MediaCodec.BufferInfo().apply {
+                                    offset = info.offset
+                                    size = info.size
+                                    flags = info.flags
+                                    presentationTimeUs = encodedFrameCount * 1_000_000L / fps
+                                }
+                                muxer.writeSampleData(videoTrack, outBuf, writeInfo)
+                                encodedFrameCount++
+                            }
+                            val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+                            encoder.releaseOutputBuffer(status, false)
+                            if (eos) return
+                        }
                     }
                 }
             }
-        }
 
-        try {
             encoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            inputSurface = encoder.createInputSurface()
+            val surface = encoder.createInputSurface().also { inputSurface = it }
             encoder.start()
 
             val camera = Camera()
@@ -194,7 +207,7 @@ class BookVideoExporter(
             var frameCursor = 0
 
             fun postFrame(drawBlock: (Canvas) -> Unit) {
-                val surface = inputSurface ?: return
+                jobContext.ensureActive()
                 val canvas = surface.lockHardwareCanvas()
                 try {
                     drawBlock(canvas)
@@ -302,6 +315,7 @@ class BookVideoExporter(
             if (muxerStarted && audioBundle != null && audioTrack >= 0 && actualVideoDurationUs > 0L) {
                 val audioInfo = MediaCodec.BufferInfo()
                 for (pkt in audioBundle.packets) {
+                    jobContext.ensureActive()
                     if (pkt.ptsUs > actualVideoDurationUs) break
                     audioInfo.offset = 0
                     audioInfo.size = pkt.data.size
@@ -310,19 +324,28 @@ class BookVideoExporter(
                     muxer.writeSampleData(audioTrack, java.nio.ByteBuffer.wrap(pkt.data), audioInfo)
                 }
             }
+            check(muxerStarted && encodedFrameCount > 0) { "Encoder produced no video" }
+            muxerStarted = false
+            muxer.stop()
+            jobContext.ensureActive()
             onProgress(1f)
-        } catch (_: Throwable) {
-            ok = false
+            outFile.length() > 10_000L
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("BookVideoExporter", "Video export failed", e)
+            false
+        } catch (e: OutOfMemoryError) {
+            Log.w("BookVideoExporter", "Video export ran out of memory", e)
+            false
         } finally {
-            scenes.forEach { runCatching { it.bitmap.recycle() } }
-            runCatching { encoder.stop() }
-            runCatching { encoder.release() }
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
             runCatching { inputSurface?.release() }
-            runCatching { if (muxerStarted) muxer.stop() }
-            runCatching { muxer.release() }
+            runCatching { if (muxerStarted) container?.stop() }
+            runCatching { container?.release() }
+            scenes.forEach { it.bitmap.recycle() }
         }
-
-        return ok && outFile.exists() && outFile.length() > 10_000L
     }
 
     /** Generates a crisp 1080x1440 shareable editorial poster PNG of the Yearbook cover! */
@@ -334,16 +357,21 @@ class BookVideoExporter(
         subtitle: String,
     ): Bitmap {
         val out = Bitmap.createBitmap(1080, 1440, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val displayType = runCatching { ResourcesCompat.getFont(context, R.font.playfair_display) }.getOrNull() ?: Typeface.SERIF
-        val serifItalic = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_italic) }.getOrNull() ?: Typeface.SERIF
-        val monoType = runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
+        return try {
+            val canvas = Canvas(out)
+            val displayType = runCatching { ResourcesCompat.getFont(context, R.font.playfair_display) }.getOrNull() ?: Typeface.SERIF
+            val serifItalic = runCatching { ResourcesCompat.getFont(context, R.font.instrument_serif_italic) }.getOrNull() ?: Typeface.SERIF
+            val monoType = runCatching { ResourcesCompat.getFont(context, R.font.jetbrains_mono) }.getOrNull() ?: Typeface.MONOSPACE
 
-        canvas.drawColor(toArgb(template.paperColor))
-        val rect = RectF(64f, 64f, 1016f, 1376f)
-        val cover = coverCopy(context, template, title, subtitle, LocalizedFormats(context))
-        drawCoverIntoRect(canvas, rect, heroBitmap, template, cover, displayType, serifItalic, monoType)
-        return out
+            canvas.drawColor(toArgb(template.paperColor))
+            val rect = RectF(64f, 64f, 1016f, 1376f)
+            val cover = coverCopy(context, template, title, subtitle, LocalizedFormats(context))
+            drawCoverIntoRect(canvas, rect, heroBitmap, template, cover, displayType, serifItalic, monoType)
+            out
+        } catch (e: Throwable) {
+            out.recycle()
+            throw e
+        }
     }
 
     private fun bookRect(): RectF = RectF(92f, 220f, width - 92f, height - 240f)
@@ -627,7 +655,7 @@ class BookVideoExporter(
     }
 
     /** Encodes the bundled electric-piano loop (scripts/assets/make_bgm.py) into AAC packets up to durationUs. */
-    private fun encodeBgmTrack(context: Context, targetDurationUs: Long): AudioTrackBundle? {
+    private suspend fun encodeBgmTrack(context: Context, targetDurationUs: Long): AudioTrackBundle? {
         val rawWav = context.resources.openRawResource(R.raw.bgm_atelier_warm).use { it.readBytes() }
         if (rawWav.size <= 44) return null
         val pcmLoop = rawWav.copyOfRange(44, rawWav.size) // 44.1kHz, 16-bit signed mono
@@ -656,10 +684,15 @@ class BookVideoExporter(
             var outputDone = false
             val fadeOutBytes = (sampleRate * 1.2 * bytesPerSample).toInt()
 
+            val jobContext = currentCoroutineContext()
+            var deadline = SystemClock.elapsedRealtime() + CodecTimeoutMs
             while (!outputDone) {
+                jobContext.ensureActive()
+                check(SystemClock.elapsedRealtime() < deadline) { "Audio encoder timed out" }
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(5_000)
                     if (inIdx >= 0) {
+                        deadline = SystemClock.elapsedRealtime() + CodecTimeoutMs
                         val inBuf = codec.getInputBuffer(inIdx)!!
                         inBuf.clear()
                         val remaining = totalBytesNeeded - bytesFed
@@ -693,6 +726,7 @@ class BookVideoExporter(
                 when {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outFormat = codec.outputFormat
                     outIdx >= 0 -> {
+                        if (!inputDone) deadline = SystemClock.elapsedRealtime() + CodecTimeoutMs
                         val outBuf = codec.getOutputBuffer(outIdx)
                         val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                         if (outBuf != null && info.size > 0 && !isConfig) {
@@ -713,6 +747,10 @@ class BookVideoExporter(
 
         val finalFmt = outFormat ?: return null
         return AudioTrackBundle(finalFmt, packets)
+    }
+
+    private companion object {
+        const val CodecTimeoutMs = 10_000L
     }
 
     private fun easeInOutCubic(x: Float): Float {

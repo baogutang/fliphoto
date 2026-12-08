@@ -35,6 +35,18 @@ class TimelineModel(
     val groupMonth: IntArray,
 ) {
     val groupCount: Int get() = headerIndex.size
+    private val groupByKey = buildMap<Any, Int>(entries.size) {
+        this@TimelineModel.entries.forEachIndexed { index, entry ->
+            groupOf.getOrNull(index)?.let { put(entry.key, it) }
+        }
+    }
+
+    fun groupForKey(key: Any): Int? = groupByKey[key]
+
+    fun headerForGroup(group: Int): TimelineEntry.Header? {
+        val index = headerIndex.getOrNull(group) ?: return null
+        return entries.getOrNull(index) as? TimelineEntry.Header
+    }
 
     companion object {
         val Empty = TimelineModel(emptyList(), IntArray(0), IntArray(0), IntArray(0), IntArray(0))

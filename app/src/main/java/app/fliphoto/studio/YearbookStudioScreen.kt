@@ -82,7 +82,11 @@ import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.rememberLocalizedFormats
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -103,7 +107,12 @@ fun YearbookStudioScreen(
     val formats = rememberLocalizedFormats()
     val shareTitle = stringResource(R.string.yearbook_share)
 
-    BackHandler { onBack() }
+    var exportJob by remember { mutableStateOf<Job?>(null) }
+    fun leave() {
+        exportJob?.cancel()
+        onBack()
+    }
+    BackHandler { leave() }
 
     var template by remember { mutableStateOf(YearbookTemplate.EDITORIAL) }
     var includeMusic by remember { mutableStateOf(true) }
@@ -146,7 +155,7 @@ fun YearbookStudioScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            StageIconButton(Icons.Rounded.ArrowBackIosNew, stringResource(R.string.cleanup_back), onClick = onBack)
+            StageIconButton(Icons.Rounded.ArrowBackIosNew, stringResource(R.string.cleanup_back), onClick = ::leave)
             Spacer(Modifier.width(14.dp))
             Text(
                 text = stringResource(R.string.yearbook_title, book.title),
@@ -340,12 +349,11 @@ fun YearbookStudioScreen(
                 modifier = Modifier.weight(1f, fill = false),
                 icon = Icons.Rounded.Image,
                 onClick = {
-                    if (exporting) return@StagePill
+                    if (exportJob?.isActive == true) return@StagePill
                     haptics.tapClick()
-                    scope.launch {
+                    exportJob = scope.launch {
                         statusText = context.getString(R.string.yearbook_creating_poster)
-                        val saved = withContext(Dispatchers.IO) {
-                            // The first curated item may be a video: prefer the first still, else a video frame.
+                        val saved = exportOnIo {
                             val hero = curated.firstOrNull { !it.isVideo }
                                 ?.let { decodeOrientedBitmap(context, it.uri, 1280) }
                                 ?: curated.firstNotNullOfOrNull { photo ->
@@ -353,20 +361,20 @@ fun YearbookStudioScreen(
                                         context.contentResolver.loadThumbnail(photo.uri, android.util.Size(1280, 1280), null)
                                     }.getOrNull()
                                 }
-                                ?: return@withContext null
-                            val poster = BookVideoExporter().renderPosterBitmap(
-                                context = context,
-                                heroBitmap = hero,
-                                template = template,
-                                title = book.title,
-                                subtitle = book.subtitle,
-                            )
-                            hero.recycle()
-                            val uri = MediaStoreSaver.savePng(context, poster, "FliPhoto-poster-${book.title}.png")
-                            poster.recycle()
-                            uri
+                                ?: return@exportOnIo null
+                            val poster = try {
+                                ensureActive()
+                                BookVideoExporter().renderPosterBitmap(context, hero, template, book.title, book.subtitle)
+                            } finally {
+                                hero.recycle()
+                            }
+                            try {
+                                MediaStoreSaver.savePng(context, poster, "FliPhoto-poster-${MediaStoreSaver.safeTitle(book.title)}.png")
+                            } finally {
+                                poster.recycle()
+                            }
                         }
-                        haptics.celebrate()
+                        if (saved != null) haptics.celebrate()
                         statusText = if (saved != null) context.getString(R.string.yearbook_poster_saved, "Pictures/${MediaStoreSaver.FOLDER}")
                         else context.getString(R.string.yearbook_poster_failed)
                     }
@@ -379,29 +387,35 @@ fun YearbookStudioScreen(
                 fill = Stage.Keep,
                 ink = Color.White,
                 onClick = {
-                    if (exporting) return@StagePill
+                    if (exportJob?.isActive == true) return@StagePill
                     exporting = true
                     exportProgress = 0f
                     statusText = null
                     exportedUri = null
                     haptics.bookThud(false)
-                    scope.launch {
-                        val savedUri = withContext(Dispatchers.IO) {
-                            val tmp = File(context.cacheDir, "fliphoto-yearbook-${book.title}.mp4")
-                            if (tmp.exists()) tmp.delete()
-                            val ok = BookVideoExporter().export(
-                                context = context,
-                                book = book,
-                                selectedPhotos = curated,
-                                template = template,
-                                title = book.title,
-                                subtitle = book.subtitle,
-                                includeMusic = includeMusic,
-                                outFile = tmp,
-                                onProgress = { p -> exportProgress = p },
-                            )
-                            if (ok) MediaStoreSaver.saveVideo(context, tmp, "FliPhoto-${book.title}-${System.currentTimeMillis() % 10000}.mp4")
-                            else null
+                    exportJob = scope.launch {
+                        val savedUri = exportOnIo {
+                            val tmp = File.createTempFile("fliphoto-yearbook-", ".mp4", context.cacheDir)
+                            try {
+                                val ok = BookVideoExporter().export(
+                                    context = context,
+                                    book = book,
+                                    selectedPhotos = curated,
+                                    template = template,
+                                    title = book.title,
+                                    subtitle = book.subtitle,
+                                    includeMusic = includeMusic,
+                                    outFile = tmp,
+                                    onProgress = { p -> exportProgress = p },
+                                )
+                                ensureActive()
+                                if (ok) {
+                                    val title = MediaStoreSaver.safeTitle(book.title)
+                                    MediaStoreSaver.saveVideo(context, tmp, "FliPhoto-$title-${System.currentTimeMillis() % 10000}.mp4")
+                                } else null
+                            } finally {
+                                tmp.delete()
+                            }
                         }
                         exporting = false
                         if (savedUri != null) {
@@ -417,6 +431,19 @@ fun YearbookStudioScreen(
         }
     }
 }
+
+private suspend fun exportOnIo(block: suspend CoroutineScope.() -> Uri?): Uri? =
+    try {
+        withContext(Dispatchers.IO, block)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        android.util.Log.w("YearbookStudio", "Could not export the yearbook", e)
+        null
+    } catch (e: OutOfMemoryError) {
+        android.util.Log.w("YearbookStudio", "Yearbook export ran out of memory", e)
+        null
+    }
 
 /** A photo of the preview, decoded at preview size and cropped to fill. */
 @Composable
