@@ -48,6 +48,18 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 需要 Android 11（API 30）或更高版本。第一次打开时会请求读取照片和视频的权限。
 
+## iOS / iPadOS
+
+需要 iOS 或 iPadOS 18 及以上。用带有 iOS Simulator SDK 的 Xcode 构建模拟器版，无需签名。
+
+```bash
+xcodebuild -project ios/FliPhoto.xcodeproj -scheme FliPhoto -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+```
+
+`ios/scripts/sim.sh run -demo 1` 会构建、安装并打开演示相册。可加 `-screen book -page 8 -orient left` 直接查看指定页。纯逻辑测试用 `ios/scripts/sim.sh test`。
+
+装到 iPhone 或 iPad 时，在 Xcode 打开 `ios/FliPhoto.xcodeproj`，选自己的签名团队和设备，再运行 FliPhoto。也可以用 `ios/scripts/ipa.sh` 生成 `ios/build/FliPhoto-0.9.0-unsigned.ipa`，用自己的 Apple ID 重签后安装。
+
 ## 目录结构
 
 ```

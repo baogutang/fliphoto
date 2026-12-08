@@ -1,11 +1,8 @@
-#if FPPAGES_LOGIC_TESTS
 import FPCore
 import Foundation
 import Testing
 @testable import FPPages
 
-// Run with a temporary test target that depends on the local FliPhotoKit product and defines
-// FPPAGES_LOGIC_TESTS. The shared package manifest does not declare a FPPages test target.
 @Suite struct PageLogicTests {
     private let calendar = PhotoCalendar(timeZone: TimeZone(secondsFromGMT: 0)!)
 
@@ -124,4 +121,3 @@ import Testing
         #expect(TimelineGeometry(width: 320, columns: 4, headerHeight: 40, counts: []).monthIndex(at: 0) == nil)
     }
 }
-#endif

@@ -2,6 +2,8 @@
 
 FliPhoto 本身以 GPL-3.0 发布（见 `LICENSE`）。不是本项目自己写的代码、字体、声音和模型都列在这里。标「待确认」的条目，来历或许可证还没有查实，公开发布前需要补齐。
 
+iOS / iPadOS 随包分发同一份 Playfair Display 字体（`PlayfairDisplay.ttf`）、上述 Kenney 翻书音效、项目合成的 `sfx_trash_whoosh.wav`，以及 `tex_paper.png` 和 `tex_cloth.png` 两张纹理。
+
 ## 和 GPL-3.0 的关系
 
 - **Apache 2.0**（全部 Gradle 依赖、Gradle Wrapper、`mobilenet_v3_embedder.tflite`）：可以并入 GPL-3.0 的作品（Apache 2.0 与 GPLv3 兼容，与 GPLv2 不兼容）。

@@ -7,25 +7,13 @@ import FPStage
 import FPWheel
 import Observation
 import os
-import SwiftUI
 import UIKit
 
-/// Where the app is. Home is the root and not a route. Integration (F) adds the transitions.
-enum Route: Hashable {
-    case book(String)
-    case photoWheel(PhotoWheelRequest)
-    case timeline
-    case detail(String)
-    case settings
-    case coverPicker(String)
-}
-
-/// App-wide state, made once (Android `MainActivity` + `AppState`): the store, the media services,
-/// sensory, the stage orientation, the navigation stack and the per-book states.
 @MainActor
 @Observable
 final class AppModel {
     static let shared = AppModel(options: .current)
+    static let log = Logger(subsystem: "app.fliphoto", category: "app")
 
     let options: LaunchOptions
     let store: AtelierStore
@@ -34,28 +22,41 @@ final class AppModel {
     let orientation: StageOrientationController
     let home = HomeWheelState()
     let similar: VisionSimilarIndex
-    var path: [Route] = []
+    var nightStage = false
+    var deleteFailed = false
+    private(set) var refreshingAccess = false
+
     @ObservationIgnored private var bookStates: [String: BookState] = [:]
     @ObservationIgnored private weak var scene: UIWindowScene?
     @ObservationIgnored private var shelfKey: ShelfKey?
     @ObservationIgnored private var shelfCache: [BookCollection] = []
     @ObservationIgnored private var started = false
-
-    static let log = Logger(subsystem: "app.fliphoto", category: "app")
+    @ObservationIgnored private var askingAccess = false
+    @ObservationIgnored private var showingLimitedPicker = false
+    @ObservationIgnored private var sensoryWatch: ObservationWatch<SensorySettings>?
 
     init(options: LaunchOptions) {
         self.options = options
-        store = AtelierStore.live()
-        media = MediaServices.make(options: options, store: store)
-        sensory = Sensory.live()
+        let demo = options.isDemo || options.screen != nil
+        let store: AtelierStore = demo ? .inMemory() : .live()
+        self.store = store
+        media = demo ? .demo(store: store, count: options.demoCount, repeatCount: options.repeatCount)
+            : .make(options: options, store: store)
+        let sensory = Sensory.live()
+        self.sensory = sensory
         orientation = StageOrientationController(forced: options.orient.flatMap(StageOrientation.init(launchValue:)))
         similar = VisionSimilarIndex(thumbnails: media.thumbnails)
         _ = StageType.registerFonts()
+
+        func settings() -> SensorySettings {
+            SensorySettings(sound: store.soundEnabled, haptics: store.hapticsEnabled)
+        }
+        sensoryWatch = ObservationWatch(settings) { settings in
+            sensory.apply(soundEnabled: settings.sound, hapticsEnabled: settings.haptics)
+        }
+        sensory.apply(soundEnabled: store.soundEnabled, hapticsEnabled: store.hapticsEnabled)
     }
 
-    // MARK: Library
-
-    /// The shelf, rebuilt only when the library or the custom books change.
     var books: [BookCollection] {
         let key = ShelfKey(revision: media.library.revision, custom: store.customBooks)
         if key != shelfKey {
@@ -69,19 +70,31 @@ final class AppModel {
         guard !started else { return }
         started = true
         orientation.start()
-        sensory.apply(soundEnabled: store.soundEnabled, hapticsEnabled: store.hapticsEnabled)
         media.library.refreshAccess()
-        // Labs other than the onboarding pages read the library, so they ask right away.
-        if media.library.access == .notDetermined, let screen = options.screen, !["permission", "empty", "stage", "sound"].contains(screen) {
-            _ = await media.library.requestAccess()
-        }
         if media.library.access.canRead { await media.library.reload() }
     }
 
-    func requestAccess() async {
-        if await media.library.requestAccess() != .notDetermined, media.library.access.canRead {
-            await media.library.reload()
+    func refreshAccess() async {
+        guard started, !askingAccess, !media.isDemo else { return }
+        let before = media.library.access
+        media.library.refreshAccess()
+        let access = media.library.access
+        guard access != before else { return }
+        if !access.canRead {
+            nightStage = false
+            return
         }
+        refreshingAccess = true
+        nightStage = false
+        defer { refreshingAccess = false }
+        await media.library.reload()
+    }
+
+    func requestAccess() async {
+        guard !askingAccess else { return }
+        askingAccess = true
+        defer { askingAccess = false }
+        await media.library.requestAccess()
     }
 
     func openSystemSettings() {
@@ -89,43 +102,40 @@ final class AppModel {
         UIApplication.shared.open(url)
     }
 
-    /// Limited access: let the user change which photos FliPhoto sees.
     func presentLimitedPicker() {
-        guard let source = media.source as? PhotoKitSource, let controller = topViewController() else { return }
+        guard media.library.access == .limited, !showingLimitedPicker,
+              let controller = scene?.keyWindow?.rootViewController,
+              controller.presentedViewController == nil else { return }
+        let source = (media.source as? RepeatedSource)?.base ?? media.source
+        guard let source = source as? PhotoKitSource else { return }
+        showingLimitedPicker = true
         Task {
+            defer { showingLimitedPicker = false }
             await source.presentLimitedLibraryPicker(from: controller)
             await media.library.reload()
         }
     }
 
-    // MARK: Navigation
-
-    func push(_ route: Route) { path.append(route) }
-
-    func pop() { _ = path.popLast() }
-
-    func bookState(for bookID: String) -> BookState {
-        if let s = bookStates[bookID] { return s }
-        let s = BookState(bookID: bookID)
-        bookStates[bookID] = s
-        return s
+    func bookState(for id: String) -> BookState {
+        if let state = bookStates[id] { return state }
+        let state = BookState(bookID: id)
+        bookStates[id] = state
+        return state
     }
 
-    /// The pending deletes go to the system confirmation (Recently Deleted). Runs here, at the
-    /// root, because the photo wheel calls it right before leaving.
-    func commitDeletes(monthKey: String?) {
+    func commitDeletes(monthKey: String?, limitingTo ids: Set<String>? = nil) {
+        guard !media.deleteQueue.isEmpty, !media.deleter.isCommitting else { return }
         Task {
             do {
-                if let result = try await media.deleter.commit(monthKey: monthKey) {
+                if let result = try await media.deleter.commit(monthKey: monthKey, limitingTo: ids) {
                     Self.log.info("deleted \(result.count) items, \(result.bytes) bytes")
                 }
             } catch {
+                deleteFailed = true
                 Self.log.error("delete failed: \(String(describing: error), privacy: .public)")
             }
         }
     }
-
-    // MARK: Scene
 
     func adopt(_ scene: UIWindowScene) {
         self.scene = scene
@@ -139,14 +149,13 @@ final class AppModel {
         return "\(short) (\(build))"
     }
 
-    private func topViewController() -> UIViewController? {
-        var top = scene?.keyWindow?.rootViewController
-        while let presented = top?.presentedViewController { top = presented }
-        return top
-    }
-
     private struct ShelfKey: Equatable {
         var revision: Int
         var custom: [CustomBookRecord]
+    }
+
+    private struct SensorySettings {
+        var sound: Bool
+        var haptics: Bool
     }
 }

@@ -145,12 +145,14 @@ public struct StageLayoutReader<Content: View>: View {
     }
 
     public var body: some View {
-        GeometryReader { proxy in
-            let layout = StageLayout(size: proxy.size, safeArea: StageInsets(proxy.safeAreaInsets))
-            content(layout)
-                .frame(width: layout.width, height: layout.height)
-                .environment(\.stageLayout, layout)
+        GeometryReader { safe in
+            GeometryReader { full in
+                let layout = StageLayout(size: full.size, safeArea: StageInsets(safe.safeAreaInsets))
+                content(layout)
+                    .frame(width: layout.width, height: layout.height)
+                    .environment(\.stageLayout, layout)
+            }
+            .ignoresSafeArea()
         }
-        .ignoresSafeArea()
     }
 }

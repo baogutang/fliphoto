@@ -6,13 +6,15 @@ public let stageMinimumHitTarget: CGFloat = 48
 /// Press feedback of the chrome: a quick scale, no highlight.
 public struct StagePressStyle: ButtonStyle {
     public var pressedScale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(pressedScale: CGFloat = 0.92) { self.pressedScale = pressedScale }
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? pressedScale : 1)
-            .animation(Stage.Motion.pressAnimation, value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? pressedScale : 1)
+            .opacity(configuration.isPressed && reduceMotion ? 0.78 : 1)
+            .animation(reduceMotion ? nil : Stage.Motion.pressAnimation, value: configuration.isPressed)
     }
 }
 

@@ -8,6 +8,15 @@ import SwiftUI
 import UIKit
 import os
 
+/// Lets the app's edge gesture use the wheel's own back action, including its detail overlay.
+@MainActor
+public final class PhotoWheelNavigation {
+    fileprivate var back: (() -> Void)?
+
+    public init() {}
+    public func goBack() { back?() }
+}
+
 public struct PhotoWheelScreen: View {
     let request: PhotoWheelRequest
     let store: AtelierStore
@@ -16,6 +25,7 @@ public struct PhotoWheelScreen: View {
     let similar: any SimilarIndexing
     let onBack: () -> Void
     let onCommitDeletes: () -> Void
+    let navigation: PhotoWheelNavigation?
 
     @Environment(\.stageOrientation) private var orientation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -23,12 +33,12 @@ public struct PhotoWheelScreen: View {
     @State private var controls = PhotoWheelControls()
     @State private var order: PhotoWheelOrder = .newestFirst
     @State private var pendingExpanded = false
-    @State private var didLeave = false
     @State private var measuredPending: Set<String>?
     @State private var similarityResult: [String: SimilarGroup] = [:]
 
     public init(request: PhotoWheelRequest, store: AtelierStore, media: MediaServices, sensory: Sensory,
-                similar: any SimilarIndexing, onBack: @escaping () -> Void, onCommitDeletes: @escaping () -> Void) {
+                similar: any SimilarIndexing, onBack: @escaping () -> Void, onCommitDeletes: @escaping () -> Void,
+                navigation: PhotoWheelNavigation? = nil) {
         self.request = request
         self.store = store
         self.media = media
@@ -36,6 +46,7 @@ public struct PhotoWheelScreen: View {
         self.similar = similar
         self.onBack = onBack
         self.onCommitDeletes = onCommitDeletes
+        self.navigation = navigation
     }
 
     public var body: some View {
@@ -77,6 +88,13 @@ public struct PhotoWheelScreen: View {
                 PhotoWheelDiagnostics.log.info("similar photos=\(stats.photos) computed=\(stats.computed) cached=\(stats.fromCache) groups=\(stats.groups) seconds=\(stats.seconds)")
             }
         }
+        .onAppear { [navigation, controls, media, onBack, onCommitDeletes] in
+            navigation?.back = { [weak controls] in
+                guard let controls, controls.engine?.handleDetailBack() != true else { return }
+                Self.leave(controls, queue: media.deleteQueue, onBack: onBack, onCommitDeletes: onCommitDeletes)
+            }
+        }
+        .onDisappear { navigation?.back = nil }
         .onChange(of: queue.count) { old, count in
             if count == 0 { pendingExpanded = false }
             if count > old, !reduceMotion { controls.pulse() }
@@ -87,19 +105,24 @@ public struct PhotoWheelScreen: View {
             if queue.isSizing { _ = await media.sizes.resolveAll(Array(ids)) }
             if !Task.isCancelled, queue.pendingIDs == ids { measuredPending = ids }
         }
-        .task(id: controls.shouldAutoLeave) {
-            guard controls.shouldAutoLeave else { return }
+        .task(id: controls.shouldAutoLeave && queue.isEmpty) {
+            guard controls.shouldAutoLeave, queue.isEmpty else { return }
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, controls.shouldAutoLeave else { return }
+            guard !Task.isCancelled, controls.shouldAutoLeave, queue.isEmpty else { return }
             leave()
         }
     }
 
     private func leave() {
-        guard !didLeave else { return }
-        didLeave = true
-        controls.engine?.finishPendingFlight()
-        if !media.deleteQueue.isEmpty { onCommitDeletes() }
+        Self.leave(controls, queue: media.deleteQueue, onBack: onBack, onCommitDeletes: onCommitDeletes)
+    }
+
+    private static func leave(_ controls: PhotoWheelControls, queue: DeleteQueue,
+                              onBack: () -> Void, onCommitDeletes: () -> Void) {
+        guard !controls.didLeave else { return }
+        controls.didLeave = true
+        controls.engine?.prepareToLeave()
+        if !queue.isEmpty { onCommitDeletes() }
         onBack()
     }
 
@@ -159,6 +182,7 @@ public struct PhotoWheelScreen: View {
                 StagePill(Text("撤销上一项", bundle: .module), systemImage: "arrow.uturn.backward") {
                     controls.engine?.undo()
                 }
+                .disabled(media.deleter.isCommitting)
                 StagePill(Text("移到最近删除", bundle: .module), systemImage: "trash",
                           fill: Stage.delete) {
                     controls.engine?.finishPendingFlight()
@@ -192,6 +216,7 @@ public struct PhotoWheelScreen: View {
 @MainActor @Observable
 final class PhotoWheelControls {
     @ObservationIgnored weak var engine: PhotoWheelController?
+    @ObservationIgnored var didLeave = false
     var safeInsets: StageInsets?
     var detailVisible = false
     var empty = false

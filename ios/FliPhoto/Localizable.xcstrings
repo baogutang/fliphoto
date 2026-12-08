@@ -1,6 +1,42 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "全部照片" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "All Photos" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全部照片" } }
+      }
+    },
+    "好" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "OK" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "好" } }
+      }
+    },
+    "待删照片仍在队列中，你可以重试或撤销。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "The photos are still queued. You can try again or undo." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "待删照片仍在队列中，你可以重试或撤销。" } }
+      }
+    },
+    "无法移到最近删除" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t Move Photos to Recently Deleted" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法移到最近删除" } }
+      }
+    },
+    "正在读取相册" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Loading Photo Library" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在读取相册" } }
+      }
+    },
+    "返回" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Back" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "返回" } }
+      }
+    }
   },
   "version" : "1.0"
 }

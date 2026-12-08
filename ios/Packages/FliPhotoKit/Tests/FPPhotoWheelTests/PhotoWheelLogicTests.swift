@@ -1,6 +1,3 @@
-// Run in an FPPhotoWheel test target with FP_PHOTO_WHEEL_STANDALONE_TESTS defined.
-// The shipping package does not declare that target.
-#if FP_PHOTO_WHEEL_STANDALONE_TESTS
 import CoreGraphics
 import FPCore
 import FPMedia
@@ -174,4 +171,3 @@ private struct FixedFeatureExtractor: SimilarFeatureExtracting {
         SimilarClustering.cosine(a, b) >= 0.95
     }
 }
-#endif

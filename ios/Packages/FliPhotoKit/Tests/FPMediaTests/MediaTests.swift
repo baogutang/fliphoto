@@ -264,6 +264,29 @@ struct DeleteTests {
         await drain()
         #expect(media.library.items.count == 26)
     }
+
+    @Test func committingFromDetailLeavesEarlierMarksQueued() async throws {
+        let media = MediaServices.demo(store: .inMemory(), count: 2, now: demoNow)
+        await media.library.reload()
+        let earlier = try #require(media.library.items.first)
+        let selected = try #require(media.library.items.last)
+        media.deleteQueue.mark(earlier)
+        media.deleteQueue.mark(selected)
+
+        let result = try #require(try await media.deleter.commit(limitingTo: [selected.id]))
+        #expect(result.count == 1)
+        #expect(media.library.items == [earlier])
+        #expect(media.deleteQueue.undoLast() == earlier)
+    }
+
+    @Test func cancellingConfirmationLeavesMarksAvailableToUndo() async throws {
+        let media = MediaServices(source: SilentSource(), store: .inMemory())
+        let photo = p("keep", minutes: 0)
+        media.deleteQueue.mark(photo)
+        #expect(try await media.deleter.commit(limitingTo: [photo.id]) == nil)
+        #expect(media.deleteQueue.undoLast() == photo)
+    }
+
 }
 
 @Suite("Similar clustering")

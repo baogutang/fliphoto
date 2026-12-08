@@ -26,9 +26,16 @@ public struct PhotoWheelLab: View {
     public var body: some View {
         let books = BookShelf.build(photos: media.library.items, customBooks: store.customBooks)
         let start = options.string("start")
-        let book = start.flatMap { id in books.first { $0.isYearBook && $0.photos.contains { $0.id == id } } }
+        let requestedBook = options["book"].flatMap { id in books.first { $0.id == id } }
+        let book = requestedBook
+            ?? start.flatMap { id in books.first { $0.isYearBook && $0.photos.contains { $0.id == id } } }
             ?? books.first { $0.isYearBook }
-        let month = options.int("month").flatMap { m in book?.months.first { $0.month == m } }
+        let month = options.int("month").flatMap { number in
+            let requested = book?.months.first { $0.month == number }
+            if requestedBook != nil || !media.isDemo || requested?.photos.isEmpty == false { return requested }
+            return books.lazy.filter(\.isYearBook).flatMap(\.months)
+                .first { $0.month == number && !$0.photos.isEmpty }
+        }
         let stressTest = month == nil && (options.int("repeat") ?? 1) > 1
         let request = PhotoWheelRequest(
             items: month?.photos ?? (stressTest ? media.library.items : book?.photos ?? []),
@@ -71,7 +78,8 @@ public struct PhotoDetailLab: View {
     public var body: some View {
         let items = media.library.items
         let wantVideo = options.bool("video") ?? false
-        let photo = options.string("id").flatMap { media.library.photo(id: $0) } ?? items.first { $0.isVideo == wantVideo } ?? items.first
+        let id = options["id"] ?? options["start"]
+        let photo = id.flatMap { media.library.photo(id: $0) } ?? items.first { $0.isVideo == wantVideo } ?? items.first
         if let photo, showingDetail {
             PhotoDetailScreen(photo: photo, store: store, media: media, sensory: sensory,
                               isMarkedForDelete: media.deleteQueue.contains(photo.id),

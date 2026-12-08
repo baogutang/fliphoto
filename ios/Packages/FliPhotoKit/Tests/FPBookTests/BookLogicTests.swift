@@ -1,6 +1,3 @@
-#if FPBOOK_LOGIC_TESTS
-// The shipping manifest has no FPBook test target. Compile this file in a local FPBookTests
-// target with FPBOOK_LOGIC_TESTS defined and FPBook built with testing enabled.
 import CoreGraphics
 import FPCore
 import FPPhysics
@@ -205,4 +202,3 @@ struct BookLogicTests {
         }
     }
 }
-#endif

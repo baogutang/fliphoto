@@ -32,6 +32,26 @@ public final class HomeWheelState {
         return view.wheel.itemPose(at: index, in: window)
     }
 
+    /// The same raster currently visible on the wheel, for the root's flight layer.
+    public func bookArtwork(bookID: String) -> CGImage? {
+        guard let view, let index = view.index(for: bookID),
+              let slot = view.wheel.slot(at: index) else { return nil }
+        return view.displayedCovers[ObjectIdentifier(slot)]
+    }
+
+    /// Called inside the root's disabled-actions transaction.
+    public func presentDeparture(bookID: String?, offset: CGVector = .zero, opacity: Float = 1) {
+        guard let view else { return }
+        view.flightBookID = bookID
+        view.wheel.layer.setAffineTransform(CGAffineTransform(translationX: offset.dx, y: offset.dy))
+        view.wheel.layer.opacity = opacity
+    }
+
+    public func stopScrolling() {
+        guard let wheel = view?.wheel, wheel.isMoving else { return }
+        wheel.snap(toIndex: wheel.nearestIndex)
+    }
+
     /// Springs the wheel to [bookID] (no-op if absent).
     public func select(bookID: String) async {
         guard let view, let index = view.index(for: bookID) else { return }
@@ -175,6 +195,14 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
     private var callbacks: HomeWheelScreen?
     private var sizeKey: ArtworkSize?
     private var prefetchScheduled = false
+    fileprivate var displayedCovers: [ObjectIdentifier: CGImage] = [:]
+    var flightBookID: String? {
+        didSet { if oldValue != flightBookID { updateHiddenBook() } }
+    }
+
+    private func updateHiddenBook() {
+        wheel.hiddenIndex = (flightBookID ?? callbacks?.hiddenBookID).flatMap { indicesByID[$0] }
+    }
 
     init(thumbnails: ThumbnailLoader, sensory: Sensory) {
         self.sensory = sensory
@@ -210,7 +238,8 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
         super.layoutSubviews()
         let layout = StageLayout(size: bounds.size)
         backdrop.frame = layout.stageRect
-        wheel.frame = bounds
+        wheel.bounds = CGRect(origin: .zero, size: bounds.size)
+        wheel.center = CGPoint(x: bounds.midX, y: bounds.midY)
         let safeRect = window.map { window in
             convert(window.bounds.inset(by: window.safeAreaInsets), from: window).intersection(bounds)
         } ?? bounds
@@ -261,7 +290,9 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
             coverWatch = ObservationWatch({ store.coverConfigs }) { [weak self] _ in
                 guard let self else { return }
                 self.rebuildArtworkKeys(force: true)
-                self.wheel.reloadData()
+                for index in self.keys.indices {
+                    if let slot = self.wheel.slot(at: index) { self.wheel(self.wheel, configure: slot) }
+                }
                 self.refreshAccessibility()
             }
         }
@@ -280,7 +311,7 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
             wheel.reloadData(selecting: selected.map { AnyHashable(books[$0].id) })
             publishInitialSelection()
         }
-        wheel.hiddenIndex = screen.hiddenBookID.flatMap { indicesByID[$0] }
+        updateHiddenBook()
         refreshAccessibility()
     }
 
@@ -378,6 +409,7 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
     private func bind(_ image: HomeArtwork?, to slot: OrbitalWheelSlot, scale: CGFloat) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        displayedCovers[ObjectIdentifier(slot)] = image?.cover
         slot.labelView.layer.contentsScale = scale
         slot.itemView.layer.contentsScale = scale
         slot.labelView.layer.contents = image?.label
@@ -404,7 +436,7 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
             bind(image, to: slot, scale: key.scale)
         } else {
             artwork.allowRetry(key)
-            if oldKey?.bookID != key.bookID || oldKey?.loaderID != key.loaderID || oldKey?.cover != key.cover {
+            if oldKey?.bookID != key.bookID || oldKey?.loaderID != key.loaderID {
                 bind(nil, to: slot, scale: key.scale)
             }
         }
