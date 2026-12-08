@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import app.fliphoto.data.BookKind
 import app.fliphoto.data.Photo
 import app.fliphoto.media.DeleteQueue
-import app.fliphoto.media.SimilarIndex
+import app.fliphoto.media.rememberSimilarIndex
 import app.fliphoto.photowheel.PhotoWheelDebug
 import app.fliphoto.photowheel.PhotoWheelRequest
 import app.fliphoto.photowheel.PhotoWheelScreen
@@ -64,7 +64,7 @@ fun LabPhotoWheel(env: LabEnv) {
         0
     }
     val queue = remember { DeleteQueue() }
-    val similar = remember { SimilarIndex(context) }
+    val similar = rememberSimilarIndex(context)
 
     val book = remember(env.books) { env.books.filter { it.kind == BookKind.YEAR && it.year != null }.maxByOrNull { it.year ?: 0 } }
     val month = env.args["month"]?.toIntOrNull()?.takeIf { it in 1..12 }
@@ -123,9 +123,10 @@ fun LabPhotoWheel(env: LabEnv) {
                     Log.i("FpLab", "onBack pending=${queue.pending.size}")
                     inside = false
                 },
-                onCommitDeletes = {
+                onCommitDeletes = { finished ->
                     say("移到最近删除 ${queue.pending.size} 项（实验室只提示，不删除）")
                     Log.i("FpLab", "onCommitDeletes ids=${queue.pending.map { it.id }}")
+                    finished()
                 },
             )
         }

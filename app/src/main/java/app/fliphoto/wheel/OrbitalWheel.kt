@@ -114,6 +114,7 @@ fun OrbitalWheel(
     orientation: StageOrientation = LocalStageOrientation.current,
     showPointer: Boolean = true,
     cacheLayers: Boolean = true,
+    contentCount: Int? = null,
     key: (index: Int) -> Any = { it },
     onDetent: (index: Int) -> Unit = {},
     onSelectedTap: (index: Int) -> Unit = {},
@@ -207,10 +208,10 @@ fun OrbitalWheel(
         content = {
             val radius = geometry.composeRadius
             // Items: [a − r, a + r + 1] around a = floor(position), moving at whole positions.
-            SlotRing(state, isLabel = false, back = radius, ahead = radius + 1, key, itemRenderScale, itemInset, cacheLayers, item)
+            SlotRing(state, isLabel = false, back = radius, ahead = radius + 1, key, itemRenderScale, itemInset, cacheLayers, contentCount, item)
             // Labels sit closer together and fade out further away: one more each side, and a
             // quarter step out of phase so they never enter in the same frame as an item.
-            SlotRing(state, isLabel = true, back = radius + 1, ahead = radius + 1, key, labelRenderScale, labelInset, cacheLayers, label)
+            SlotRing(state, isLabel = true, back = radius + 1, ahead = radius + 1, key, labelRenderScale, labelInset, cacheLayers, contentCount, label)
         },
     ) { measurables, constraints ->
         if (WheelTrace.enabled) android.os.Trace.beginSection("wheel:measure")
@@ -365,12 +366,15 @@ private fun SlotRing(
     renderScale: Float,
     inset: () -> Int,
     cacheLayers: Boolean,
+    contentCount: Int?,
     content: @Composable (index: Int, isSelected: Boolean) -> Unit,
 ) {
     if (WheelTrace.enabled) SideEffect { WheelTrace.wheel++ }
-    val count = state.itemCount
+    val stateCount = state.itemCount
+    val count = contentCount ?: stateCount
     if (count == 0) return
-    val anchor = if (isLabel) state.labelWindowAnchor else state.windowAnchor
+    val rawAnchor = if (isLabel) state.labelWindowAnchor else state.windowAnchor
+    val anchor = if (count < stateCount) rawAnchor.coerceAtMost(count - 1) else rawAnchor
     val first = (anchor - back).coerceAtLeast(0)
     val last = (anchor + ahead).coerceAtMost(count - 1)
     // Slot k keeps the key it shows while that key stays in the window; a key entering the window

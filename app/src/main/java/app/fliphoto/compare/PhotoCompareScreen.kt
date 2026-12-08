@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material3.Text
@@ -45,6 +46,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -211,9 +215,19 @@ internal fun PhotoCompareScreen(
     pair: Comparison,
     onBack: () -> Unit,
     active: Boolean = true,
-    onKeep: (Photo) -> Unit,
+    pendingId: Long?,
+    onMark: (Photo, Photo) -> Unit,
+    onUndo: (Long) -> Unit,
 ) {
     BackHandler(enabled = active, onBack = onBack)
+    fun keep(photo: Photo) {
+        val other = if (photo.id == pair.first.id) pair.second else pair.first
+        if (pendingId == other.id) {
+            onUndo(other.id)
+        } else {
+            onMark(other, photo)
+        }
+    }
     val orientation = LocalStageOrientation.current
     val scope = rememberCoroutineScope()
     val transform = remember(pair.first.id, pair.second.id) { CompareTransform() }
@@ -240,15 +254,29 @@ internal fun PhotoCompareScreen(
                 StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), onBack, atmosphere = Stage.Night)
                 Text(stringResource(R.string.cleanup_compare), style = Stage.title(20.sp, Stage.Night.ink))
             }
+            if (pendingId != null) {
+                Row(
+                    Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.cleanup_compare_kept),
+                        Modifier.weight(1f),
+                        style = Stage.body(14.sp, Stage.Night.ink),
+                    )
+                    StagePill(stringResource(R.string.cleanup_compare_undo), { onUndo(pendingId) }, atmosphere = Stage.Night)
+                }
+            }
             if (orientation.isLandscape) {
-                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ComparePane(pair.first, 1, sharper, larger, transform, scope, onKeep, Modifier.weight(1f))
-                    ComparePane(pair.second, 2, sharper, larger, transform, scope, onKeep, Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ComparePane(pair.first, 1, sharper, larger, transform, scope, pendingId == pair.first.id, ::keep, Modifier.weight(1f))
+                    ComparePane(pair.second, 2, sharper, larger, transform, scope, pendingId == pair.second.id, ::keep, Modifier.weight(1f))
                 }
             } else {
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ComparePane(pair.first, 1, sharper, larger, transform, scope, onKeep, Modifier.weight(1f))
-                    ComparePane(pair.second, 2, sharper, larger, transform, scope, onKeep, Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ComparePane(pair.first, 1, sharper, larger, transform, scope, pendingId == pair.first.id, ::keep, Modifier.weight(1f))
+                    ComparePane(pair.second, 2, sharper, larger, transform, scope, pendingId == pair.second.id, ::keep, Modifier.weight(1f))
                 }
             }
         }
@@ -263,6 +291,7 @@ private fun ComparePane(
     larger: Long?,
     transform: CompareTransform,
     scope: CoroutineScope,
+    pending: Boolean,
     onKeep: (Photo) -> Unit,
     modifier: Modifier,
 ) {
@@ -386,12 +415,22 @@ private fun ComparePane(
                 contentDescription = stringResource(R.string.cleanup_compare_photo, number),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = if (pending) 0.45f else 1f
                     scaleX = transform.zoom
                     scaleY = transform.zoom
                     translationX = transform.x * size.width
                     translationY = transform.y * size.height
                 },
             )
+            if (pending) {
+                Text(
+                    stringResource(R.string.cleanup_compare_pending),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                        .background(Stage.Delete, RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = Stage.title(13.sp, Stage.Night.bg),
+                )
+            }
         }
         Row(
             Modifier.fillMaxWidth(),

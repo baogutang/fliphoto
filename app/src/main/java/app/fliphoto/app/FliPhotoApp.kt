@@ -52,7 +52,7 @@ import app.fliphoto.data.PhotoRepository
 import app.fliphoto.home.rememberHomeWheelState
 import app.fliphoto.media.DeleteQueue
 import app.fliphoto.media.MediaLibrary
-import app.fliphoto.media.SimilarIndex
+import app.fliphoto.media.rememberSimilarIndex
 import app.fliphoto.media.rememberDeleteCommitter
 import app.fliphoto.onboarding.PermissionScreen
 import app.fliphoto.sensory.BookSoundEngine
@@ -94,16 +94,15 @@ fun FliPhotoApp(forcedOrientation: StageOrientation? = null, memoryLaunch: Memor
         var deniedOnce by rememberSaveable { mutableStateOf(false) }
         val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             access = hasMediaAccess(context)
+            MemoriesWidget.refreshInstalled(context)
             if (!access) deniedOnce = true
         }
-        // Back from the system settings (or a "selected photos" change): check again.
-        LifecycleResumeEffect(Unit) {
+        val formats = rememberLocalizedFormats()
+        LifecycleResumeEffect(formats) {
             access = hasMediaAccess(context)
+            MemoriesWidget.refreshInstalled(context)
             onPauseOrDispose { }
         }
-
-        val formats = rememberLocalizedFormats()
-        LaunchedEffect(access, formats) { MemoriesWidget.refreshInstalled(context) }
 
         if (!access) {
             SystemBarIcons(night = false)
@@ -123,10 +122,19 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
     val scope = rememberCoroutineScope()
     val library = remember { MediaLibrary(context, scope) }
     DisposableEffect(library) { onDispose { library.close() } }
-    LaunchedEffect(library) { library.reload() }
+    var wasPartial by remember(library) { mutableStateOf(hasPartialMediaAccess(context)) }
+    LifecycleResumeEffect(library) {
+        val partial = hasPartialMediaAccess(context)
+        val needsReload = library.reloadCount == 0 || partial || wasPartial
+        wasPartial = partial
+        val reload = if (needsReload && hasMediaAccess(context)) {
+            scope.launch { library.reload() }
+        } else null
+        onPauseOrDispose { reload?.cancel() }
+    }
 
     val deleteQueue = remember { DeleteQueue() }
-    val similar = remember { SimilarIndex(context) }
+    val similar = rememberSimilarIndex(context)
     val home = rememberHomeWheelState()
     val nav = rememberSaveable(
         saver = listSaver(save = { it.encode() }, restore = { Nav(Nav.decode(it), scope) }),
@@ -138,6 +146,13 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
     // The shelf follows the library, the favourites and the custom books; built off the main thread.
     val loaded = library.reloadCount > 0
     val items = library.items
+    val accessibleIds = library.accessibleIds
+    LaunchedEffect(loaded, accessibleIds) {
+        if (loaded) {
+            deleteQueue.retainAccessible(accessibleIds)
+            app.timelineQueue.retainAccessible(accessibleIds)
+        }
+    }
     val favorites = store.favoriteIds.keys.toSet()
     val custom = store.customBooks.toList()
     var savedMemoryDay by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -179,7 +194,7 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
 
     PrepareCleanup(app, loaded)
 
-    // Deletes are committed here, at the root: the wheel asks and leaves at once.
+    // The root receives system confirmation results throughout the wheel transition.
     app.committer = rememberDeleteCommitter(deleteQueue, library, store)
     app.timelineCommitter = rememberDeleteCommitter(app.timelineQueue, library, store)
 

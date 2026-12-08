@@ -155,6 +155,12 @@ class MemoriesWidget : AppWidgetProvider() {
                 }
             }
 
+            val canRead = hasAccess && hasMediaAccess(context)
+            if (!canRead) {
+                selected = null
+                bitmap?.recycle()
+                bitmap = null
+            }
             val click = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             val title = when {
@@ -167,7 +173,7 @@ class MemoriesWidget : AppWidgetProvider() {
             }
             val detail = when {
                 selected != null -> formats.date(selected.dateMillis)
-                !hasAccess -> context.getString(R.string.widget_memories_permission)
+                !canRead -> context.getString(R.string.widget_memories_permission)
                 else -> context.getString(R.string.widget_memories_empty)
             }
             if (selected != null) {
@@ -178,7 +184,7 @@ class MemoriesWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.memory_title, title)
             views.setTextViewText(R.id.memory_date, detail)
             views.setContentDescription(R.id.memory_refresh, context.getString(R.string.widget_memories_refresh))
-            if (bitmap != null) views.setImageViewBitmap(R.id.memory_image, bitmap)
+            views.setImageViewBitmap(R.id.memory_image, bitmap)
             views.setViewVisibility(R.id.memory_image, if (bitmap == null) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.memory_shade, if (bitmap == null) View.GONE else View.VISIBLE)
             views.setViewVisibility(R.id.memory_refresh, if (selected != null && candidates.size > 1) View.VISIBLE else View.GONE)

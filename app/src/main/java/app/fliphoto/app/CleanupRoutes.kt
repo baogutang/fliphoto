@@ -22,7 +22,9 @@ import app.fliphoto.cleanup.similarSelection
 import app.fliphoto.onboarding.EmptyLibraryScreen
 import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
+import app.fliphoto.stats.CleanedItem
 import app.fliphoto.stats.CleanupRecordPage
+import app.fliphoto.stats.cleanedItemKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -37,31 +39,56 @@ internal fun PrepareCleanup(app: AppState, loaded: Boolean) {
         it == Route.CleanupRecord || (it is Route.Wheel && it.scope.bookId == null && it.scope.month != null)
     }
     LaunchedEffect(loaded, items, needed) {
-        if (loaded && needed && app.cleanup?.selections?.get(CleanupCategory.All)?.items !== items) {
-            app.cleanup = withContext(Dispatchers.Default) { CleanupCatalog.scan(items) }
+        if (loaded && app.cleanup?.selections?.get(CleanupCategory.All)?.items !== items) {
+            app.cleanup = if (needed) withContext(Dispatchers.Default) { CleanupCatalog.scan(items) } else null
         }
     }
     LaunchedEffect(loaded, items, categories) {
-        if (loaded && categories && app.similarSource !== items) {
-            val groups = app.similar.groupsFor(items)
-            app.similarCleanup = withContext(Dispatchers.Default) { similarSelection(items, groups) }
-            app.similarSource = items
+        if (loaded && app.similarSource !== items) {
+            if (!categories) {
+                app.similarCleanup = null
+                app.similarSource = null
+            } else {
+                val groups = app.similar.groupsFor(items)
+                app.similarCleanup = withContext(Dispatchers.Default) { similarSelection(items, groups) }
+                app.similarSource = items
+            }
         }
     }
 }
 
 @Composable
 internal fun CleanupRoute(app: AppState) {
-    CleanupPage(app.cleanup, app.similarCleanup, onBack = { app.nav.pop() }) {
+    val items = app.library.items
+    val catalog = app.cleanup?.takeIf { it.selections[CleanupCategory.All]?.items === items }
+    val similar = app.similarCleanup?.takeIf { app.similarSource === items }
+    CleanupPage(catalog, similar, onBack = { app.nav.pop() }) {
         app.nav.push(Route.Wheel(WheelScope.All.copy(category = it)))
     }
 }
 
 @Composable
 internal fun CleanupRecordRoute(app: AppState) {
-    val catalog = app.cleanup
-    val remaining = remember(catalog) { catalog?.months.orEmpty().mapValues { it.value.size } }
-    CleanupRecordPage(app.store.totalBytesCleaned, app.store.cleanupHistory, remaining, onBack = { app.nav.pop() }) {
+    val items = app.library.items
+    val catalog = app.cleanup?.takeIf { it.selections[CleanupCategory.All]?.items === items }
+    val activeByMonth = catalog?.months.orEmpty()
+    val remaining = remember(catalog) { activeByMonth.mapValues { it.value.size } }
+    val history = app.store.cleanupHistory
+    val recorded = app.store.cleanupRecordedKeys
+    val restoredByMonth = remember(catalog, history, recorded) {
+        if (recorded.isEmpty()) emptyMap() else history.keys.associateWith { month ->
+            activeByMonth[month].orEmpty().count { photo ->
+                cleanedItemKey(CleanedItem(photo.id, photo.dateMillis, photo.sizeBytes)) in recorded
+            }
+        }
+    }
+    CleanupRecordPage(
+        app.store.totalBytesCleaned,
+        history,
+        remaining,
+        onBack = { app.nav.pop() },
+        restoredByMonth = restoredByMonth,
+    ) {
         app.nav.push(Route.Wheel(WheelScope(null, it.year, it.monthValue, null)))
     }
 }

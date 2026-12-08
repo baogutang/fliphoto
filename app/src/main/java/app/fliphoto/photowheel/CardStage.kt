@@ -165,6 +165,25 @@ internal class CardStage(
     /** Nothing lifted, no transition: list edits may run. */
     val isIdle: Boolean get() = lifted == null
 
+    fun discardInaccessibleCard() {
+        swipeJob?.cancel()
+        detailJob?.cancel()
+        chromeJob?.cancel()
+        phase = DetailPhase.None
+        infoShown = false
+        dragging = false
+        flying = false
+        detail = 0f
+        detailVelocity = 0f
+        chrome = 0f
+        glow = 0f
+        endDx = 0f
+        endDy = 0f
+        endScale = 1f
+        zoom.reset()
+        releaseIfDone()
+    }
+
     // ------------------------------------------------------------ lift / release
 
     private fun lift(entry: WheelEntry, index: Int) {

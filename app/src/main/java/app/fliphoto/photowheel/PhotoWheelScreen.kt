@@ -138,7 +138,7 @@ private val LandscapeBox = WheelItemBox(width = 0.50f, height = 0.56f)
  *
  * @param onCommitDeletes the integrator shows the system "move to recently deleted" confirmation
  *   for everything in [deleteQueue]. Called from the queue pill, and on the way out (back, or the
- *   range has been emptied) when the queue is not empty — [onBack] follows right after.
+ *   range has been emptied) when the queue is not empty. Calls back when confirmation finishes.
  */
 @Composable
 fun PhotoWheelScreen(
@@ -149,8 +149,9 @@ fun PhotoWheelScreen(
     deleteQueue: DeleteQueue,
     similar: SimilarIndex,
     onBack: () -> Unit,
-    onCommitDeletes: () -> Unit,
+    onCommitDeletes: (onFinished: () -> Unit) -> Unit,
     modifier: Modifier = Modifier,
+    accessibleIds: Set<Long>? = null,
 ) {
     if (PhotoWheelDebug.trace) SideEffect { PhotoWheelDebug.screenComposes++ }
     val context = LocalContext.current
@@ -159,14 +160,13 @@ fun PhotoWheelScreen(
     val scope = rememberCoroutineScope()
 
     val formats = rememberLocalizedFormats()
-    val model = remember(deleteQueue, formats) {
-        PhotoWheelModel(request.items, Snapshot.withoutReadObservation { deleteQueue.pendingIds }, request.similarGroups, formats)
-    }
-    val startIndex = remember(model) { model.indexOf(request.startPhotoId).coerceAtLeast(0) }
+    val model = remember(deleteQueue, formats) { PhotoWheelModel(formats) }
+    var initialLoad by remember(model) { mutableStateOf(true) }
+    var requestedOrder by remember { mutableStateOf(PhotoWheelOrder.Recommended) }
     // Not observed here: every list edit sets the wheel's count itself, and a delete must not
     // recompose the whole screen.
     val entryCount = Snapshot.withoutReadObservation { model.entries.size }
-    val wheel = rememberWheelState(initialIndex = startIndex, itemCount = entryCount)
+    val wheel = rememberWheelState(itemCount = entryCount)
     val zoom = rememberZoomableState()
     val stage = remember(model, wheel) { CardStage(scope, wheel, model, deleteQueue, haptics, sounds, zoom) }
     val decor = rememberWheelDecor()
@@ -178,12 +178,24 @@ fun PhotoWheelScreen(
     val currentOnBack by rememberUpdatedState(onBack)
     val currentOnCommit by rememberUpdatedState(onCommitDeletes)
     var comparison by remember { mutableStateOf<Comparison?>(null) }
+    fun isAccessible(id: Long): Boolean = accessibleIds?.contains(id) != false
+
+    LaunchedEffect(accessibleIds) {
+        if (stage.lifted?.id?.let(::isAccessible) == false) stage.discardInaccessibleCard()
+        if (comparison?.let { !isAccessible(it.first.id) || !isAccessible(it.second.id) } == true) {
+            comparison = null
+        }
+    }
     var left by remember { mutableStateOf(false) }
-    fun leave() {
+    fun navigateBack() {
         if (left) return
         left = true
-        if (!deleteQueue.isEmpty) currentOnCommit()
         currentOnBack()
+    }
+
+    fun leave() {
+        if (left) return
+        if (deleteQueue.isEmpty) navigateBack() else currentOnCommit(::navigateBack)
     }
 
     // ------------------------------------------------------------ list upkeep
@@ -202,7 +214,7 @@ fun PhotoWheelScreen(
         if (k < 0) {
             // The selected photo went away: the next one in the old order that is still here.
             k = (at until before.size).firstNotNullOfOrNull { j -> model.indexOf(before[j].id).takeIf { it >= 0 } }
-                ?: (after.size - 1)
+                ?: if (before.isEmpty()) 0 else after.lastIndex
         }
         val offsets = if (animate && before != after) {
             val previous = before.mapIndexed { i, entry -> entry.id to (wheel.displayIndex(i) - position) }.toMap()
@@ -233,22 +245,27 @@ fun PhotoWheelScreen(
         }
     }
 
-    // A new range from the caller (the library changed), then the similar groups for it.
-    LaunchedEffect(model, request.items, request.similarGroups) {
-        if (request.items !== model.source) {
-            awaitIdle()
-            editKeepingSelection { model.replaceSource(request.items) }
-        }
-        if (PhotoWheelDebug.skipSimilar) return@LaunchedEffect
-        val groups = request.similarGroups ?: similar.groupsFor(request.items)
-        awaitIdle()
-        editKeepingSelection(animate = true) { model.applyGroups(groups) }
-        PhotoWheelDebug.similarGroups = groups.size
-        if (PhotoWheelDebug.trace) Log.i("FpWheel", "similar groups=${groups.size} sizes=${groups.take(8).map { it.ids.size }}")
+    var groups by remember(request.items, request.similarGroups) { mutableStateOf(request.similarGroups) }
+    LaunchedEffect(request.items, request.similarGroups) {
+        if (!PhotoWheelDebug.skipSimilar && request.similarGroups == null) groups = similar.groupsFor(request.items)
     }
-
-    // Decode the cards around the start before they are needed.
-    LaunchedEffect(model) { prefetchAround(context, model, startIndex, 8) }
+    LaunchedEffect(model, request.items, groups, requestedOrder) {
+        val prepared = model.prepare(request.items, deleteQueue.pendingIds, groups, requestedOrder)
+        awaitIdle()
+        val first = initialLoad
+        editKeepingSelection(
+            animate = !first && model.source === request.items,
+            preferred = request.startPhotoId.takeIf { first },
+        ) {
+            model.applyPrepared(prepared, deleteQueue.pendingIds)
+        }
+        if (first) {
+            initialLoad = false
+            prefetchAround(context, model, wheel.nearestIndex, 8)
+        }
+        PhotoWheelDebug.similarGroups = model.groupCount
+        if (PhotoWheelDebug.trace) Log.i("FpWheel", "similar groups=${model.groupCount}")
+    }
 
     if (PhotoWheelDebug.trace) {
         LaunchedEffect(wheel) {
@@ -286,10 +303,12 @@ fun PhotoWheelScreen(
     }
 
     val empty by remember(model) { derivedStateOf { model.entries.isEmpty() } }
-    // Cleared out here (or everything was already queued): say so, then go back by itself. An
-    // empty range (nothing handed over yet) only shows the text and waits for the back pill.
+    // Auto-submit after the user clears the wheel. Re-entry with an entirely marked range
+    // keeps the queue available for undo.
     val cleared by remember(model) { derivedStateOf { model.entries.isEmpty() && model.source.isNotEmpty() } }
-    if (cleared) {
+    var hadVisiblePhotos by remember(model) { mutableStateOf(false) }
+    SideEffect { if (!empty) hadVisiblePhotos = true }
+    if (cleared && hadVisiblePhotos && model.hidden.isNotEmpty()) {
         LaunchedEffect(Unit) {
             delay(1000)
             leave()
@@ -322,14 +341,15 @@ fun PhotoWheelScreen(
                     store = store,
                     decor = decor,
                     landscape = quarter,
+                    accessibleIds = accessibleIds,
                     onDetent = { i ->
                         if (SystemClock.uptimeMillis() >= stage.muteDetentsUntil) haptics.wheelDetent()
                         prefetchAround(context, model, i, 6)
                     },
                 )
-            } else {
+            } else if (!initialLoad) {
                 Text(
-                    text = if (cleared) stringResource(R.string.cleanup_done) else stringResource(R.string.photos_empty),
+                    text = if (cleared && hadVisiblePhotos) stringResource(R.string.cleanup_done) else stringResource(R.string.photos_empty),
                     style = Stage.title(17.sp, Stage.Night.inkSoft),
                     textAlign = TextAlign.Center,
                     modifier = Modifier
@@ -353,10 +373,10 @@ fun PhotoWheelScreen(
                     .widthIn(max = (LocalConfiguration.current.screenWidthDp - 94).coerceAtLeast(48).dp)
                     .turnInPlace(quarter) { rotation.value },
             )
-            WheelSortControl(model.order, quarter, rotation = { rotation.value }) { order ->
+            WheelSortControl(requestedOrder, quarter, rotation = { rotation.value }) { order ->
                 if (stage.isIdle && model.entries.isNotEmpty()) {
                     haptics.tapClick()
-                    editKeepingSelection(animate = true) { model.changeOrder(order) }
+                    requestedOrder = order
                 }
             }
 
@@ -394,7 +414,7 @@ fun PhotoWheelScreen(
                     },
                     onCommit = {
                         pillExpanded = false
-                        currentOnCommit()
+                        currentOnCommit {}
                     },
                     quarter = quarter,
                     rotation = { rotation.value },
@@ -403,25 +423,46 @@ fun PhotoWheelScreen(
             }
         }
 
-        LiftedLayers(stage, store, decor, haptics, rotation = { rotation.value }, quarter = quarter)
-        val pair = comparison
+        LiftedLayers(stage, store, decor, haptics, rotation = { rotation.value }, quarter = quarter, accessibleIds = accessibleIds)
+        val pair = comparison?.takeIf { isAccessible(it.first.id) && isAccessible(it.second.id) }
         var lastPair by remember { mutableStateOf<Comparison?>(null) }
-        SideEffect { if (pair != null) lastPair = pair }
+        SideEffect {
+            if (pair != null) lastPair = pair
+            else if (lastPair?.let { !isAccessible(it.first.id) || !isAccessible(it.second.id) } == true) lastPair = null
+        }
         AnimatedVisibility(
             visible = pair != null,
             enter = slideInHorizontally(spring(0.9f, 300f)) { it },
             exit = slideOutHorizontally(spring(0.92f, 340f)) { it },
         ) {
-            (pair ?: lastPair)?.let { shown ->
-                PhotoCompareScreen(shown, onBack = { comparison = null }, active = pair != null) { keep ->
-                    if (comparison != null) {
-                        val remove = if (keep.id == shown.first.id) shown.second else shown.first
-                        comparison = null
-                        if (request.items.any { it.id == remove.id }) {
-                            editKeepingSelection(animate = true, preferred = keep.id) { stage.markFromComparison(remove) }
+            (pair ?: lastPair)?.takeIf { isAccessible(it.first.id) && isAccessible(it.second.id) }?.let { shown ->
+                PhotoCompareScreen(
+                    shown,
+                    onBack = { comparison = null },
+                    active = pair != null,
+                    pendingId = when {
+                        shown.first.id in deleteQueue.pendingIds -> shown.first.id
+                        shown.second.id in deleteQueue.pendingIds -> shown.second.id
+                        else -> null
+                    },
+                    onMark = { remove, keep ->
+                        if (comparison != null && isAccessible(remove.id)) {
+                            editKeepingSelection(animate = true, preferred = keep.id) {
+                                deleteQueue.unmark(keep.id)
+                                model.unhide(keep.id)
+                                stage.markFromComparison(remove)
+                            }
                         }
-                    }
-                }
+                    },
+                    onUndo = { id ->
+                        if (comparison != null) {
+                            editKeepingSelection(animate = true) {
+                                deleteQueue.unmark(id)
+                                model.unhide(id)
+                            }
+                        }
+                    },
+                )
             }
         }
     }
@@ -439,8 +480,10 @@ private fun LiftedLayers(
     haptics: HapticEngine,
     rotation: () -> Float,
     quarter: Boolean,
+    accessibleIds: Set<Long>?,
 ) {
     val lifted = stage.lifted
+    if (lifted != null && accessibleIds?.contains(lifted.id) == false) return
     if (lifted != null) LiftedCard(stage, lifted, store, decor)
 
     SwipeMarks(stage, rotation)
@@ -530,8 +573,12 @@ private fun PhotoOrbit(
     store: AtelierStore,
     decor: WheelDecor,
     landscape: Boolean,
+    accessibleIds: Set<Long>?,
     onDetent: (Int) -> Unit,
 ) {
+    fun accessibleEntry(index: Int): WheelEntry? =
+        model.entries.getOrNull(index)?.takeIf { accessibleIds?.contains(it.id) != false }
+
     OrbitalWheel(
         state = wheel,
         modifier = Modifier.fillMaxSize(),
@@ -542,15 +589,9 @@ private fun PhotoOrbit(
         // window is drawn anew. Reading the entries here also re-runs the slot assignment on edits.
         key = { i -> model.entries.getOrNull(i)?.id ?: i },
         onDetent = onDetent,
-        onSelectedTap = { i -> stage.onSelectedTap(i) },
-        label = { i, _ ->
-            val e = model.entries.getOrNull(i)
-            if (e != null) WheelLabelItem(e, decor, stage)
-        },
-        item = { i, _ ->
-            val e = model.entries.getOrNull(i)
-            if (e != null) WheelCardItem(e, store, decor, stage)
-        },
+        onSelectedTap = { i -> if (accessibleEntry(i) != null) stage.onSelectedTap(i) },
+        label = { i, _ -> accessibleEntry(i)?.let { WheelLabelItem(it, decor, stage) } },
+        item = { i, _ -> accessibleEntry(i)?.let { WheelCardItem(it, store, decor, stage) } },
     )
 }
 

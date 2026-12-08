@@ -36,7 +36,7 @@ import app.fliphoto.detail.PhotoDetailScreen
 import app.fliphoto.media.DeleteQueue
 import app.fliphoto.media.DeleteResult
 import app.fliphoto.media.MediaLibrary
-import app.fliphoto.media.SimilarIndex
+import app.fliphoto.media.rememberSimilarIndex
 import app.fliphoto.media.rememberDeleteCommitter
 import app.fliphoto.media.settleConfirmed
 import app.fliphoto.stage.Stage
@@ -57,7 +57,7 @@ fun LabDetail(env: LabEnv) {
     val scope = rememberCoroutineScope()
     val library = remember { MediaLibrary(context, scope) }
     val queue = remember { DeleteQueue() }
-    val similar = remember { SimilarIndex(context) }
+    val similar = rememberSimilarIndex(context)
     val log = remember { mutableStateListOf<String>() }
     var panelOpen by remember { mutableStateOf(env.args["panel"] == "1") }
     var closed by remember { mutableStateOf(false) }

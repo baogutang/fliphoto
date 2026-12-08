@@ -130,11 +130,9 @@ fun TimelineScreen(
             // Item offsets count from the start of the content, i.e. below the content padding
             // (which is exactly the bar), so "starts above the bar's lower edge" is offset < 0.
             val info = gridState.layoutInfo
-            var g = -1
-            for (item in info.visibleItemsInfo) {
-                if (item.offset.y + info.beforeContentPadding < barPx - 1f) g = model.groupOf[item.index] else break
-            }
-            g
+            info.visibleItemsInfo.lastOrNull { it.offset.y + info.beforeContentPadding < barPx - 1f }
+                ?.let { model.groupForKey(it.key) }
+                ?.let(model::headerForGroup)
         }
     }
 
@@ -171,8 +169,8 @@ fun TimelineScreen(
                                     // While this month is pinned in the bar, the sliver of the
                                     // real heading peeking out under the bar is hidden (read in draw only).
                                     .graphicsLayer {
-                                        val g = pinned
-                                        alpha = if (g >= 0 && model.groupYear[g] == entry.year && model.groupMonth[g] == entry.month) 0f else 1f
+                                        val header = pinned
+                                        alpha = if (header != null && header.year == entry.year && header.month == entry.month) 0f else 1f
                                     },
                             ) {
                                 MonthTitle(entry.year, entry.month)
@@ -195,9 +193,8 @@ fun TimelineScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), onClick = onBack)
-            val g = pinned
-            if (g >= 0) {
-                Box(Modifier.padding(start = 12.dp)) { MonthTitle(model.groupYear[g], model.groupMonth[g]) }
+            pinned?.let { header ->
+                Box(Modifier.padding(start = 12.dp)) { MonthTitle(header.year, header.month) }
             }
         }
 
@@ -291,14 +288,20 @@ private fun FastScroller(
     var dragging by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
     var bubbleGroup by remember { mutableIntStateOf(0) }
-    val jump = remember { Channel<Int>(Channel.CONFLATED) }
+    val jump = remember(model) { Channel<Int>(Channel.CONFLATED) }
     val total = model.entries.size
 
-    LaunchedEffect(state) { for (i in jump) state.scrollToItem(i) }
+    LaunchedEffect(state, jump) {
+        for (i in jump) {
+            if (i in model.entries.indices) state.scrollToItem(i)
+        }
+    }
 
     val formats = rememberLocalizedFormats()
     val bubbleLabels = remember(model, formats) {
-        List(model.groupCount) { formats.monthYear(model.groupYear[it], model.groupMonth[it], short = true) }
+        List(model.groupCount) { group ->
+            model.headerForGroup(group)?.let { formats.monthYear(it.year, it.month, short = true) }
+        }
     }
 
     fun listProgress(): Float {
@@ -314,7 +317,8 @@ private fun FastScroller(
             .width(120.dp)
             .onSizeChanged { trackH = it.height.toFloat() },
     ) {
-        if (dragging) {
+        val label = bubbleLabels.getOrNull(bubbleGroup)
+        if (dragging && label != null) {
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -326,8 +330,7 @@ private fun FastScroller(
                     .background(Color(0xE61F1F21))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                val g = bubbleGroup.coerceIn(0, model.groupCount - 1)
-                Text(bubbleLabels[g], style = Stage.title(14.sp, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(label, style = Stage.title(14.sp, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Box(
@@ -355,9 +358,11 @@ private fun FastScroller(
                         change.consume()
                         val span = (trackH - handleH).coerceAtLeast(1f)
                         dragFrac = (dragFrac + dy / span).coerceIn(0f, 1f)
-                        val idx = (dragFrac * (total - 1)).roundToInt().coerceIn(0, total - 1)
-                        bubbleGroup = model.groupOf[idx]
-                        jump.trySend(idx)
+                        if (total > 0) {
+                            val idx = (dragFrac * (total - 1)).roundToInt().coerceIn(0, total - 1)
+                            bubbleGroup = model.groupOf.getOrNull(idx) ?: -1
+                            jump.trySend(idx)
+                        }
                     }
                 },
             contentAlignment = Alignment.CenterEnd,

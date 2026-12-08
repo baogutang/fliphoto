@@ -131,13 +131,15 @@ class AppState(
     fun bookIndex(id: String): Int = shelf?.indexOfFirst { it.id == id } ?: -1
 
     /** The wheel's queue goes to the system confirmation (it raises its own dialog). */
-    fun commitDeletes() { committer?.commit() }
+    fun commitDeletes(scope: WheelScope, onFinished: () -> Unit) {
+        committer?.commit(scope.encode(), onFinished)
+    }
 
     /** Delete from the timeline detail: this one photo, straight to the system confirmation. */
-    fun deleteFromTimeline(photo: app.fliphoto.data.Photo) {
+    fun deleteFromTimeline(photo: Photo, onFinished: () -> Unit) {
         timelineQueue.clear()
         timelineQueue.mark(photo)
-        timelineCommitter?.commit()
+        timelineCommitter?.commit(onFinished = onFinished)
     }
 
     // ------------------------------------------------------------------ book opens itself
@@ -203,16 +205,24 @@ fun mediaPermissions(): Array<String> = when {
 
 /** Full access, or (Android 14+) access to the photos the user picked, both count. */
 fun hasMediaAccess(context: Context): Boolean {
-    fun granted(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
     return when {
-        Build.VERSION.SDK_INT >= 34 -> granted(Manifest.permission.READ_MEDIA_IMAGES) ||
-            granted(Manifest.permission.READ_MEDIA_VIDEO) ||
-            granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
-        Build.VERSION.SDK_INT >= 33 -> granted(Manifest.permission.READ_MEDIA_IMAGES) ||
-            granted(Manifest.permission.READ_MEDIA_VIDEO)
-        else -> granted(Manifest.permission.READ_EXTERNAL_STORAGE)
+        Build.VERSION.SDK_INT >= 34 -> hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+            hasPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ||
+            hasPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+        Build.VERSION.SDK_INT >= 33 -> hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ||
+            hasPermission(context, Manifest.permission.READ_MEDIA_VIDEO)
+        else -> hasPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE)
     }
 }
+
+internal fun hasPartialMediaAccess(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= 34 &&
+        hasPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) &&
+        !(hasPermission(context, Manifest.permission.READ_MEDIA_IMAGES) &&
+            hasPermission(context, Manifest.permission.READ_MEDIA_VIDEO))
+
+private fun hasPermission(context: Context, permission: String): Boolean =
+    ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
 fun openAppSettings(context: Context) {
     runCatching {

@@ -5,14 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AColor
 import android.util.AtomicFile
+import android.util.Log
 import android.util.Size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import app.fliphoto.data.Photo
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -42,7 +48,8 @@ class SimilarIndex(context: Context) {
     private val groupById = ConcurrentHashMap<Long, SimilarGroup>()
     private val cache = HashMap<Long, Entry>()
     private var cacheLoaded = false
-    private val embedder by lazy { ImageEmbedder.open(app) }
+    private val embedder = lazy { ImageEmbedder.open(app) }
+    @Volatile private var closed = false
     private var indexedPhotos: List<Photo>? = null
     private var indexedGroups = emptyList<SimilarGroup>()
 
@@ -63,6 +70,7 @@ class SimilarIndex(context: Context) {
         onProgress: (Float) -> Unit = {},
     ): List<SimilarGroup> = withContext(Dispatchers.Default) {
         computeMutex.withLock {
+            if (closed) return@withLock emptyList()
             if (indexedPhotos === photos) return@withLock indexedGroups
             val t0 = System.nanoTime()
             val stills = photos.filter { !it.isVideo }.sortedBy { it.dateMillis }
@@ -85,7 +93,7 @@ class SimilarIndex(context: Context) {
             }
 
             // Decode small thumbnails in parallel, run the model one at a time.
-            val model = if (missing.isNotEmpty()) embedder else null
+            val model = if (missing.isNotEmpty()) embedder.value else null
             if (model != null) {
                 var done = 0
                 for (chunk in missing.chunked(DecodeBatch)) {
@@ -98,6 +106,8 @@ class SimilarIndex(context: Context) {
                             }.awaitAll()
                         }
                         for ((k, idx) in chunk.withIndex()) {
+                            coroutineContext.ensureActive()
+                            if (closed) return@withLock emptyList()
                             val bmp = bitmaps[k] ?: continue
                             val q = model.quantizedEmbedding(bmp) ?: continue
                             val p = stills[idx]
@@ -131,6 +141,19 @@ class SimilarIndex(context: Context) {
             indexedPhotos = photos
             indexedGroups = groups
             groups
+        }
+    }
+
+    internal fun close() {
+        if (closed) return
+        closed = true
+        CoroutineScope(Dispatchers.Default).launch {
+            computeMutex.withLock {
+                if (embedder.isInitialized()) {
+                    runCatching { embedder.value?.close() }
+                        .onFailure { Log.w("SimilarIndex", "Could not close the image embedder", it) }
+                }
+            }
         }
     }
 
@@ -291,4 +314,11 @@ class SimilarIndex(context: Context) {
         const val Threshold = 0.85f
         const val DecodeBatch = 6
     }
+}
+
+@Composable
+internal fun rememberSimilarIndex(context: Context): SimilarIndex {
+    val index = remember(context) { SimilarIndex(context) }
+    DisposableEffect(index) { onDispose { index.close() } }
+    return index
 }
