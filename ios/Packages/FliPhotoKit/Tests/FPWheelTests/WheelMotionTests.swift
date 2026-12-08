@@ -82,6 +82,43 @@ struct WheelMotionTests {
         #expect(m.nearestIndex == 0)
     }
 
+    @Test func oneBookRubberBandsAndEmptyWheelStaysStill() {
+        var m = WheelMotion(itemCount: 1)
+        m.drag(by: 1)
+        #expect(m.shown > 0 && m.shown < 0.35)
+        m.settle()
+        _ = run(&m)
+        #expect(m.shown == 0)
+        m.setItemCount(0)
+        m.drag(by: -2)
+        m.release(velocity: 10, pitch: 240)
+        #expect(m.shown == 0)
+        #expect(!m.isMoving)
+    }
+
+    @Test func explicitSelectionDuringAFlightStopsTheOldCurve() {
+        var m = WheelMotion(index: 4, itemCount: 60)
+        m.release(velocity: 12, pitch: 240)
+        m.step(1.0 / 120)
+        m.setItemCount(59, keepIndex: 3)
+        let isMoving = m.step(1.0 / 120)
+        #expect(!isMoving)
+        #expect(m.shown == 3)
+    }
+
+    @Test func repeatedEditsAtTheSameIndexCarryTheVisibleShift() {
+        var m = WheelMotion(index: 2, itemCount: 8)
+        m.animateShift(from: 2, initialShift: 1)
+        m.step(1.0 / 60)
+        let previous = m.displayIndex(2)
+        m.setItemCount(7, keepIndex: 2)
+        m.animateShift(from: 2, initialShift: 1)
+        #expect(abs(m.displayIndex(2) - previous - 1) < 1e-9)
+        _ = run(&m)
+        #expect(m.displayIndex(2) == 2)
+        #expect(m.shown == 2)
+    }
+
     @Test func animateToTarget() {
         var m = WheelMotion(index: 0, itemCount: 10)
         m.animate(to: 7)
