@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FliPhoto：把相册按年装订成书</title>
-<meta name="description" content="FliPhoto 把手机相册按年份做成一本本能翻的月历书。完全离线，没有网络权限，免费开源。Android 11 及以上可以下载，iPhone 和 iPad 版即将推出。">
+<meta name="description" content="FliPhoto 把手机相册按年份做成一本本能翻的月历书。完全离线，没有网络权限，免费开源。Android 11（API 30）及以上可下载 APK。iOS 和 iPadOS 版开发中，提供未签名 IPA。">
 <link rel="canonical" href="https://fliphoto.baogutang.top/">
 <link rel="alternate" hreflang="zh-Hans" href="https://fliphoto.baogutang.top/">
 <link rel="alternate" hreflang="en" href="https://fliphoto.baogutang.top/en/">
@@ -32,7 +32,7 @@
 <meta property="og:image:alt" content="FliPhoto 的图标和一本摊开的月历书">
 <meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareApplication","name":"FliPhoto","operatingSystem":"Android 11+","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"applicationCategory":"PhotographyApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"url":"https://fliphoto.baogutang.top/","downloadUrl":"https://github.com/baogutang/fliphoto/releases/latest","inLanguage":"zh-CN"}
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"FliPhoto","softwareVersion":"0.9.0","operatingSystem":"Android 11+","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"applicationCategory":"PhotographyApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"url":"https://fliphoto.baogutang.top/","downloadUrl":"https://github.com/baogutang/fliphoto/releases/latest","inLanguage":"zh-CN"}
 </script>
 <script>(function(d){d.classList.remove('no-js');if(!matchMedia('(prefers-reduced-motion: reduce)').matches)d.classList.add('motion','intro')})(document.documentElement)</script>
 <script src="assets/js/site.js" defer></script>
@@ -90,7 +90,7 @@
       <a class="pill pill-primary" href="https://github.com/baogutang/fliphoto/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>下载 Android 版</a>
       <a class="pill" href="https://github.com/baogutang/fliphoto"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>在 GitHub 查看源码</a>
     </div>
-    <p class="hero-note">iPhone 和 iPad 版正在开发，即将推出。</p>
+    <p class="hero-note">应用界面支持简体中文和英文。</p>
   </section>
 
   <!-- 一、转轮选书 -->
@@ -98,7 +98,7 @@
     <div class="wheel-copy chapter-copy">
       <h2 id="wheel-title">一年一本，转着选</h2>
       <p>打开 App，相册里每一年的照片已经装订好，一本本沿着大圆弧排开。手指一甩能转过好几年，停下时正好落在一本书上。</p>
-      <p>排在最前面的是「那年今日」：往年今天拍的照片，单独成一本。</p>
+      <p>排在最前面的是「那年今日」：往年今天拍的照片，单独成一本。Android 也能把「那年今日」作为小组件放到桌面。</p>
       <p class="hint hint-mouse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/></svg>滚动或按住拖动来转；点中间那本，在上面翻开它。</p>
       <p class="hint hint-touch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></svg>上下滑动来转；点中间那本，在上面翻开它。</p>
       <p class="hint hint-still"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V11m0-.5a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-.6a6 6 0 0 1-4.9-2.6L4.6 15a1.5 1.5 0 0 1 2.4-1.8L9 15"/></svg>点一本书，把它转到中间；再点一下，在上面翻开它。</p>
@@ -133,32 +133,19 @@
     <div class="flip-sec">
       <div class="chapter-copy">
         <h2 id="flip-title">像翻一本真书</h2>
-        <p>书页是硬板的，翻起来有透视和明暗，松手后带着速度落下，落定时轻轻一压。翻页声是真实的翻书录音，每翻一页，手机轻轻震一下。</p>
+        <p>打开书就到当月。书页跟着手指翻动，可以停在半空，也可以连翻几个月。翻页声和触感都可以关闭。</p>
         <dl class="facts">
           <div><dt>十二张跨页</dt><dd>一个月一张。哪天拍了照片，那一格就铺满那天的照片，几张就标几。</dd></div>
           <div><dt>点一下那天</dt><dd>直接进入那天的照片。</dd></div>
-          <div><dt>横着拿</dt><dd>书跟着转正，放大到整屏。</dd></div>
+          <div><dt>横着拿</dt><dd>书和照片转盘都会自动转正。</dd></div>
         </dl>
       </div>
       <figure class="shot" data-shot="book-portrait">
         <div class="phone">
-          <div class="screen" role="img" aria-label="界面示意：打开一本书，八月的月历跨页">
-            <div class="m-blobs" aria-hidden="true">
-              <span class="blob violet" style="left:40%;top:27.5%;width:52cqw"></span>
-              <span class="blob lemon" style="left:58%;top:36%;width:48cqw;--alpha:.8"></span>
-              <span class="blob violet" style="left:56%;top:66%;width:52cqw;--alpha:.55"></span>
-              <span class="blob lemon" style="left:40%;top:75%;width:52cqw;--alpha:.85"></span>
-              <span class="blob pink" style="left:55%;top:85.5%;width:44cqw"></span>
-            </div>
-            <div class="m-status"><span>10:08</span><i></i></div>
-            <span class="m-round" style="left:6cqw;top:14cqw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
-            <span class="m-round" style="right:6cqw;top:14cqw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="13" height="13" rx="2"/><path d="M7 20.5h11.5a2 2 0 0 0 2-2V7"/><path d="M6 13.5l3-3 2.5 2.5 1.5-1.5 2.5 2.5"/></svg></span>
-            <span class="m-title" style="top:58cqw">我的 <span class="num" data-year>2026</span></span>
-            <div class="m-spread" style="top:79.5cqw" data-mock-spread="0-8"></div>
-            <span class="m-round" style="left:24cqw;bottom:10cqw"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg></span>
-            <span class="m-pill" style="left:39cqw;bottom:10cqw">清理八月</span>
-          </div>
+          <img src="assets/shots/book-portrait-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+               alt="2026 年十二月的月历跨页，日期格里有照片和张数角标">
         </div>
+        <figcaption><strong>月历书</strong></figcaption>
       </figure>
     </div>
   </section>
@@ -169,8 +156,9 @@
       <div class="chapter-copy">
         <h2 id="clean-title">删掉不要的，就在当天</h2>
         <p>在月历上点某一天，那天的照片沿着圆弧排开，背景全黑，只看照片。</p>
-        <p>选中的照片往右拖是删除，往左拖是留着，点一下放大看。连拍的几张会标出「3 张相似」，最清楚的那张带星标。</p>
-        <p class="note">删除的照片先移到系统相册的「最近删除」，30 天内都能恢复。</p>
+        <p>照片转盘可按日期、按大小或按推荐顺序排列。往右拖把照片加入待删除列表，确认前可以撤销，也能看到预计腾出的空间。</p>
+        <p>可以按相似照片、截图、长视频、大文件和连拍分类清理。相似照片在本机分组，可并排对比。清理记录按年、月显示热力图和累计腾出的空间。</p>
+        <p class="note">确认清理后，照片只移到系统回收站（「最近删除」），30 天内可恢复。</p>
         <p class="hint" id="pw-help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg>试试把中间那张往右拖。<span class="hint-keys">键盘：↑ ↓ 选择，→ 删除，← 留着，回车放大。</span></p>
       </div>
       <div class="pw" tabindex="0" role="group" aria-roledescription="照片转盘" aria-label="演示：照片转盘" aria-describedby="pw-help">
@@ -199,24 +187,14 @@
     <div class="night-more">
       <figure class="shot" data-shot="photo-detail">
         <div class="phone">
-          <div class="screen is-night" role="img" aria-label="界面示意：照片详情，黑色背景，底部有收藏、分享、留着和删除">
-            <div class="m-status"><span>10:08</span><i></i></div>
-            <div class="m-detail-top"><b>8月22日</b><span class="m-chip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg>封面</span></div>
-            <span class="m-sub">4.2 MB</span>
-            <div class="m-photo s-beach-0"></div>
-            <div class="m-actions">
-              <span class="m-round"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M12 20s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.3a4.4 4.4 0 0 1 7.5 2.6C19.5 15.4 12 20 12 20z"/></svg></span>
-              <span class="m-round"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M8 8l4-4 4 4M5 13v6h14v-6"/></svg></span>
-              <span class="m-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>留着</span>
-              <span class="m-pill m-red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></svg>删除</span>
-            </div>
-          </div>
+          <img src="assets/shots/photo-detail-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+               alt="黑色背景上的拉面照片，顶部显示拍摄日期和文件大小">
         </div>
+        <figcaption><strong>照片详情</strong></figcaption>
       </figure>
       <div class="chapter-copy">
         <h3 class="sub-title">点一下，放大看</h3>
-        <p>卡片从转盘上的位置连续放大、转正，变成整屏的详情。可以收藏、分享，也可以把它设成这一天在月历上的封面。往下一拖，它按原路缩回去。</p>
-        <p>视频直接在这里播放。</p>
+        <p>在详情页可以双指缩放、查看拍摄信息，也可以直接播放视频。</p>
       </div>
     </div>
   </section>
@@ -230,77 +208,24 @@
       <div class="more-row">
         <figure class="shot" data-shot="cover-picker">
           <div class="phone">
-            <div class="screen" role="img" aria-label="界面示意：选择封面，下方是八种书脊色">
-              <div class="m-blobs" aria-hidden="true">
-                <span class="blob violet" style="left:40%;top:22%;width:50cqw;--alpha:.7"></span>
-                <span class="blob violet" style="left:62%;top:62%;width:50cqw;--alpha:.5"></span>
-                <span class="blob pink" style="left:56%;top:84%;width:46cqw;--alpha:.8"></span>
-              </div>
-              <div class="m-status"><span>10:08</span><i></i></div>
-              <span class="m-round" style="left:6cqw;top:14cqw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
-              <span class="m-round" style="right:20cqw;top:14cqw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12a7 7 0 1 1-2.1-5M19 4.5v3.5h-3.5"/></svg></span>
-              <span class="m-round" style="right:6cqw;top:14cqw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
-              <span class="m-title m-soft" style="top:29cqw">选择封面</span>
-              <div class="m-covers">
-                <span class="m-cover s-autumn-0" style="--sp:#E85D4A"><span class="m-band"><i class="num" data-year>2026</i></span><span class="m-check"></span></span>
-                <span class="m-cover s-lake-1" style="--sp:#E85D4A"><span class="m-band"><i class="num" data-year>2026</i></span></span>
-                <span class="m-cover s-cat-0" style="--sp:#E85D4A"><span class="m-band"><i class="num" data-year>2026</i></span></span>
-                <span class="m-cover m-custom"><b>+</b><span>自定义</span></span>
-              </div>
-              <div class="m-dots"><i style="--c:#F2C94C"></i><i class="on" style="--c:#E85D4A"></i><i style="--c:#5EC46D"></i><i style="--c:#4D8DF5"></i><i style="--c:#9373F5"></i><i style="--c:#F08A4B"></i><i style="--c:#E86B8B"></i><i style="--c:#34353C"></i></div>
-            </div>
+            <img src="assets/shots/cover-picker-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+                 alt="选择封面页，显示多张候选封面和八种书脊色">
           </div>
-          <figcaption><strong>封面选择</strong>长按一本书，换封面照片，书脊有 8 种颜色。</figcaption>
+          <figcaption><strong>封面选择</strong>每本书都能换封面照片，书脊有 8 种颜色。</figcaption>
         </figure>
 
         <figure class="shot" data-shot="timeline">
           <div class="phone">
-            <div class="screen" role="img" aria-label="界面示意：时间轴，按月份排开的照片网格">
-              <div class="m-status"><span>10:08</span><i></i></div>
-              <span class="m-round" style="left:5cqw;top:14cqw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
-              <span class="m-month" style="left:19cqw;top:16.5cqw"><i class="num" data-year>2026</i> 年 <i class="num" style="color:#E0784F">8</i> 月</span>
-              <div class="m-grid" style="top:28cqw">
-                <i class="s-beach-0"></i><i class="s-beach-1"><u>0:03</u></i><i class="s-sea-0"></i><i class="s-sunset-1"></i>
-                <i class="s-lake-0"></i><i class="s-food-1"><u>0:12</u></i><i class="s-cat-1"></i><i class="s-balloon-0"></i>
-                <i class="s-forest-0"></i><i class="s-field-0"></i><i class="s-cake-1"></i><i class="s-sunset-0"><u>0:05</u></i>
-                <i class="s-beach-0"></i>
-              </div>
-              <span class="m-month" style="left:6cqw;top:144cqw"><i class="num" data-year>2026</i> 年 <i class="num" style="color:#9A6BB0">7</i> 月</span>
-              <div class="m-grid" style="top:156cqw">
-                <i class="s-forest-0"></i><i class="s-lake-0"></i><i class="s-sea-0"><u>0:21</u></i><i class="s-field-0"></i>
-                <i class="s-balloon-0"></i><i class="s-cake-1"></i><i class="s-sunset-1"></i><i class="s-cat-1"></i>
-                <i class="s-beach-1"></i><i class="s-food-1"></i><i class="s-sunset-0"></i><i class="s-lake-0"></i>
-              </div>
-            </div>
+            <img src="assets/shots/timeline-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+                 alt="按月分组的照片网格，视频缩略图上标有时长">
           </div>
-          <figcaption><strong>时间轴</strong>不分书，所有照片按月份排成一条长流。</figcaption>
+          <figcaption><strong>时间轴</strong>整个相册按月份排列，滑动就能跨月浏览。</figcaption>
         </figure>
 
         <figure class="shot" data-shot="settings">
           <div class="phone">
-            <div class="screen" role="img" aria-label="界面示意：设置，有声音、触感开关和已腾出的空间">
-              <div class="m-blobs" aria-hidden="true">
-                <span class="blob violet" style="left:40%;top:30%;width:50cqw;--alpha:.7"></span>
-                <span class="blob lemon" style="left:52%;top:46%;width:46cqw;--alpha:.8"></span>
-                <span class="blob pink" style="left:56%;top:88%;width:44cqw;--alpha:.75"></span>
-              </div>
-              <div class="m-status"><span>10:08</span><i></i></div>
-              <span class="m-round" style="left:6cqw;top:14cqw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></span>
-              <span class="m-title" style="top:16.6cqw">设置</span>
-              <div class="m-settings">
-                <b class="m-h">手感</b>
-                <div class="m-row"><div><b>声音</b><span>翻页、开合书本的声音</span></div><i class="m-toggle"></i></div>
-                <div class="m-row"><div><b>触感</b><span>转动、翻页时的轻微震动</span></div><i class="m-toggle"></i></div>
-                <b class="m-h">已腾出的空间</b>
-                <p class="m-big"><i class="num">1.2</i> GB</p>
-                <p class="m-small">删除的照片会先进系统的最近删除，30 天内可以恢复</p>
-                <b class="m-h">相册</b>
-                <p>12,408 张照片 · 362 个视频</p>
-                <b class="m-h">关于</b>
-                <p>版本 4.0.0</p>
-                <p class="m-small">所有处理都在这台手机上完成。FliPhoto 没有网络权限。</p>
-              </div>
-            </div>
+            <img src="assets/shots/settings-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+                 alt="设置页，显示声音和触感开关、已腾出的空间和清理记录入口">
           </div>
           <figcaption><strong>设置</strong>声音和触感可以分别关掉，还能看到清理一共腾出了多少空间。</figcaption>
         </figure>
@@ -316,21 +241,17 @@
     </div>
     <div class="privacy-sec">
       <div class="chapter-copy">
-        <h2 id="privacy-title">不联网</h2>
-        <p class="strong">FliPhoto 的安装清单里没有网络权限。</p>
-        <p>它没法把任何东西传出这台手机，所以也没有账号、埋点、广告和内购。照片怎么分组、哪几张相似、清理腾出多少空间，都在手机上算。</p>
+        <h2 id="privacy-title">Android 零网络权限</h2>
+        <p class="strong">没有账号、广告或统计追踪。相似照片在设备上分组，也可以只授权读取选中的照片。</p>
+        <p>iOS 和 iPadOS 版采用离线设计。放大查看 iCloud 里的照片时，系统可按需下载原图，这项功能可以在设置中关闭。</p>
         <p class="plain">免费，没有付费功能。源代码全部公开，可以自己核对，也可以自己编译。</p>
       </div>
       <div class="colophon">
         <span class="brandline">FliPhoto</span>
-        <h3>安装清单里申请的全部权限</h3>
+        <h3>Android 不申请的网络权限</h3>
         <ul class="perm">
-          <li><span>读取照片</span><code>READ_MEDIA_IMAGES</code></li>
-          <li><span>读取视频</span><code>READ_MEDIA_VIDEO</code></li>
-          <li><span>只读取你选定的照片</span><code>READ_MEDIA_VISUAL_USER_SELECTED</code></li>
-          <li><span>读取存储，仅 Android 12 及以下</span><code>READ_EXTERNAL_STORAGE</code></li>
-          <li><span>振动，用于转轮和翻页的触感</span><code>VIBRATE</code></li>
-          <li class="absent"><span>没有申请：网络</span><code>INTERNET</code></li>
+          <li class="absent"><span>访问网络</span><code>INTERNET</code></li>
+          <li class="absent"><span>查看网络状态</span><code>ACCESS_NETWORK_STATE</code></li>
         </ul>
         <a class="src" href="https://github.com/baogutang/fliphoto/blob/HEAD/app/src/main/AndroidManifest.xml">在 GitHub 上看 AndroidManifest.xml</a>
       </div>
@@ -342,19 +263,20 @@
     <div class="dl-sec">
       <div class="chapter-copy">
         <h2 id="download-title">下载</h2>
+        <p>当前版本 <strong>0.9.0</strong></p>
       </div>
       <ul class="toc">
         <li>
           <span class="plat">Android</span><span class="lead" aria-hidden="true"></span>
-          <span class="state"><span>Android 11 及以上</span><a class="pill pill-primary" href="https://github.com/baogutang/fliphoto/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>下载 APK</a></span>
+          <span class="state"><span>Android 11（API 30）及以上，正式 APK 约 17 MB</span><a class="pill pill-primary" href="https://github.com/baogutang/fliphoto/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>下载 APK</a></span>
         </li>
         <li>
-          <span class="plat">iPhone 和 iPad</span><span class="lead" aria-hidden="true"></span>
-          <span class="state"><span>iOS 和 iPadOS 18 及以上</span><strong>即将推出</strong></span>
+          <span class="plat">iOS / iPadOS</span><span class="lead" aria-hidden="true"></span>
+          <span class="state"><span>18 及以上，开发中，需自行签名</span><a class="pill" href="https://github.com/baogutang/fliphoto/releases/latest">下载未签名 IPA</a></span>
         </li>
         <li>
           <span class="plat">Mac</span><span class="lead" aria-hidden="true"></span>
-          <span class="state"><strong>以后再做</strong></span>
+          <span class="state"><strong>计划中</strong></span>
         </li>
       </ul>
 
@@ -362,9 +284,9 @@
         <div>
           <h3>从源码构建</h3>
           <pre class="code" id="build-cmd"><span class="prompt">$ </span>git clone https://github.com/baogutang/fliphoto.git &amp;&amp; cd fliphoto
-<span class="prompt">$ </span>gradle assembleDebug</pre>
+<span class="prompt">$ </span>./gradlew assembleDebug</pre>
           <button class="pill pill-small copy-btn" type="button" data-copy="build-cmd" data-done="已复制">复制命令</button>
-          <p>需要 JDK 17、Android SDK 和 Gradle 8.11。安装包会生成在 <code>app/build/outputs/apk/debug/</code>。</p>
+          <p>需要 JDK 17 及以上和 Android SDK（compileSdk 35）。仓库已包含 Gradle Wrapper，调试 APK 生成在 <code>app/build/outputs/apk/debug/app-debug.apk</code>。</p>
         </div>
         <div>
           <h3>开源许可与致谢</h3>
@@ -373,7 +295,6 @@
             <li>数字字体：<a href="https://github.com/clauseggers/Playfair-Display">Playfair Display</a>，SIL Open Font License 1.1</li>
             <li>示例照片：Unsplash 上 37 位摄影师的作品，<a href="https://unsplash.com/license">Unsplash License</a></li>
             <li>翻页音效：Kenney 的 <a href="https://kenney.nl/assets/rpg-audio">RPG Audio</a>，CC0</li>
-            <li>App 用到的开源库：Jetpack Compose、Coil、Media3、LiteRT</li>
           </ul>
           <div class="links">
             <a class="pill pill-small" href="https://github.com/baogutang/fliphoto/blob/HEAD/LICENSE">许可证 GPL-3.0</a>
