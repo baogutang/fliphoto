@@ -697,11 +697,21 @@ extension BookEngineView {
             } else {
                 let pose = gesture.pose
                 let g = pose.geometry
-                let vx = (velocity.x * cos(pose.angle) + velocity.y * sin(pose.angle)) / pose.scale
-                let slope = g.leafXSlope(u: gesture.radius, angle: g.angle(ofPosition: turn.positions[leaf]))
-                let vp = abs(slope) > 0.001 ? vx / slope / g.sweep : 0
-                let fling = 0.30 * g.unit
-                let side = cancelled ? turn.leaves[leaf].origin : vx < -fling ? 1 : vx > fling ? 0 : nil
+                let along: Double = Double(velocity.x) * cos(pose.angle) + Double(velocity.y) * sin(pose.angle)
+                let vx: Double = along / pose.scale
+                let slope: Double = g.leafXSlope(u: gesture.radius, angle: g.angle(ofPosition: turn.positions[leaf]))
+                let vp: Double = abs(slope) > 0.001 ? vx / slope / g.sweep : 0
+                let fling: Double = 0.30 * g.unit
+                let side: Int?
+                if cancelled {
+                    side = turn.leaves[leaf].origin
+                } else if vx < -fling {
+                    side = 1
+                } else if vx > fling {
+                    side = 0
+                } else {
+                    side = nil
+                }
                 turn.release(leaf, velocity: cancelled ? 0 : vp, forcedSide: side)
             }
             didCommit(from: before)
