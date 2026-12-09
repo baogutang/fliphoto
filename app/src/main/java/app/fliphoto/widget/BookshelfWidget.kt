@@ -4,11 +4,16 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
@@ -25,10 +30,12 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The bookshelf (4×2; 2×2 to 4×3): the user's own books, favourites and year books side by side
- * on a shelf, their covers the books' photos with the title in large white type, cloth spines on
- * the left. A tap on a book opens it; the spines standing at the right end bring the next books
- * when there are more than fit. A small widget shows one book filling it.
+ * The bookshelf (4×2; 2×2 to 4×3): the user's own books, favourites and year books standing side
+ * by side on a wooden shelf as cloth-bound hardcovers: a rounded cloth spine, the groove of the
+ * hinge, the photo printed on the cover under a band of the same cloth that carries the title in
+ * large white type. A tap on a book opens it; when there are more books than fit, the next one
+ * peeks in at the right end with an arrow, and a tap there brings the next books. A small widget
+ * shows one book filling it.
  */
 class BookshelfWidget : BookWidgetProvider() {
     override val actions: Set<String> = setOf(ShelfRenderer.ActionNext)
@@ -44,13 +51,13 @@ internal class ShelfBook(
     val count: Int,
 )
 
-/** Width of the strip of waiting spines at the right end (the layout's tap area has the same width). */
-internal const val ShelfNextDp = 24f
+/** Width of the strip at the right end where the next book peeks in (the layout's tap area has the same width). */
+internal const val ShelfNextDp = 28f
 
 /**
  * Where the books of one page stand in a [w]×[h] px bitmap, [dp] px per dp: [counts] books on each
  * shelf, or one book filling the widget ([single]); [withNext] keeps the strip at the right end
- * for the spines of the books that come next.
+ * where the next book peeks in.
  */
 internal class ShelfGeometry(val w: Int, val h: Int, val dp: Float, val counts: List<Int>, val single: Boolean, val withNext: Boolean) {
     private val W = w.toFloat()
@@ -58,14 +65,18 @@ internal class ShelfGeometry(val w: Int, val h: Int, val dp: Float, val counts: 
     val rows = counts.size.coerceAtLeast(1)
     val nextW = if (withNext) ShelfNextDp * dp else 0f
     val areaL = if (single) 0f else 6f * dp
-    val areaR = W - (if (single) 0f else 6f * dp) - nextW
+    /** The books end at the strip of the next one, or a margin short of the right edge. */
+    val areaR = W - nextW - (if (single || withNext) 0f else 6f * dp)
     val rowH = H / rows
     val plankH = (rowH * 0.13f).coerceIn(10f * dp, 20f * dp)
 
     fun plankTop(r: Int): Float = (r + 1) * rowH - plankH
 
+    /** The front edge of the plank's top face (the front face below it). */
+    fun plankEdge(r: Int): Float = plankTop(r) + plankH * 0.5f
+
     /** Books stand on the plank's top face, a little behind its front edge. */
-    fun floor(r: Int): Float = plankTop(r) + plankH * 0.40f
+    fun floor(r: Int): Float = plankTop(r) + plankH * 0.26f
 
     /** Book [i] of shelf [r] (spine + cover). */
     fun book(r: Int, i: Int): RectF {
@@ -82,10 +93,11 @@ internal class ShelfGeometry(val w: Int, val h: Int, val dp: Float, val counts: 
         return RectF(cx - bw / 2f, floor - bh, cx + bw / 2f, floor)
     }
 
-    fun spineW(book: RectF): Float = book.width() * (if (single) 0.10f else 0.14f)
+    /** The spine, with the strip of cloth on the board beyond its groove; narrower on a book filling the widget ([whole]). */
+    fun spineW(book: RectF, whole: Boolean = single): Float = book.width() * (if (whole) 0.11f else 0.19f)
 
     /** The cover part of [book] (right of the spine), for the photo's size. */
-    fun cover(book: RectF): RectF = RectF(book.left + spineW(book), book.top, book.right, book.bottom)
+    fun cover(book: RectF, whole: Boolean = single): RectF = RectF(book.left + spineW(book, whole), book.top, book.right, book.bottom)
 }
 
 internal object ShelfRenderer : WidgetRenderer {
@@ -250,7 +262,7 @@ internal object ShelfRenderer : WidgetRenderer {
 
     // ------------------------------------------------------------------------------ drawing
 
-    /** One page of the shelf: backdrop, planks, books, the next books' spines. */
+    /** One page of the shelf: backdrop, planks, the books with their shadows, the next book peeking in. */
     internal fun draw(context: Context, kit: WidgetKit, plan: PxPlan, layout: ShelfLayout, books: List<ShelfBook>, next: List<Cloth>, access: MediaAccess): Bitmap {
         val quiet = books.isEmpty()
         val shown = if (quiet) quietBooks(layout) else books
@@ -260,12 +272,16 @@ internal object ShelfRenderer : WidgetRenderer {
         val dp = g.dp
         drawBackdrop(c, g, shown)
         if (!g.single) for (r in 0 until g.rows) drawPlank(c, kit, g, r)
+        val placed = ArrayList<Pair<RectF, ShelfBook>>()
         var k = 0
         for (r in 0 until g.rows) for (i in 0 until g.counts[r]) {
             val b = shown.getOrNull(k++) ?: continue
-            drawBook(c, context, kit, g, g.book(r, i), b)
+            placed += g.book(r, i) to b
         }
-        if (next.isNotEmpty()) drawNext(kit, c, g, next)
+        // All the shadows first: each falls on the wall and the plank, and into the gap before the next book.
+        if (!g.single) for ((rect, _) in placed) drawBookShadow(c, g, rect)
+        if (next.isNotEmpty()) drawNext(c, context, kit, g, next)
+        for ((rect, b) in placed) drawBook(c, context, kit, g, rect, b, whole = g.single)
         if (quiet) {
             val line = context.getString(if (access == MediaAccess.None) R.string.widget_memories_permission else R.string.widget_empty_library)
             drawPill(c, kit, RectF(0f, 0f, g.w.toFloat(), if (g.single) g.h.toFloat() else g.plankTop(0)), line, dp)
@@ -281,42 +297,35 @@ internal object ShelfRenderer : WidgetRenderer {
     }
 
     /**
-     * The room behind the shelf: the covers themselves, each stretched up behind its book and
-     * blurred far out of focus (so the backdrop takes the books' colours), a little darkened; a warm
-     * dusk when no book has a photo.
+     * The room behind the shelf, kept quiet so the books stand out: the first cover far out of
+     * focus, its colour drained and dimmed; a dusk in the books' own cloth when no book has a
+     * photo. The light comes from above.
      */
     private fun drawBackdrop(c: Canvas, g: ShelfGeometry, books: List<ShelfBook>) {
         val W = g.w.toFloat()
         val H = g.h.toFloat()
-        val covers = ArrayList<Pair<RectF, Bitmap>>()
-        var k = 0
-        for (r in 0 until g.rows) for (i in 0 until g.counts[r]) {
-            val b = books.getOrNull(k++) ?: continue
-            if (b.cover != null) covers += g.book(r, i) to b.cover
-        }
-        if (covers.isNotEmpty()) {
-            val sw = max(8, g.w / 8)
-            val sh = max(6, g.h / 8)
-            val mosaic = widgetBitmap(sw, sh)
-            val m = Canvas(mosaic)
-            val s = sw / W
-            // Each cover fills a band from halfway to its neighbour on the left to halfway to the right.
-            val sorted = covers.sortedBy { it.first.centerX() }
-            for ((j, pair) in sorted.withIndex()) {
-                val left = if (j == 0) 0f else (sorted[j - 1].first.right + pair.first.left) / 2f
-                val right = if (j == sorted.size - 1) W else (pair.first.right + sorted[j + 1].first.left) / 2f
-                m.drawPhoto(pair.second, RectF(left * s, 0f, right * s, sh.toFloat()))
+        val src = books.firstOrNull { it.cover != null }?.cover
+        if (src != null) {
+            val back = blurredBackdrop(src, g.w, g.h, 0f)
+            val tone = ColorMatrix().apply {
+                setSaturation(0.45f)
+                postConcat(ColorMatrix().apply { setScale(0.66f, 0.62f, 0.57f, 1f) })
             }
-            val back = blurredBackdrop(mosaic, g.w, g.h, 0.12f)
-            mosaic.recycle()
-            c.drawBitmap(back, 0f, 0f, null)
+            c.drawBitmap(back, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply { colorFilter = ColorMatrixColorFilter(tone) })
             back.recycle()
         } else {
+            val cloth = books.firstOrNull()?.cloth?.color ?: Cloth.Quiet.color
             c.drawRect(0f, 0f, W, H, Paint().apply {
-                shader = LinearGradient(0f, 0f, 0f, H, 0xFF4A4339.toInt(), 0xFF26221D.toInt(), Shader.TileMode.CLAMP)
+                shader = LinearGradient(0f, 0f, 0f, H, blend(cloth, 0xFF3A352F.toInt(), 0.80f), blend(cloth, 0xFF1A1815.toInt(), 0.88f), Shader.TileMode.CLAMP)
+                isDither = true
             })
         }
-        // A little darker toward the bottom, where the shelf is.
+        // Brighter where the light falls, toward the top; darker at the sides and down by the shelf.
+        c.drawRect(0f, 0f, W, H, Paint().apply {
+            shader = RadialGradient(W * 0.42f, -H * 0.25f, max(W, H) * 1.05f,
+                intArrayOf(0x33FFF1DC, 0x00000000, 0x52000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+            isDither = true
+        })
         c.drawEdgeShade(0f, W, H, H * 0.45f, 0.25f)
     }
 
@@ -324,21 +333,21 @@ internal object ShelfRenderer : WidgetRenderer {
         val dp = g.dp
         val W = g.w.toFloat()
         val top = g.plankTop(r)
-        val faceTop = top + g.plankH * 0.40f
+        val edge = g.plankEdge(r)
         val bottom = top + g.plankH
         // Shadow the plank casts on the wall below it.
         if (r < g.rows - 1) c.drawEdgeShade(0f, W, bottom, bottom + 10f * dp, 0.45f)
-        // Top face, lit; front face, in shade.
-        texture(c, kit.plankTop, RectF(0f, top, W, faceTop), 0xFFC89B62.toInt())
-        c.drawRect(0f, top, W, faceTop, Paint().apply {
-            shader = LinearGradient(0f, top, 0f, faceTop, 0x30000000, 0x00000000, Shader.TileMode.CLAMP)
+        // Top face, lit, in shade toward the wall; front face, in shade.
+        texture(c, kit.plankTop, RectF(0f, top, W, edge), 0xFFC89B62.toInt())
+        c.drawRect(0f, top, W, edge, Paint().apply {
+            shader = LinearGradient(0f, top, 0f, edge, 0x47000000, 0x00000000, Shader.TileMode.CLAMP)
         })
-        texture(c, kit.plankFront ?: kit.plankTop, RectF(0f, faceTop, W, bottom), 0xFFA9773F.toInt())
-        c.drawRect(0f, faceTop, W, bottom, Paint().apply {
-            shader = LinearGradient(0f, faceTop, 0f, bottom, 0x14000000, 0x52000000, Shader.TileMode.CLAMP)
+        texture(c, kit.plankFront ?: kit.plankTop, RectF(0f, edge, W, bottom), 0xFFA9773F.toInt())
+        c.drawRect(0f, edge, W, bottom, Paint().apply {
+            shader = LinearGradient(0f, edge, 0f, bottom, 0x14000000, 0x52000000, Shader.TileMode.CLAMP)
         })
         // The lit front edge.
-        c.drawRect(0f, faceTop, W, faceTop + max(1f, 0.8f * dp), Paint().apply { color = 0x66FFF3DC })
+        c.drawRect(0f, edge, W, edge + max(1f, 0.8f * dp), Paint().apply { color = 0x66FFF3DC })
     }
 
     /** [tex] tiled across [r], its height fitted to the strip (a flat [fallback] without it). */
@@ -354,48 +363,123 @@ internal object ShelfRenderer : WidgetRenderer {
         c.drawRect(r, Paint(Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader })
     }
 
-    /** One book: its shadow, the cloth spine on the left, the photo cover with the title. */
-    private fun drawBook(c: Canvas, context: Context, kit: WidgetKit, g: ShelfGeometry, r: RectF, b: ShelfBook) {
+    /**
+     * The shadows of a book standing on a plank (its foot at [book]'s bottom): on the wall behind,
+     * thrown to the right by a light from the upper left; on the plank, dark along the foot and
+     * fading toward the plank's front edge.
+     */
+    private fun drawBookShadow(c: Canvas, g: ShelfGeometry, book: RectF) {
         val dp = g.dp
-        val spineW = g.spineW(r)
-        val cover = g.cover(r)
-        val radius = (if (g.single) 0f else 2.5f) * dp
-        val outline = Path().apply { addRoundRect(r, floatArrayOf(1f * dp, 1f * dp, radius, radius, radius, radius, 1f * dp, 1f * dp), Path.Direction.CW) }
-        if (!g.single) c.drawSoftShadow(outline, 5f * dp, 0.55f, dx = 2.5f * dp, dy = 0.5f * dp)
+        val floor = book.bottom
+        val edge = floor + g.plankH * 0.24f
+        c.save()
+        c.clipRect(0f, 0f, g.w.toFloat(), floor)
+        c.drawSoftShadow(book, 2f * dp, 7f * dp, 0.55f, dx = 4f * dp, dy = -1f * dp)
+        c.restore()
+        c.save()
+        c.clipRect(0f, floor, g.w.toFloat(), edge)
+        c.drawSoftShadow(RectF(book.left + 1f * dp, floor - 3f * dp, book.right + 4f * dp, floor + (edge - floor) * 0.6f), 2f * dp, 3f * dp, 0.85f, dx = 1.5f * dp)
+        // Where the foot meets the wood.
+        c.drawRect(book.left, floor, book.right + 1f * dp, floor + max(1f, 1.2f * dp), Paint().apply { color = 0x52000000 })
+        c.restore()
+    }
+
+    /**
+     * One cloth-bound hardcover in [r]: the rounded spine and its groove, the strip of cloth on the
+     * board, the photo printed on the cover under a band of the same cloth with the title on it,
+     * the light on its edges. A book filling the widget ([whole]) has a narrower spine, square
+     * corners and its photo count at the foot.
+     */
+    private fun drawBook(c: Canvas, context: Context, kit: WidgetKit, g: ShelfGeometry, r: RectF, b: ShelfBook, whole: Boolean) {
+        val dp = g.dp
+        val s = g.spineW(r, whole)
+        val cover = g.cover(r, whole)
+        val grooveX = r.left + s * 0.70f
+        val rr = (if (whole) 0f else 2.2f) * dp
+        val rl = (if (whole) 0f else 1.4f) * dp
+        val outline = Path().apply { addRoundRect(r, floatArrayOf(rl, rl, rr, rr, rr, rr, rl, rl), Path.Direction.CW) }
+        // A fine weave: about two dp a thread.
+        val grain = dp / 4f
+        // The spine colour deepened toward a jewel tone, so it holds next to a bright photo.
+        val spineColor = blend(b.cloth.color, b.cloth.deep, 0.75f)
+        // The cover's cloth, deep enough under white type.
+        val bandColor = forWhiteType(blend(b.cloth.color, b.cloth.deep, 0.55f))
         c.save()
         c.clipPath(outline)
-        // Cover: the photo, or the cloth with the title alone.
+
+        // Cover: the photo under a band of cloth that carries the title, or the cloth alone.
         val photo = b.cover
         if (photo != null) {
             c.drawPhoto(photo, cover)
+            val band = RectF(cover.left, cover.top, cover.right, cover.top + cover.height() * 0.42f)
+            c.saveLayer(band, null)
+            c.drawRect(band, Paint().apply { color = bandColor })
+            c.drawRect(band, Paint().apply { shader = kit.clothShader(bandColor, grain); alpha = 150 })
+            c.drawRect(band, Paint().apply {
+                shader = LinearGradient(0f, band.top, 0f, band.bottom,
+                    intArrayOf(0xFF000000.toInt(), 0xF2000000.toInt(), 0x9E000000.toInt(), 0x38000000, 0x00000000),
+                    floatArrayOf(0f, 0.44f, 0.66f, 0.84f, 1f), Shader.TileMode.CLAMP)
+                blendMode = BlendMode.DST_IN
+            })
+            c.restore()
         } else {
-            c.drawRect(cover, Paint().apply { shader = kit.clothShader(blend(b.cloth.color, 0xFFFFFFFF.toInt(), 0.08f), dp / 2.2f) })
+            c.drawRect(cover, Paint().apply { shader = kit.clothShader(bandColor, grain) })
         }
-        // Shade under the title and, on a single book, under the count.
-        if (b.title.isNotEmpty() && photo != null) c.drawEdgeShade(cover.left, cover.right, cover.top, cover.top + cover.height() * 0.42f, 0.55f)
-        if (g.single && b.count > 0) c.drawEdgeShade(cover.left, cover.right, cover.bottom, cover.bottom - cover.height() * 0.32f, 0.5f)
-        // Spine: cloth, rounded by light (bright a third of the way in, dark at both edges).
-        val spine = RectF(r.left, r.top, r.left + spineW, r.bottom)
-        // The spine colour, deepened toward a jewel tone so it holds next to a bright photo.
-        c.drawRect(spine, Paint().apply { shader = kit.clothShader(blend(b.cloth.color, b.cloth.deep, 0.55f), dp / 2.2f) })
-        c.drawRect(spine, Paint().apply {
-            shader = LinearGradient(spine.left, 0f, spine.right, 0f,
-                intArrayOf(0x55000000, 0x00000000, 0x26FFFFFF, 0x00000000, 0x4D000000),
-                floatArrayOf(0f, 0.18f, 0.38f, 0.66f, 1f), Shader.TileMode.CLAMP)
+        // The cover's edges: in shade along the hinge, a little toward the fore-edge, under the
+        // head and at the foot; the fore-edge itself catches the light.
+        c.drawRect(cover.left, cover.top, cover.left + 7f * dp, cover.bottom, Paint().apply {
+            shader = LinearGradient(cover.left, 0f, cover.left + 7f * dp, 0f, 0x61000000, 0x00000000, Shader.TileMode.CLAMP)
         })
-        // Two fine bands across the spine near its ends.
-        val band = Paint().apply { color = withAlpha(blend(b.cloth.deep, 0xFF000000.toInt(), 0.2f), 0.75f) }
-        for (y in floatArrayOf(r.top + r.height() * 0.075f, r.bottom - r.height() * 0.075f)) {
-            c.drawRect(spine.left, y - 0.9f * dp, spine.right, y + 0.9f * dp, band)
+        c.drawRect(cover.right - cover.width() * 0.12f, cover.top, cover.right, cover.bottom, Paint().apply {
+            shader = LinearGradient(cover.right - cover.width() * 0.12f, 0f, cover.right, 0f, 0x00000000, 0x3D000000, Shader.TileMode.CLAMP)
+        })
+        c.drawEdgeShade(cover.left, cover.right, cover.top, cover.top + 4f * dp, 0.22f)
+        if (whole && b.count > 0) {
+            c.drawEdgeShade(cover.left, cover.right, cover.bottom, cover.bottom - cover.height() * 0.32f, 0.5f)
+        } else {
+            c.drawEdgeShade(cover.left, cover.right, cover.bottom, cover.bottom - cover.height() * 0.14f, 0.3f)
         }
-        // The hinge where the cover meets the spine, and the lit fore-edge.
-        c.drawRect(cover.left, r.top, cover.left + max(1f, 1.1f * dp), r.bottom, Paint().apply { color = 0x66000000 })
-        c.drawRect(cover.left + max(1f, 1.1f * dp), r.top, cover.left + 2.2f * dp, r.bottom, Paint().apply { color = 0x26FFFFFF })
-        c.drawRect(r.right - max(1f, 0.9f * dp), r.top, r.right, r.bottom, Paint().apply { color = 0x40FFFFFF })
-        c.drawRect(r.left, r.top, r.right, r.top + max(1f, 0.8f * dp), Paint().apply { color = 0x30FFFFFF })
+        c.drawRect(r.right - max(1f, 1f * dp), r.top, r.right, r.bottom, Paint().apply { color = 0x2EFFFFFF })
+
+        // The strip of cloth on the board between the groove and the cover, facing the light.
+        val joint = RectF(grooveX, r.top, cover.left, r.bottom)
+        c.drawRect(joint, Paint().apply { shader = kit.clothShader(blend(bandColor, spineColor, 0.35f), grain) })
+        c.drawRect(joint, Paint().apply {
+            shader = LinearGradient(joint.left, 0f, joint.right, 0f, intArrayOf(0x1FFFFFFF, 0x00000000, 0x47000000), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+        })
+
+        // The spine, rounded by the light: dark at its back edge, bright a third of the way in, in
+        // shade again as it turns into the groove.
+        val back = RectF(r.left, r.top, grooveX, r.bottom)
+        c.drawRect(back, Paint().apply { shader = kit.clothShader(spineColor, grain) })
+        c.drawRect(back, Paint().apply {
+            shader = LinearGradient(back.left, 0f, back.right, 0f,
+                intArrayOf(0x80000000.toInt(), 0x1F000000, 0x40FFFFFF, 0x0FFFFFFF, 0x1A000000, 0x61000000),
+                floatArrayOf(0f, 0.10f, 0.34f, 0.56f, 0.82f, 1f), Shader.TileMode.CLAMP)
+        })
+        c.drawEdgeShade(back.left, back.right, r.top, r.top + r.height() * 0.05f, 0.28f)
+        c.drawEdgeShade(back.left, back.right, r.bottom, r.bottom - r.height() * 0.06f, 0.32f)
+        // Two lines pressed into the spine near its ends.
+        for (y in floatArrayOf(r.top + r.height() * 0.065f, r.bottom - r.height() * 0.065f)) {
+            c.drawRect(back.left, y - 0.6f * dp, back.right, y + 0.6f * dp, Paint().apply { color = 0x5C000000 })
+            c.drawRect(back.left, y + 0.6f * dp, back.right, y + 1.4f * dp, Paint().apply { color = 0x1FFFFFFF })
+        }
+        // The groove of the hinge: a dark crease, its far lip catching the light.
+        val gw = max(1.2f * dp, s * 0.05f)
+        c.drawRect(grooveX - gw, r.top, grooveX + gw * 1.6f, r.bottom, Paint().apply {
+            shader = LinearGradient(grooveX - gw, 0f, grooveX + gw * 1.6f, 0f,
+                intArrayOf(0x00000000, 0x9E000000.toInt(), 0x4D000000, 0x00000000, 0x38FFFFFF, 0x00FFFFFF),
+                floatArrayOf(0f, 0.36f, 0.55f, 0.70f, 0.84f, 1f), Shader.TileMode.CLAMP)
+        })
+
+        // The head of the boards in the light; the foot in shade.
+        c.drawRect(r.left, r.top, r.right, r.top + max(1f, 1f * dp), Paint().apply { color = 0x4DFFFFFF })
+        c.drawRect(r.left, r.top + max(1f, 1f * dp), r.right, r.top + 2.2f * dp, Paint().apply { color = 0x12FFFFFF })
+        if (!whole) c.drawEdgeShade(r.left, r.right, r.bottom, r.bottom - 3f * dp, 0.45f)
         c.restore()
-        drawTitle(c, kit, g, cover, b, photo != null)
-        if (g.single && b.count > 0) {
+
+        drawTitle(c, kit, g, cover, b, whole)
+        if (whole && b.count > 0) {
             val label = context.resources.getQuantityString(R.plurals.book_photo_count, b.count, b.count)
             val p = kit.sansPaint(min(12f * dp, cover.width() * 0.075f), 700, 0xFFFFFFFF.toInt()).onPhoto(dp)
             val x = cover.left + cover.width() * 0.08f
@@ -404,53 +488,77 @@ internal object ShelfRenderer : WidgetRenderer {
         }
     }
 
-    /** The title across the top of the cover: a year in heavy serif figures, any other title in bold sans. */
-    private fun drawTitle(c: Canvas, kit: WidgetKit, g: ShelfGeometry, cover: RectF, b: ShelfBook, onPhoto: Boolean) {
+    /** [color] darkened as far as white type on it needs to read. */
+    private fun forWhiteType(color: Int): Int {
+        val l = (0.2126f * Color.red(color) + 0.7152f * Color.green(color) + 0.0722f * Color.blue(color)) / 255f
+        return if (l <= 0.42f) color else blend(color, 0xFF000000.toInt(), 1f - 0.42f / l)
+    }
+
+    /** The title on the cloth band at the top of the cover: a year in heavy serif figures, any other title in bold sans. */
+    private fun drawTitle(c: Canvas, kit: WidgetKit, g: ShelfGeometry, cover: RectF, b: ShelfBook, whole: Boolean) {
         if (b.title.isEmpty()) return
         val dp = g.dp
-        val maxW = cover.width() * 0.82f
+        val maxW = cover.width() * 0.84f
         val p = if (b.numeral) {
             kit.numeralPaint(100f, 0xFFFFFFFF.toInt()).also {
-                it.textSize = numeralSize(it, b.title, cover.height() * (if (g.single) 0.13f else 0.12f), maxW)
+                it.textSize = numeralSize(it, b.title, cover.height() * (if (whole) 0.13f else 0.12f), maxW)
             }
         } else {
             kit.sansPaint(min(cover.width() * 0.16f, cover.height() * 0.11f), 800, 0xFFFFFFFF.toInt()).also {
                 it.fitText(b.title, maxW, 8f * dp)
             }
         }
-        if (onPhoto) p.onPhoto(dp) else p.setShadowLayer(2f * dp, 0f, 0.6f * dp, 0x40000000)
+        // Pressed into the cloth: a fine shadow below the figures.
+        p.setShadowLayer(2.2f * dp, 0f, 0.9f * dp, 0x73000000)
         // A year is sized to fit; only a long title of the user's may need cutting short.
         val text = if (b.numeral) b.title else p.ellipsize(b.title, maxW + 1f)
         p.getTextBounds(text, 0, text.length, Bounds)
-        val top = cover.top + cover.height() * (if (g.single) 0.075f else 0.065f)
+        val top = cover.top + cover.height() * (if (whole) 0.075f else 0.065f)
         c.drawText(text, cover.centerX() - p.measureText(text) / 2f, top - Bounds.top, p)
     }
 
-    /** Spines of the next books, standing at the right end: tap them for the next shelf. */
-    private fun drawNext(kit: WidgetKit, c: Canvas, g: ShelfGeometry, next: List<Cloth>) {
+    /**
+     * The next book peeking in at the right end of each shelf, cut off by the edge and out of the
+     * light, and a small round arrow on it: tap there for the next books.
+     */
+    private fun drawNext(c: Canvas, context: Context, kit: WidgetKit, g: ShelfGeometry, next: List<Cloth>) {
         val dp = g.dp
-        val n = if (g.single) 2 else 3
-        val each = (g.nextW - 3f * dp) / n
-        for (k in 0 until min(n, next.size)) {
-            val x = g.areaR + 2f * dp + k * each
-            val r = if (g.single) {
-                val inset = g.h * (0.035f + 0.02f * k)
-                RectF(x, inset, x + each - 0.8f * dp, g.h - inset)
+        val W = g.w.toFloat()
+        var arrowY = g.h / 2f
+        for (r in 0 until (if (g.single) 1 else g.rows)) {
+            val rect = if (g.single) {
+                val bh = g.h * 0.90f
+                RectF(g.areaR + 2f * dp, g.h - bh, g.areaR + 2f * dp + bh * 0.68f, g.h.toFloat())
             } else {
-                val floor = g.floor(g.rows - 1)
-                val book = g.book(g.rows - 1, 0)
-                val hgt = book.height() * (0.90f - 0.05f * (k % 2))
-                RectF(x, floor - hgt, x + each - 0.8f * dp, floor)
+                val ref = g.book(r, 0)
+                val bh = ref.height() * 0.96f
+                RectF(g.areaR + 1f * dp, ref.bottom - bh, g.areaR + 1f * dp + ref.width(), ref.bottom)
             }
-            c.drawSoftShadow(r, 1f * dp, 3f * dp, 0.5f, dx = -1f * dp)
-            c.drawRect(r, Paint().apply { shader = kit.clothShader(blend(next[k].color, next[k].deep, 0.55f), dp / 2.2f) })
-            c.drawRect(r, Paint().apply {
-                shader = LinearGradient(r.left, 0f, r.right, 0f, intArrayOf(0x40000000, 0x22FFFFFF, 0x55000000), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
+            if (!g.single) drawBookShadow(c, g, rect)
+            val cloth = next[r % next.size]
+            drawBook(c, context, kit, g, rect, ShelfBook(ShelfEntry("next:$r", ShelfKind.Custom, 0), "", false, cloth, null, 0), whole = false)
+            c.drawRect(rect.left, rect.top, W, rect.bottom, Paint().apply {
+                shader = LinearGradient(rect.left, 0f, W, 0f, 0x1F000000, 0x8C000000.toInt(), Shader.TileMode.CLAMP)
             })
-            val band = Paint().apply { color = withAlpha(blend(next[k].deep, 0xFF000000.toInt(), 0.2f), 0.8f) }
-            c.drawRect(r.left, r.top + r.height() * 0.1f, r.right, r.top + r.height() * 0.1f + 1.6f * dp, band)
-            c.drawRect(r.left, r.bottom - r.height() * 0.1f - 1.6f * dp, r.right, r.bottom - r.height() * 0.1f, band)
+            if (r == 0) arrowY = rect.top + rect.height() * 0.5f
         }
+        val d = min(22f * dp, g.nextW * 0.80f)
+        val cx = W - g.nextW / 2f
+        val cy = arrowY
+        c.drawSoftShadow(RectF(cx - d / 2f, cy - d / 2f, cx + d / 2f, cy + d / 2f), d / 2f, 3f * dp, 0.5f, dy = 1f * dp)
+        c.drawCircle(cx, cy, d / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xF2FAF7F1.toInt() })
+        val chevron = Path().apply {
+            moveTo(cx - d * 0.09f, cy - d * 0.21f)
+            lineTo(cx + d * 0.13f, cy)
+            lineTo(cx - d * 0.09f, cy + d * 0.21f)
+        }
+        c.drawPath(chevron, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(1.5f * dp, d * 0.11f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = 0xFF2A2622.toInt()
+        })
     }
 
     /** A guidance label in the middle of [area]. */

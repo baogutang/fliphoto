@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bookshelf widget: the shelf in a flipper, one tap area per book, the next books' spines. -->
+<!-- Bookshelf widget: the shelf in a flipper, one tap area per book, the strip where the next book peeks in. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
@@ -25,7 +25,7 @@
     </ViewFlipper>
 
     <!-- One tap area per book (up to two shelves of four, the unused ones hidden so the rest share
-         the width as the books do), then the spines of the next books at the right end. -->
+         the width as the books do), then the strip at the right end where the next book peeks in. -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
         <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical">
             <LinearLayout android:id="@+id/sh_row_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">

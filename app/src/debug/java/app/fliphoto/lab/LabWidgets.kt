@@ -155,6 +155,9 @@ private val Specs = listOf(
     Spec("shelf", "3×2", WidgetDp(250f, 170f)),
     Spec("shelf", "4×2", WidgetDp(340f, 170f)),
     Spec("shelf", "4×3", WidgetDp(340f, 260f)),
+    Spec("shelf", "phone 2×2", phone(575, 575), PhoneDensity),
+    // Between the phone's 4×2 and 4×4 (1230 px), one more cell high.
+    Spec("shelf", "phone 4×3", phone(1230, 902), PhoneDensity),
     Spec("shelf", "phone 4×2", phone(1230, 575), PhoneDensity),
 )
 
