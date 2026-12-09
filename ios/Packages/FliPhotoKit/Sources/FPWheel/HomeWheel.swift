@@ -49,6 +49,16 @@ public final class HomeWheelState {
         view.wheel.layer.opacity = opacity
     }
 
+    /// Hardware keyboard: turn the wheel one book (-1 = newer, +1 = older).
+    public func step(by delta: Int) {
+        view?.wheel.step(by: delta)
+    }
+
+    /// Space / Return: open the selected book, as a tap on it does. False when it cannot open now.
+    public func openSelected() -> Bool {
+        view?.openSelectedBook() ?? false
+    }
+
     public func stopScrolling() {
         guard let wheel = view?.wheel, wheel.isMoving else { return }
         wheel.snap(toIndex: wheel.nearestIndex)
@@ -515,6 +525,8 @@ final class HomeWheelView: UIView, OrbitalWheelDataSource, OrbitalWheelDelegate 
     }
 
     override func accessibilityActivate() -> Bool { performFocusedAction(pickingCover: false) }
+
+    func openSelectedBook() -> Bool { performFocusedAction(pickingCover: false) }
     override func accessibilityIncrement() { adjust(by: 1) }
     override func accessibilityDecrement() { adjust(by: -1) }
 

@@ -291,6 +291,8 @@ private final class ComparisonImageView: UIView {
     private var lastPinch = CGPoint.zero
     private var pinching = false
     private var lastPanTranslation = CGPoint.zero
+    private var lastWheelTranslation = CGPoint.zero
+    private var scrollFilter = ScrollSequenceFilter()
     private var lastAccessibleZoomPercent = 100
     private var currentScale: CGFloat = 1
     private var fit = CGRect.zero
@@ -326,6 +328,10 @@ private final class ComparisonImageView: UIView {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.maximumNumberOfTouches = 1
+        // Trackpad two-finger swipes and mouse wheel notches pan both zoomed photos.
+        pan.allowedScrollTypesMask = .continuous
+        let wheel = UIPanGestureRecognizer.scrollOnly(.discrete, target: self, action: #selector(wheeled(_:)))
+        addGestureRecognizer(wheel)
         let tap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         tap.numberOfTapsRequired = 2
         addGestureRecognizer(pinch)
@@ -423,7 +429,8 @@ private final class ComparisonImageView: UIView {
             lastPinch = fraction(pinch.location(in: self))
             pinch.scale = 1
         case .changed:
-            guard pinching, pinch.numberOfTouches >= 2 else { return }
+            // A trackpad pinch carries no touches; a finger pinch that lost a finger is ignored.
+            guard pinching, pinch.numberOfTouches != 1 else { return }
             let point = fraction(pinch.location(in: self))
             zoom.magnify(pinch.scale, from: lastPinch, to: point)
             pinch.scale = 1
@@ -437,6 +444,7 @@ private final class ComparisonImageView: UIView {
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        guard pan.admit(&scrollFilter, axis: nil) else { return }
         switch pan.state {
         case .began, .changed, .ended:
             if pan.state == .began {
@@ -450,6 +458,20 @@ private final class ComparisonImageView: UIView {
             if pan.state == .ended { zoom.releasePan(fraction(pan.velocity(in: self))) }
         case .cancelled, .failed: zoom.releasePan(.zero)
         default: break
+        }
+    }
+
+    @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began, .changed:
+            let translation = pan.translation(in: self)
+            let delta = CGPoint(x: translation.x - lastWheelTranslation.x, y: translation.y - lastWheelTranslation.y)
+            lastWheelTranslation = translation
+            if pan.state == .began { zoom.catchMotion() }
+            zoom.pan(fraction(delta))
+        default:
+            lastWheelTranslation = .zero
+            zoom.releasePan(.zero)
         }
     }
 

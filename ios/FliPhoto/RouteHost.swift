@@ -67,6 +67,9 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     private var autoOpen: Task<Void, Never>?
     private var openedBooks = Set<String>()
     private let edge = UIScreenEdgePanGestureRecognizer()
+    /// The trackpad's leading edge: a two-finger swipe right with the pointer at the left edge.
+    private let edgeScroll = UIPanGestureRecognizer.scrollOnly(.continuous, target: nil, action: nil)
+    private var heldPresses = Set<ObjectIdentifier>()
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.step(frame.delta) ?? false }
     private let reverseButton = UIHostingController(rootView: AnyView(EmptyView()))
 
@@ -89,6 +92,9 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         edge.delegate = self
         edge.addTarget(self, action: #selector(edgeSwiped))
         view.addGestureRecognizer(edge)
+        edgeScroll.delegate = self
+        edgeScroll.addTarget(self, action: #selector(edgeSwiped))
+        view.addGestureRecognizer(edgeScroll)
         let home = RouteEntry(.home)
         stack = [home]
         insert(home)
@@ -108,10 +114,15 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         reverseButton.view.isHidden = true
         view.addSubview(reverseButton.view)
         reverseButton.didMove(toParent: self)
+
+        for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(textEditingEnded), name: name, object: nil)
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        claimKeyboard()
         consumePendingDeepLinkIfNeeded()
     }
 
@@ -197,17 +208,26 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard motion?.opening == true || motion == nil && stack.count > 1 else { return false }
-        let velocity = edge.velocity(in: view)
+        if gestureRecognizer === edgeScroll {
+            // Where the pointer was when the fingers started (the location follows the translation).
+            let start = edgeScroll.location(in: view).x - edgeScroll.translation(in: view).x
+            guard start < Self.edgeWidth else { return false }
+        }
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+        let velocity = pan.velocity(in: view)
         return velocity.x > abs(velocity.y)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-        gestureRecognizer === edge
+        gestureRecognizer === edge || gestureRecognizer === edgeScroll
     }
 
-    @objc private func edgeSwiped() {
-        guard edge.state == .began else { return }
+    /// Matches the strip the book leaves to the back gesture (`BookEngineView.moveTouch`).
+    private static let edgeWidth: CGFloat = 16
+
+    @objc private func edgeSwiped(_ gesture: UIGestureRecognizer) {
+        guard gesture.state == .began else { return }
         requestBack()
     }
 
@@ -465,6 +485,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         reverseButton.view.isHidden = true
         CATransaction.commit()
         motion = nil
+        claimKeyboard()
         if case .home = visible.route { model.home.refreshWindowInsets() }
         model.nightStage = visible.route.isNight
         if !transition.opening {
@@ -481,6 +502,93 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         }
         if UIAccessibility.isVoiceOverRunning {
             UIAccessibility.post(notification: .screenChanged, argument: nil)
+        }
+    }
+
+    // MARK: Hardware keyboard (iPad)
+
+    override var canBecomeFirstResponder: Bool { isPad }
+
+    private var isPad: Bool { traitCollection.userInterfaceIdiom == .pad }
+
+    /// Presses travel up from the first responder; with none, a key would reach nobody.
+    /// Never taken from a text field that is being edited.
+    private func claimKeyboard() {
+        guard isPad, view.window != nil, !isFirstResponder, !KeyboardFocus.isEditingText else { return }
+        becomeFirstResponder()
+    }
+
+    @objc private func textEditingEnded() {
+        Task { @MainActor [weak self] in self?.claimKeyboard() }
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var unhandled = Set<UIPress>()
+        for press in presses {
+            if let key = press.key, handle(key) {
+                heldPresses.insert(ObjectIdentifier(press))
+            } else {
+                unhandled.insert(press)
+            }
+        }
+        if !unhandled.isEmpty { super.pressesBegan(unhandled, with: event) }
+    }
+
+    override func pressesChanged(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unhandled = presses.filter { !heldPresses.contains(ObjectIdentifier($0)) }
+        if !unhandled.isEmpty { super.pressesChanged(unhandled, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesEnded(release(presses), with: event)
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        super.pressesCancelled(release(presses), with: event)
+    }
+
+    private func release(_ presses: Set<UIPress>) -> Set<UIPress> {
+        presses.filter { heldPresses.remove(ObjectIdentifier($0)) == nil }
+    }
+
+    /// Arrows step the wheel or turn a page, Space / Return open the selected item, Escape goes
+    /// back one level (the same path as the back button).
+    private func handle(_ key: UIKey) -> Bool {
+        guard isPad else { return false }
+        let flags = key.modifierFlags
+        let others = !flags.intersection([.command, .control, .alternate]).isEmpty
+        guard let command = StageKeyCommand.command(usage: key.keyCode.rawValue, shift: flags.contains(.shift),
+                                                    otherModifiers: others),
+              isFirstResponder || !KeyboardFocus.isEditingText else { return false }
+        if command == .back {
+            guard motion != nil || stack.count > 1 else { return false }
+            requestBack()
+            return true
+        }
+        guard motion == nil, let top = stack.last else { return false }
+        switch top.route {
+        case .home:
+            if let step = command.step(along: [.horizontal, .vertical]) {
+                model.home.step(by: step)
+                return true
+            }
+            return command == .activate && model.home.openSelected()
+        case .book(let id):
+            let book = model.bookState(for: id)
+            if let step = command.step(along: [.horizontal]) {
+                book.turnPage(by: step)
+                return true
+            }
+            return command == .activate && book.activate()
+        case .photoWheel:
+            guard let wheel = top.wheelNavigation else { return false }
+            if let step = command.step(along: [.horizontal, .vertical]) {
+                wheel.step(by: step)
+                return true
+            }
+            return command == .activate && wheel.openSelected()
+        default:
+            return false
         }
     }
 
@@ -508,5 +616,24 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
             self.openedBooks.insert(id)
             await self.model.bookState(for: id).flipTo(page)
         }
+    }
+}
+
+/// The first responder, found the public way: an action sent to nil goes to it.
+@MainActor
+private enum KeyboardFocus {
+    static weak var found: UIResponder?
+
+    static var isEditingText: Bool {
+        found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.fliphotoReportFirstResponder(_:)), to: nil, from: nil, for: nil)
+        defer { found = nil }
+        return found is UITextInput
+    }
+}
+
+private extension UIResponder {
+    @objc func fliphotoReportFirstResponder(_ sender: Any?) {
+        KeyboardFocus.found = self
     }
 }

@@ -449,6 +449,13 @@ private final class TimelineScrollHandle: UIView {
         super.touchesBegan(touches, with: event)
     }
 
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        // Trackpad and mouse wheel scrolling over the handle scroll the grid underneath; the
+        // handle itself is dragged by a finger or a pointer click-and-drag.
+        if event?.type == .scroll { return false }
+        return super.point(inside: point, with: event)
+    }
+
     override func accessibilityIncrement() { adjust?(1) }
     override func accessibilityDecrement() { adjust?(-1) }
 }
