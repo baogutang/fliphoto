@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -51,6 +55,9 @@ import app.fliphoto.stage.animateStageRotation
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -69,6 +76,9 @@ fun rememberZoomableState(): ZoomableState = remember { ZoomableState() }
 /** Longest edge, in pixels, of the full-size image decode. Fits a 4096 GL texture. */
 private const val FullDecodeMaxEdge = 4096
 
+/** Second tap of a double tap must come down within this long after the first went up. */
+private const val DoubleTapWindowMs = 320L
+
 private enum class GestureMode { Undecided, Transform, Dismiss, SwipeUp, SwipeDown, Ignore }
 
 /**
@@ -78,12 +88,14 @@ private enum class GestureMode { Undecided, Transform, Dismiss, SwipeUp, SwipeDo
  * grow past the frame when zoomed.
  *
  * Images: thumbnail first, then a full-size decode (EXIF applied, capped to [FullDecodeMaxEdge]).
- * Pinch 1x..5x works from 1x (the pinch is recognised at any scale, there is no "zoomed only" gate),
- * double tap toggles 1x / 2.5x around the tap point, a zoomed picture pans with edge bounds and
- * momentum. At 1x a one-finger vertical drag dismisses (down, if [dismissEnabled]) or reports a swipe
- * ([onSwipe]).
+ * Pinch 1x..5x works from 1x (the pinch is recognised at any scale, there is no "zoomed only" gate)
+ * and zooms about the fingers, double tap toggles 1x / 2.5x around the tap point, a zoomed picture
+ * pans with edge bounds and momentum. At 1x a one-finger vertical drag dismisses (down, if
+ * [dismissEnabled]) or reports a swipe ([onSwipe]). A single tap at 1x is reported to [onTap] once
+ * the double-tap window has passed (the screens use it to hide / show their chrome).
  *
- * Videos: ExoPlayer, starts at once and loops, with a slim control bar under the frame. The player is
+ * Videos: ExoPlayer, starts at once and loops, with a slim control bar under the frame (or over its
+ * lower part when there is no room below), shown while [showVideoControls]. The player is
  * released when the screen leaves composition or the app goes to the background.
  *
  * [rotation] is the content rotation in degrees (see `animateStageRotation`); [quarterTurn] must be
@@ -104,6 +116,7 @@ fun ZoomableMedia(
     showVideoControls: Boolean = true,
     onDismiss: () -> Unit = {},
     onSwipe: ((up: Boolean) -> Unit)? = null,
+    onTap: (() -> Unit)? = null,
 ) {
     SideEffect { DetailDebug.zoomableComposes++ }
     val density = LocalDensity.current
@@ -117,6 +130,7 @@ fun ZoomableMedia(
     val dismissEnabledNow by rememberUpdatedState(dismissEnabled)
     val onDismissNow by rememberUpdatedState(onDismiss)
     val onSwipeNow by rememberUpdatedState(onSwipe)
+    val onTapNow by rememberUpdatedState(onTap)
 
     LaunchedEffect(photo.id) { state.reset() }
     val video = rememberVideoController(photo.takeIf { it.isVideo })
@@ -133,9 +147,13 @@ fun ZoomableMedia(
                 val slop = viewConfiguration.touchSlop
                 var lastTapUp = 0L
                 var lastTapPos = Offset.Zero
+                var pendingTap: Job? = null
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
                     state.cancelAnimation()
+                    // A second touch inside the double-tap window: the first was not a single tap.
+                    pendingTap?.cancel()
+                    pendingTap = null
                     val tracker = VelocityTracker()
                     tracker.addPosition(down.uptimeMillis, down.position)
                     var mode = GestureMode.Undecided
@@ -145,6 +163,7 @@ fun ZoomableMedia(
                     var maxPointers = 1
                     var aborted = false
                     var lastUp = down.uptimeMillis
+                    var lastFocus: Offset? = null
                     var event: PointerEvent
                     do {
                         event = awaitPointerEvent()
@@ -171,24 +190,30 @@ fun ZoomableMedia(
                                     vertical && panMotion.y > 0f && onSwipeNow != null -> GestureMode.SwipeDown
                                     else -> GestureMode.Ignore
                                 }
-                                if (mode != GestureMode.Transform) drag = Offset.Zero
+                                // A drag spring cut short by this touch: pinch from where the picture is,
+                                // or drag on from it.
+                                if (mode == GestureMode.Transform) state.absorbDrag()
+                                drag = if (mode == GestureMode.Dismiss && state.dragY > 0f) Offset(state.dragX, state.dragY) else Offset.Zero
                             } else {
                                 continue
                             }
                         } else if (pressed >= 2 && mode != GestureMode.Transform) {
-                            // A second finger joined a drag (or a sideways move we left alone): pinch.
+                            // A second finger joined a drag (or a sideways move we left alone): pinch,
+                            // starting exactly from where the drag left the picture.
                             mode = GestureMode.Transform
-                            if (state.dragX != 0f || state.dragY != 0f) {
-                                state.launchAnimation(scope) { state.springDragHome() }
-                            }
+                            state.absorbDrag()
                         }
                         if (mode == GestureMode.Ignore) continue
 
                         when (mode) {
                             GestureMode.Transform -> {
-                                if (centroid.isSpecified && (zoomChange != 1f || pan != Offset.Zero)) {
-                                    state.applyTransform(centroid, zoomChange, pan)
+                                // Zoom about the centroid of the previous event, then move by the pan:
+                                // the picture point under the fingers stays under them.
+                                val focus = event.calculateCentroid(useCurrent = false)
+                                if (focus.isSpecified && (zoomChange != 1f || pan != Offset.Zero)) {
+                                    state.applyTransform(focus, zoomChange, pan, pinch = pressed >= 2)
                                 }
+                                if (centroid.isSpecified) lastFocus = centroid
                             }
                             GestureMode.Dismiss -> {
                                 drag += pan
@@ -209,7 +234,9 @@ fun ZoomableMedia(
                     } while (event.changes.any { it.pressed })
 
                     if (aborted) {
-                        if (mode != GestureMode.Undecided && (state.dragX != 0f || state.dragY != 0f)) {
+                        if (mode == GestureMode.Transform) {
+                            state.launchAnimation(scope) { state.settle(0f, 0f, lastFocus) }
+                        } else if (mode != GestureMode.Undecided && (state.dragX != 0f || state.dragY != 0f)) {
                             state.launchAnimation(scope) { state.springDragHome() }
                         }
                         return@awaitEachGesture
@@ -219,9 +246,10 @@ fun ZoomableMedia(
                     val h = container.height
                     when (mode) {
                         GestureMode.Undecided -> {
-                            // A tap. Two taps close together zoom.
+                            // A tap. Two taps close together zoom; a lone one (once the second
+                            // can no longer come) is reported to [onTap].
                             if (maxPointers == 1 && lastUp - down.uptimeMillis < 300L) {
-                                if (lastTapUp > 0L && down.uptimeMillis - lastTapUp < 320L &&
+                                if (lastTapUp > 0L && down.uptimeMillis - lastTapUp < DoubleTapWindowMs &&
                                     (down.position - lastTapPos).getDistance() < slop * 10f
                                 ) {
                                     lastTapUp = 0L
@@ -229,11 +257,18 @@ fun ZoomableMedia(
                                 } else {
                                     lastTapUp = lastUp
                                     lastTapPos = down.position
+                                    val tap = onTapNow
+                                    if (tap != null && !state.isZoomed) {
+                                        pendingTap = scope.launch {
+                                            delay(DoubleTapWindowMs)
+                                            tap()
+                                        }
+                                    }
                                 }
                             }
                         }
                         GestureMode.Transform -> {
-                            state.launchAnimation(scope) { state.settle(v.x, v.y) }
+                            state.launchAnimation(scope) { state.settle(v.x, v.y, lastFocus) }
                         }
                         GestureMode.Dismiss -> {
                             if (state.dragY > h * 0.16f || v.y > 1400f) {
@@ -286,16 +321,25 @@ fun ZoomableMedia(
             }
         }
 
-        if (video != null && showVideoControls) {
-            VideoControlsPlacement(
-                controller = video,
-                state = state,
-                frameW = frame.width,
-                frameH = frame.height,
-                frameCx = frame.center.x,
-                frameCy = frame.center.y,
-                rotation = rotation,
-            )
+        if (video != null) {
+            // Leaves composition once faded out, so a hidden bar takes no touches.
+            AnimatedVisibility(
+                visible = showVideoControls,
+                enter = fadeIn(tween(DetailLayout.ChromeFadeInMs)),
+                exit = fadeOut(tween(DetailLayout.ChromeFadeOutMs)),
+            ) {
+                VideoControlsPlacement(
+                    controller = video,
+                    state = state,
+                    frameW = frame.width,
+                    frameH = frame.height,
+                    frameCx = frame.center.x,
+                    frameCy = frame.center.y,
+                    containerW = container.width,
+                    containerH = container.height,
+                    rotation = rotation,
+                )
+            }
         }
     }
 }

@@ -1,8 +1,12 @@
 package app.fliphoto.detail
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -31,9 +35,10 @@ import kotlin.math.roundToInt
 /**
  * Full-screen photo / video detail on the night stage.
  *
- * Layout (fractions of the screen, see [DetailLayout] and [detailMediaFrame]): date and "封面" at the
- * top, the media in the middle, favourite / share / 留着 / 删除 at the bottom. Swipe up (or tap the
- * file size) for the shooting details. Drag down at 1x to close.
+ * Layout (fractions of the screen, see [DetailLayout] and [detailMediaFrame]): the media fills the
+ * screen (fitted, full bleed); date and "封面" float at the top, favourite / share / 留着 / 删除 at
+ * the bottom, both on dark gradients. A tap on the media hides / shows them (and the video bar).
+ * Swipe up (or tap the file size) for the shooting details. Drag down at 1x to close.
  *
  * Favourite and day-cover are written straight to [store]. [onDelete] is a toggle: the caller puts the
  * photo into its delete queue (or takes it out again); [isMarkedForDelete] makes the button read
@@ -59,6 +64,13 @@ fun PhotoDetailScreen(
     val zoom = rememberZoomableState()
     var showInfo by remember(photo.id) { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
+    // A tap on the picture hides the date line, the buttons and the video bar (and brings them back).
+    var chromeShown by remember(photo.id) { mutableStateOf(true) }
+    val chromeVis = animateFloatAsState(
+        targetValue = if (chromeShown) 1f else 0f,
+        animationSpec = tween(if (chromeShown) DetailLayout.ChromeFadeInMs else DetailLayout.ChromeFadeOutMs),
+        label = "detailChrome",
+    )
 
     val year = PhotoRepository.yearOf(photo.dateMillis)
     val month = PhotoRepository.monthOf(photo.dateMillis)
@@ -98,28 +110,63 @@ fun PhotoDetailScreen(
             rotation = rotation,
             quarterTurn = orientation.isLandscape,
             dismissEnabled = !showInfo && !closing,
+            showVideoControls = chromeShown,
             onDismiss = { close() },
             onSwipe = { up -> if (up) showInfo = true else showInfo = false },
+            onTap = { if (showInfo) showInfo = false else chromeShown = !chromeShown },
         )
 
-        // Top: date, cover pill, size.
-        DetailTopInfo(
-            photo = photo,
-            isCover = isCover,
-            onToggleCover = {
-                if (isCover) {
-                    store.clearDayCoverPhoto(year, month, day)
-                } else {
-                    store.setDayCoverPhoto(year, month, day, photo.id)
-                }
-                haptics.tapClick()
-            },
-            onInfoClick = { showInfo = !showInfo },
-            rotation = rotation,
-            modifier = Modifier
-                .centeredAt(DetailLayout.TitleCenterY, widthFraction = null)
-                .chromeFade(zoom),
-        )
+        // Keeps the date line and the bars readable where they float over the picture.
+        DetailScrims(alpha = { chromeVis.value * chromeFadeAlpha(zoom) })
+
+        // Top: date, cover pill, size; bottom: favourite, share, keep, delete. Out of composition
+        // (so out of the way of touches) while hidden.
+        AnimatedVisibility(
+            visible = chromeShown,
+            enter = fadeIn(tween(DetailLayout.ChromeFadeInMs)),
+            exit = fadeOut(tween(DetailLayout.ChromeFadeOutMs)),
+        ) {
+            Box(Modifier.fillMaxSize()) {
+                DetailTopInfo(
+                    photo = photo,
+                    isCover = isCover,
+                    onToggleCover = {
+                        if (isCover) {
+                            store.clearDayCoverPhoto(year, month, day)
+                        } else {
+                            store.setDayCoverPhoto(year, month, day, photo.id)
+                        }
+                        haptics.tapClick()
+                    },
+                    onInfoClick = { showInfo = !showInfo },
+                    rotation = rotation,
+                    modifier = Modifier
+                        .centeredAt(DetailLayout.TitleCenterY, widthFraction = null)
+                        .chromeFade(zoom),
+                )
+                DetailActionBar(
+                    isFavorite = isFavorite,
+                    markedForDelete = isMarkedForDelete,
+                    onFavorite = {
+                        store.toggleFavorite(photo.id)
+                        haptics.tapClick()
+                    },
+                    onShare = { sharePhoto(context, photo) },
+                    onKeep = {
+                        haptics.tapClick()
+                        onKeep()
+                    },
+                    onDelete = {
+                        if (isMarkedForDelete) haptics.tapClick() else haptics.bookThud(heavy = true)
+                        onDelete()
+                    },
+                    rotation = rotation,
+                    modifier = Modifier
+                        .centeredAt(DetailLayout.ActionBarCenterY, widthFraction = 1f - 2f * DetailLayout.SideInset)
+                        .chromeFade(zoom),
+                )
+            }
+        }
 
         // Shooting details, above the action bar.
         if (showInfo || infoAlpha.value > 0.01f) {
@@ -134,36 +181,18 @@ fun PhotoDetailScreen(
                     },
             )
         }
-
-        // Bottom: favourite, share, keep, delete.
-        DetailActionBar(
-            isFavorite = isFavorite,
-            markedForDelete = isMarkedForDelete,
-            onFavorite = {
-                store.toggleFavorite(photo.id)
-                haptics.tapClick()
-            },
-            onShare = { sharePhoto(context, photo) },
-            onKeep = {
-                haptics.tapClick()
-                onKeep()
-            },
-            onDelete = {
-                if (isMarkedForDelete) haptics.tapClick() else haptics.bookThud(heavy = true)
-                onDelete()
-            },
-            rotation = rotation,
-            modifier = Modifier
-                .centeredAt(DetailLayout.ActionBarCenterY, widthFraction = 1f - 2f * DetailLayout.SideInset)
-                .chromeFade(zoom),
-        )
     }
 }
 
 /** Fades the chrome while dragging down or when the picture is zoomed in. */
 private fun Modifier.chromeFade(zoom: ZoomableState): Modifier = this.graphicsLayer {
+    alpha = chromeFadeAlpha(zoom)
+}
+
+/** Chrome opacity for the picture's state: 1 at rest, 0 once zoomed in or dragged well down. */
+internal fun chromeFadeAlpha(zoom: ZoomableState): Float {
     val zoomFade = ((zoom.scale - 1f) / 0.25f).coerceIn(0f, 1f)
-    alpha = (1f - zoom.dismissProgress) * (1f - zoomFade)
+    return (1f - zoom.dismissProgress) * (1f - zoomFade)
 }
 
 /**

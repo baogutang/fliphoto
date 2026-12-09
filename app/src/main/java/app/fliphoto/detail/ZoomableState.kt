@@ -84,58 +84,66 @@ class ZoomableState {
 
     // ---------------------------------------------------------------- bounds
 
-    private fun minOffX(s: Float) = axisBounds(containerW, frameW * s, frameCx).first
-    private fun maxOffX(s: Float) = axisBounds(containerW, frameW * s, frameCx).second
-    private fun minOffY(s: Float) = axisBounds(containerH, frameH * s, frameCy).first
-    private fun maxOffY(s: Float) = axisBounds(containerH, frameH * s, frameCy).second
-
-    /** Offset range that keeps the scaled picture covering the container; centred when it is smaller. */
-    private fun axisBounds(container: Float, scaled: Float, center: Float): Pair<Float, Float> {
-        val lo = container - scaled / 2f - center
-        val hi = scaled / 2f - center
-        return if (lo > hi) {
-            val mid = container / 2f - center
-            mid to mid
-        } else {
-            lo to hi
-        }
-    }
+    // Offsets are relative to the frame centre (the layer's pivot); the viewport is the container.
+    private fun minOffX(s: Float) = ZoomMath.minOffset(frameW * s, -frameCx, containerW - frameCx)
+    private fun maxOffX(s: Float) = ZoomMath.maxOffset(frameW * s, -frameCx, containerW - frameCx)
+    private fun minOffY(s: Float) = ZoomMath.minOffset(frameH * s, -frameCy, containerH - frameCy)
+    private fun maxOffY(s: Float) = ZoomMath.maxOffset(frameH * s, -frameCy, containerH - frameCy)
 
     // ---------------------------------------------------------------- gesture steps
 
     /**
-     * One step of a two-finger / zoomed one-finger gesture. [centroid] is in container coordinates.
-     * The point under the fingers stays under the fingers.
+     * One step of a pinch or of a one-finger pan of a zoomed picture. [focus] is the fingers'
+     * centroid BEFORE this step (container coordinates), [pan] how far it moved in this step.
+     *
+     * Pinch ([pinch] true): the picture point under the fingers stays exactly under them; nothing
+     * is clamped while they are down (it used to be pulled back to the bounds on every event, which
+     * dragged the picture away from the fingers whenever it was still smaller than the screen on
+     * one axis). One finger: the pan is resisted past the bounds ([ZoomMath.resistedMove]).
+     * [settle] brings everything back in range when the fingers lift.
      */
-    internal fun applyTransform(centroid: Offset, zoomChange: Float, pan: Offset) {
-        val old = scale
-        val next = (old * zoomChange).coerceIn(MinPinchScale, MaxPinchScale)
-        val k = next / old
-        val cx = centroid.x - frameCx
-        val cy = centroid.y - frameCy
-        var nx = cx - k * (cx - offsetX) + pan.x
-        var ny = cy - k * (cy - offsetY) + pan.y
-        nx = resist(nx, minOffX(next), maxOffX(next))
-        ny = resist(ny, minOffY(next), maxOffY(next))
-        scale = next
-        offsetX = nx
-        offsetY = ny
+    internal fun applyTransform(focus: Offset, zoomChange: Float, pan: Offset, pinch: Boolean) {
+        if (pinch) {
+            val old = scale
+            val next = (old * zoomChange).coerceIn(MinPinchScale, MaxPinchScale)
+            offsetX = ZoomMath.focalOffset(offsetX, old, next, focus.x - frameCx, pan.x)
+            offsetY = ZoomMath.focalOffset(offsetY, old, next, focus.y - frameCy, pan.y)
+            scale = next
+        } else {
+            val s = scale
+            offsetX = ZoomMath.resistedMove(offsetX, pan.x, minOffX(s), maxOffX(s))
+            offsetY = ZoomMath.resistedMove(offsetY, pan.y, minOffY(s), maxOffY(s))
+        }
     }
 
-    /** Past the edge the content still follows the finger, but with growing resistance. */
-    private fun resist(v: Float, lo: Float, hi: Float): Float = when {
-        v < lo -> lo + (v - lo) * 0.35f
-        v > hi -> hi + (v - hi) * 0.35f
-        else -> v
+    /**
+     * A pinch takes over from a dismiss drag (or a short swipe): the drag offset and its shrink
+     * become part of the transform, so the picture stays exactly where it is under the fingers
+     * instead of springing home while they pinch.
+     */
+    internal fun absorbDrag() {
+        if (dragX == 0f && dragY == 0f) return
+        val ds = dragScale
+        scale *= ds
+        offsetX += dragX
+        offsetY += dragY
+        dragX = 0f
+        dragY = 0f
     }
 
-    /** Called when the fingers lift after a transform: bring scale and offset in range, keep momentum. */
-    internal suspend fun settle(vx: Float, vy: Float) {
+    /**
+     * Called when the fingers lift after a transform: bring scale and offset in range, keep
+     * momentum. An over- or under-zoom springs back about [focus] (container coordinates, where
+     * the fingers last were), so the part being looked at stays put.
+     */
+    internal suspend fun settle(vx: Float, vy: Float, focus: Offset? = null) {
         val s = scale
         if (s < 1f || s > MaxScale) {
             val target = s.coerceIn(1f, MaxScale)
-            val tx = (offsetX * target / s).coerceIn(minOffX(target), maxOffX(target))
-            val ty = (offsetY * target / s).coerceIn(minOffY(target), maxOffY(target))
+            val fx = focus?.x?.minus(frameCx) ?: 0f
+            val fy = focus?.y?.minus(frameCy) ?: 0f
+            val tx = ZoomMath.clampOffset(ZoomMath.focalOffset(offsetX, s, target, fx), minOffX(target), maxOffX(target))
+            val ty = ZoomMath.clampOffset(ZoomMath.focalOffset(offsetY, s, target, fy), minOffY(target), maxOffY(target))
             val s0 = s
             val x0 = offsetX
             val y0 = offsetY
@@ -164,15 +172,15 @@ class ZoomableState {
         a.animateDecay(velocity, exponentialDecay(frictionMultiplier = 1.4f)) { set(value) }
     }
 
-    /** Double tap: 1x <-> [DoubleTapScale], centred on [at] (container coordinates). */
+    /**
+     * Double tap: 1x <-> [DoubleTapScale] about [at] (container coordinates): the tapped point stays
+     * under the finger, unless that would leave a gap at an edge (then the bounds win).
+     */
     internal suspend fun toggleZoom(at: Offset) {
         val s0 = scale
         val target = if (s0 > 1.05f) 1f else DoubleTapScale
-        val k = target / s0
-        val cx = at.x - frameCx
-        val cy = at.y - frameCy
-        val tx = (cx - k * (cx - offsetX)).coerceIn(minOffX(target), maxOffX(target))
-        val ty = (cy - k * (cy - offsetY)).coerceIn(minOffY(target), maxOffY(target))
+        val tx = ZoomMath.clampOffset(ZoomMath.focalOffset(offsetX, s0, target, at.x - frameCx), minOffX(target), maxOffX(target))
+        val ty = ZoomMath.clampOffset(ZoomMath.focalOffset(offsetY, s0, target, at.y - frameCy), minOffY(target), maxOffY(target))
         val x0 = offsetX
         val y0 = offsetY
         animate(0f, 1f, animationSpec = spring(0.88f, 360f)) { f, _ ->

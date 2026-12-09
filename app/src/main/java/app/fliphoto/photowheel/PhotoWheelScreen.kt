@@ -79,9 +79,11 @@ import app.fliphoto.data.AtelierStore
 import app.fliphoto.detail.DetailActionBar
 import app.fliphoto.detail.DetailInfoCard
 import app.fliphoto.detail.DetailLayout
+import app.fliphoto.detail.DetailScrims
 import app.fliphoto.detail.DetailTopInfo
 import app.fliphoto.detail.ZoomableMedia
 import app.fliphoto.detail.ZoomableState
+import app.fliphoto.detail.chromeFadeAlpha
 import app.fliphoto.detail.rememberZoomableState
 import app.fliphoto.detail.sharePhoto
 import app.fliphoto.media.DeleteQueue
@@ -94,6 +96,7 @@ import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.animateStageRotation
 import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.wheel.OrbitalWheel
+import app.fliphoto.wheel.WheelGeometry
 import app.fliphoto.wheel.WheelItemBox
 import app.fliphoto.wheel.WheelState
 import app.fliphoto.wheel.rememberWheelState
@@ -127,6 +130,18 @@ private val PortraitBox = WheelItemBox(width = 0.48f, height = 0.535f)
  * so upright photos get much bigger and landscape ones a little.
  */
 private val LandscapeBox = WheelItemBox(width = 0.50f, height = 0.56f)
+
+/**
+ * Portrait: the selected card is drawn 1.14× its box (the wheel default is 1.08×), about 5.6% more
+ * per side, 12% more area; the neighbours, the ring and the finger travel per photo stay as they
+ * are. It stops there: the ring's pitch (0.597 W) already tucks a 3:4 neighbour's corner 17 px
+ * under the selected card at 1.08× and 40 px at 1.14×, and a landscape card's right edge reaches
+ * 0.957 W, about 60 px short of the screen edge where the swipe-to-delete glow and trash mark live.
+ */
+private val PortraitGeometry = WheelGeometry(focusedItemScale = 1.14f)
+
+/** Landscape keeps the default 1.08×: an upright card's long side already reaches 0.985 W there. */
+private val LandscapeGeometry = WheelGeometry()
 
 /**
  * The photo wheel: browse a range of photos on the big wheel and clean it up in place.
@@ -585,6 +600,7 @@ private fun PhotoOrbit(
         state = wheel,
         modifier = Modifier.fillMaxSize(),
         atmosphere = Stage.Night,
+        geometry = if (landscape) LandscapeGeometry else PortraitGeometry,
         itemBox = if (landscape) LandscapeBox else PortraitBox,
         // Keyed by photo: after a delete every card still in the window keeps its slot and its
         // rendered layer (the engine moves slots with their keys), so only the card entering the
@@ -856,8 +872,10 @@ private fun DetailLayer(
             rotation = rotation,
             quarterTurn = quarter,
             dismissEnabled = !stage.infoShown,
+            showVideoControls = !stage.chromeHidden,
             onDismiss = { stage.closeDetail() },
             onSwipe = { up -> stage.infoShown = up },
+            onTap = { if (stage.infoShown) stage.infoShown = false else stage.chromeHidden = !stage.chromeHidden },
         )
     }
     val isCover = store.isDayCover(entry)
@@ -866,25 +884,63 @@ private fun DetailLayer(
         val zoomFade = ((z.scale - 1f) / 0.25f).coerceIn(0f, 1f)
         alpha = stage.chrome * (1f - z.dismissProgress) * (1f - zoomFade)
     }
-    DetailTopInfo(
-        photo = photo,
-        isCover = isCover,
-        onToggleCover = {
-            if (stage.phase == DetailPhase.Open) {
-                if (store.dayCoverPhotoId(entry.year, entry.month, entry.day) == entry.id) {
-                    store.clearDayCoverPhoto(entry.year, entry.month, entry.day)
-                } else {
-                    store.setDayCoverPhoto(entry.year, entry.month, entry.day, entry.id)
-                }
-                haptics.tapClick()
-            }
-        },
-        onInfoClick = { if (stage.phase == DetailPhase.Open) stage.infoShown = !stage.infoShown },
-        rotation = rotation,
-        modifier = Modifier
-            .centeredAt(DetailLayout.TitleCenterY, null)
-            .then(chromeAlpha),
+    val chromeVis = animateFloatAsState(
+        targetValue = if (stage.chromeHidden) 0f else 1f,
+        animationSpec = tween(if (stage.chromeHidden) DetailLayout.ChromeFadeOutMs else DetailLayout.ChromeFadeInMs),
+        label = "wheelDetailChrome",
     )
+    // Keeps the date line and the bars readable where they float over the picture.
+    DetailScrims(alpha = { stage.chrome * chromeVis.value * chromeFadeAlpha(zoom) })
+    // Out of composition (so out of the way of touches) while a tap has hidden it.
+    AnimatedVisibility(
+        visible = !stage.chromeHidden,
+        enter = fadeIn(tween(DetailLayout.ChromeFadeInMs)),
+        exit = fadeOut(tween(DetailLayout.ChromeFadeOutMs)),
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            DetailTopInfo(
+                photo = photo,
+                isCover = isCover,
+                onToggleCover = {
+                    if (stage.phase == DetailPhase.Open) {
+                        if (store.dayCoverPhotoId(entry.year, entry.month, entry.day) == entry.id) {
+                            store.clearDayCoverPhoto(entry.year, entry.month, entry.day)
+                        } else {
+                            store.setDayCoverPhoto(entry.year, entry.month, entry.day, entry.id)
+                        }
+                        haptics.tapClick()
+                    }
+                },
+                onInfoClick = { if (stage.phase == DetailPhase.Open) stage.infoShown = !stage.infoShown },
+                rotation = rotation,
+                modifier = Modifier
+                    .centeredAt(DetailLayout.TitleCenterY, null)
+                    .then(chromeAlpha),
+            )
+            DetailActionBar(
+                isFavorite = store.isFavorite(entry.id),
+                markedForDelete = false,
+                onFavorite = {
+                    if (stage.phase == DetailPhase.Open) {
+                        store.toggleFavorite(entry.id)
+                        haptics.tapClick()
+                    }
+                },
+                onShare = { if (stage.phase == DetailPhase.Open) sharePhoto(context, photo) },
+                onKeep = {
+                    if (stage.phase == DetailPhase.Open) {
+                        haptics.tapClick()
+                        stage.keepFromDetail()
+                    }
+                },
+                onDelete = { stage.deleteFromDetail() },
+                rotation = rotation,
+                modifier = Modifier
+                    .centeredAt(DetailLayout.ActionBarCenterY, 1f - 2f * DetailLayout.SideInset)
+                    .then(chromeAlpha),
+            )
+        }
+    }
     val infoAlpha by animateFloatAsState(
         targetValue = if (stage.infoShown) 1f else 0f,
         animationSpec = spring(Stage.SettleDamping, Stage.SettleStiffness),
@@ -902,28 +958,6 @@ private fun DetailLayer(
                 },
         )
     }
-    DetailActionBar(
-        isFavorite = store.isFavorite(entry.id),
-        markedForDelete = false,
-        onFavorite = {
-            if (stage.phase == DetailPhase.Open) {
-                store.toggleFavorite(entry.id)
-                haptics.tapClick()
-            }
-        },
-        onShare = { if (stage.phase == DetailPhase.Open) sharePhoto(context, photo) },
-        onKeep = {
-            if (stage.phase == DetailPhase.Open) {
-                haptics.tapClick()
-                stage.keepFromDetail()
-            }
-        },
-        onDelete = { stage.deleteFromDetail() },
-        rotation = rotation,
-        modifier = Modifier
-            .centeredAt(DetailLayout.ActionBarCenterY, 1f - 2f * DetailLayout.SideInset)
-            .then(chromeAlpha),
-    )
 }
 
 /**

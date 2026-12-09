@@ -285,6 +285,8 @@ internal fun VideoSurface(photo: Photo, controller: VideoController?) {
 /**
  * Puts the control bar just below the frame as the viewer sees it, following the content rotation:
  * in landscape "below" is a side of the physical screen and the bar is turned to read upright.
+ * In portrait it never goes lower than [DetailLayout.VideoBarMaxCenterY] (clear of the action bar):
+ * a video that reaches that far gets the bar over its lower part, on the bottom gradient.
  */
 @Composable
 internal fun VideoControlsPlacement(
@@ -294,6 +296,8 @@ internal fun VideoControlsPlacement(
     frameH: Float,
     frameCx: Float,
     frameCy: Float,
+    containerW: Float,
+    containerH: Float,
     rotation: () -> Float,
 ) {
     val density = LocalDensity.current
@@ -301,7 +305,7 @@ internal fun VideoControlsPlacement(
     val gap = with(density) { 6.dp.toPx() }
     Box(
         modifier = Modifier
-            .layoutOffsetFromRotation(rotation, frameW, frameH, frameCx, frameCy, barH, gap)
+            .layoutOffsetFromRotation(rotation, frameW, frameH, frameCx, frameCy, containerW, containerH, barH, gap)
             .graphicsLayer {
                 rotationZ = rotation()
                 alpha = (1f - state.dismissProgress) * (1f - ((state.scale - 1f) / 0.25f).coerceIn(0f, 1f))
@@ -321,6 +325,8 @@ private fun Modifier.layoutOffsetFromRotation(
     frameH: Float,
     frameCx: Float,
     frameCy: Float,
+    containerW: Float,
+    containerH: Float,
     barH: Float,
     gap: Float,
 ): Modifier = this.then(
@@ -330,17 +336,24 @@ private fun Modifier.layoutOffsetFromRotation(
         // Frame extent as the viewer sees it (after the content turn).
         val viewW = frameW * (1f - s) + frameH * s
         val viewH = frameH * (1f - s) + frameW * s
+        // The frame can be as wide as the screen: keep the bar inside the chrome's margins
+        // (portrait) or between the date line and the action bar (landscape, along the long side).
+        val maxLen = containerW * (1f - 2f * DetailLayout.SideInset) * (1f - s) + containerH * 0.62f * s
+        val len = viewW.coerceAtMost(maxLen.coerceAtLeast(1f))
         val p = measurable.measure(
-            androidx.compose.ui.unit.Constraints.fixed(viewW.roundToInt().coerceAtLeast(1), barH.roundToInt()),
+            androidx.compose.ui.unit.Constraints.fixed(len.roundToInt().coerceAtLeast(1), barH.roundToInt()),
         )
         layout(constraints.maxWidth, constraints.maxHeight) {
             val rad = Math.toRadians(theta.toDouble())
             // Viewer's "down" in container coordinates.
             val dx = (-sin(rad)).toFloat()
             val dy = kotlin.math.cos(rad).toFloat()
-            // Outside (below) the frame in portrait; tucked inside its lower edge in landscape,
-            // where the side of the screen has no room.
-            val dist = viewH / 2f + (gap + barH / 2f) * (1f - 2f * s)
+            // Outside (below) the frame in portrait, but no lower than the action bar allows;
+            // tucked inside its lower edge in landscape, where the side of the screen has no room.
+            val below = (viewH / 2f + gap + barH / 2f)
+                .coerceAtMost(containerH * DetailLayout.VideoBarMaxCenterY - frameCy)
+            val inside = viewH / 2f - gap - barH / 2f
+            val dist = below * (1f - s) + inside * s
             val cx = frameCx + dx * dist
             val cy = frameCy + dy * dist
             p.place((cx - p.width / 2f).roundToInt(), (cy - p.height / 2f).roundToInt())

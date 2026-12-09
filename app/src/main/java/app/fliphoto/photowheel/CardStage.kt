@@ -115,6 +115,9 @@ internal class CardStage(
     /** Shooting details card in the detail view. */
     var infoShown: Boolean by mutableStateOf(false)
 
+    /** The detail's date line, buttons and video bar are hidden (a tap on the picture toggles it). */
+    var chromeHidden: Boolean by mutableStateOf(false)
+
     /** Past the delete threshold (trash grows, release deletes). */
     var armed: Boolean by mutableStateOf(false)
         private set
@@ -171,6 +174,7 @@ internal class CardStage(
         chromeJob?.cancel()
         phase = DetailPhase.None
         infoShown = false
+        chromeHidden = false
         dragging = false
         flying = false
         detail = 0f
@@ -468,6 +472,7 @@ internal class CardStage(
     private fun openDetail() {
         phase = DetailPhase.Opening
         infoShown = false
+        chromeHidden = false
         haptics.tapClick()
         detailJob?.cancel()
         detailJob = scope.launch {

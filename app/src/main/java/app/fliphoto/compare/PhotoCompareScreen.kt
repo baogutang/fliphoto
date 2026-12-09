@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import app.fliphoto.R
 import app.fliphoto.data.Photo
+import app.fliphoto.detail.ZoomMath
 import app.fliphoto.detail.ZoomableState
 import app.fliphoto.picker.UprightPage
 import app.fliphoto.stage.LocalStageOrientation
@@ -111,14 +112,10 @@ private class CompareTransform {
         }
     }
 
-    private fun limitX(s: Float): Float = ((maxOf(fitW[0], fitW[1]) * s - 1f) / 2f).coerceAtLeast(0f)
-    private fun limitY(s: Float): Float = ((maxOf(fitH[0], fitH[1]) * s - 1f) / 2f).coerceAtLeast(0f)
-
-    private fun resist(v: Float, lo: Float, hi: Float): Float = when {
-        v < lo -> lo + (v - lo) * 0.35f
-        v > hi -> hi + (v - hi) * 0.35f
-        else -> v
-    }
+    // Positions are fractions of the pane, measured from its centre (the layer's pivot): the pane
+    // runs from -0.5 to 0.5. The larger of the two fitted photos sets the bounds, for both panes.
+    private fun limitX(s: Float): Float = ZoomMath.maxOffset(maxOf(fitW[0], fitW[1]) * s, -0.5f, 0.5f)
+    private fun limitY(s: Float): Float = ZoomMath.maxOffset(maxOf(fitH[0], fitH[1]) * s, -0.5f, 0.5f)
 
     fun cancelAnimation() {
         job?.cancel()
@@ -130,27 +127,34 @@ private class CompareTransform {
         job = scope.launch { block() }
     }
 
-    fun applyTransform(panX: Float, panY: Float, focusX: Float, focusY: Float, factor: Float) {
-        val old = zoom
-        val next = (old * factor).coerceIn(MinPinchScale, MaxPinchScale)
-        val k = next / old
-        val lx = limitX(next)
-        val ly = limitY(next)
-        val nx = resist(focusX - k * (focusX - x) + panX, -lx, lx)
-        val ny = resist(focusY - k * (focusY - y) + panY, -ly, ly)
-        zoom = next
-        x = nx
-        y = ny
+    /**
+     * One gesture step. ([focusX], [focusY]) is the centroid of the previous event, ([panX], [panY])
+     * how far it moved. A pinch ([pinch]) keeps the photo point under the fingers exactly under
+     * them and is not clamped until the fingers lift ([settle]); a one-finger pan of a zoomed
+     * photo is resisted past the bounds. Same rules as [ZoomableState.applyTransform].
+     */
+    fun applyTransform(panX: Float, panY: Float, focusX: Float, focusY: Float, factor: Float, pinch: Boolean) {
+        if (pinch) {
+            val old = zoom
+            val next = (old * factor).coerceIn(MinPinchScale, MaxPinchScale)
+            x = ZoomMath.focalOffset(x, old, next, focusX, panX)
+            y = ZoomMath.focalOffset(y, old, next, focusY, panY)
+            zoom = next
+        } else {
+            val lx = limitX(zoom)
+            val ly = limitY(zoom)
+            x = ZoomMath.resistedMove(x, panX, -lx, lx)
+            y = ZoomMath.resistedMove(y, panY, -ly, ly)
+        }
     }
 
     suspend fun toggleZoom(focusX: Float, focusY: Float) {
         val s0 = zoom
         val target = if (s0 > 1.05f) 1f else ZoomableState.DoubleTapScale
-        val k = target / s0
         val lx = limitX(target)
         val ly = limitY(target)
-        val tx = (focusX - k * (focusX - x)).coerceIn(-lx, lx)
-        val ty = (focusY - k * (focusY - y)).coerceIn(-ly, ly)
+        val tx = ZoomMath.clampOffset(ZoomMath.focalOffset(x, s0, target, focusX), -lx, lx)
+        val ty = ZoomMath.clampOffset(ZoomMath.focalOffset(y, s0, target, focusY), -ly, ly)
         val x0 = x
         val y0 = y
         animate(0f, 1f, animationSpec = spring(0.88f, 360f)) { f, _ ->
@@ -163,14 +167,15 @@ private class CompareTransform {
         y = ty
     }
 
-    suspend fun settle(vxPx: Float, vyPx: Float) {
+    /** Fingers lifted: back in range, keeping momentum; an over- / under-zoom springs back about the last focus. */
+    suspend fun settle(vxPx: Float, vyPx: Float, focusX: Float = 0f, focusY: Float = 0f) {
         val s = zoom
         if (s < 1f || s > ZoomableState.MaxScale) {
             val target = s.coerceIn(1f, ZoomableState.MaxScale)
             val lx = limitX(target)
             val ly = limitY(target)
-            val tx = (x * target / s).coerceIn(-lx, lx)
-            val ty = (y * target / s).coerceIn(-ly, ly)
+            val tx = ZoomMath.clampOffset(ZoomMath.focalOffset(x, s, target, focusX), -lx, lx)
+            val ty = ZoomMath.clampOffset(ZoomMath.focalOffset(y, s, target, focusY), -ly, ly)
             val x0 = x
             val y0 = y
             animate(0f, 1f, animationSpec = spring(Stage.SettleDamping, Stage.SettleStiffness)) { f, _ ->
@@ -323,6 +328,7 @@ private fun ComparePane(
                         var maxPointers = 1
                         var aborted = false
                         var lastUp = down.uptimeMillis
+                        var lastFocus = Offset.Zero
                         var event: PointerEvent
                         do {
                             event = awaitPointerEvent()
@@ -357,23 +363,28 @@ private fun ComparePane(
                             }
                             if (mode == CompareGestureMode.Ignore) continue
 
-                            if (centroid.isSpecified && (zoomChange != 1f || pan != Offset.Zero)) {
-                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                val h = size.height.toFloat().coerceAtLeast(1f)
+                            // Zoom about the previous centroid, then move by the pan: the photo point
+                            // under the fingers stays under them (in both panes, which share the transform).
+                            val focus = event.calculateCentroid(useCurrent = false)
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            if (focus.isSpecified && (zoomChange != 1f || pan != Offset.Zero)) {
                                 transform.applyTransform(
                                     pan.x / w,
                                     pan.y / h,
-                                    centroid.x / w - 0.5f,
-                                    centroid.y / h - 0.5f,
+                                    focus.x / w - 0.5f,
+                                    focus.y / h - 0.5f,
                                     zoomChange,
+                                    pinch = pressed >= 2,
                                 )
                             }
+                            if (centroid.isSpecified) lastFocus = Offset(centroid.x / w - 0.5f, centroid.y / h - 0.5f)
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         } while (event.changes.any { it.pressed })
 
                         if (aborted) {
                             if (mode == CompareGestureMode.Transform) {
-                                transform.launchAnimation(scope) { transform.settle(0f, 0f) }
+                                transform.launchAnimation(scope) { transform.settle(0f, 0f, lastFocus.x, lastFocus.y) }
                             }
                             return@awaitEachGesture
                         }
@@ -398,7 +409,7 @@ private fun ComparePane(
                             }
                             CompareGestureMode.Transform -> {
                                 val v = tracker.calculateVelocity()
-                                transform.launchAnimation(scope) { transform.settle(v.x, v.y) }
+                                transform.launchAnimation(scope) { transform.settle(v.x, v.y, lastFocus.x, lastFocus.y) }
                             }
                             CompareGestureMode.Ignore -> Unit
                         }

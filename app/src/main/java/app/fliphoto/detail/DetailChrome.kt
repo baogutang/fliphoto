@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,6 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -239,6 +245,46 @@ fun DetailInfoCard(photo: Photo, modifier: Modifier = Modifier, rotation: () -> 
         }
     }
 }
+
+/**
+ * Dark gradients along the top and the bottom of the detail screen, behind the date line and the
+ * video / action bars, so they stay readable over a full-bleed picture (over the black stage they
+ * do not show). [alpha] is read only while drawing.
+ */
+@Composable
+fun DetailScrims(alpha: () -> Float, modifier: Modifier = Modifier) {
+    Spacer(
+        modifier
+            .fillMaxSize()
+            .drawWithCache {
+                val h = size.height
+                val topH = h * DetailLayout.TopScrim
+                val bottomH = h * DetailLayout.BottomScrim
+                val top = Brush.verticalGradient(
+                    0f to ScrimDark.copy(alpha = 0.62f),
+                    0.55f to ScrimDark.copy(alpha = 0.40f),
+                    1f to Color.Transparent,
+                    startY = 0f,
+                    endY = topH,
+                )
+                val bottom = Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.45f to ScrimDark.copy(alpha = 0.40f),
+                    1f to ScrimDark.copy(alpha = 0.66f),
+                    startY = h - bottomH,
+                    endY = h,
+                )
+                onDrawBehind {
+                    val a = alpha().coerceIn(0f, 1f)
+                    if (a <= 0.001f) return@onDrawBehind
+                    drawRect(top, size = Size(size.width, topH), alpha = a)
+                    drawRect(bottom, topLeft = Offset(0f, h - bottomH), size = Size(size.width, bottomH), alpha = a)
+                }
+            },
+    )
+}
+
+private val ScrimDark = Color.Black
 
 /** Opens the system share sheet for [photo]. Grants read access to the chosen app. */
 fun sharePhoto(context: Context, photo: Photo) {
