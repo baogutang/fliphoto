@@ -65,10 +65,9 @@ final class AppModel {
         similar = demo ? DemoSimilarIndex() : VisionSimilarIndex(thumbnails: media.thumbnails)
         _ = StageType.registerFonts()
 
-        func settings() -> SensorySettings {
+        sensoryWatch = ObservationWatch({
             SensorySettings(sound: store.soundEnabled, haptics: store.hapticsEnabled)
-        }
-        sensoryWatch = ObservationWatch(settings) { settings in
+        }) { settings in
             sensory.apply(soundEnabled: settings.sound, hapticsEnabled: settings.haptics)
         }
         sensory.apply(soundEnabled: store.soundEnabled, hapticsEnabled: store.hapticsEnabled)
