@@ -154,7 +154,13 @@ jobs:
         working-directory: ios/Packages/FliPhotoKit
         run: |
           set -o pipefail
-          if ! swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"; then
+          # xcodebuild instead of `swift test`: the SwiftPM command line of Xcode 16
+          # does not compile the .xcstrings string catalogs, so localisation tests fail.
+          if ! xcodebuild test \
+            -scheme FliPhotoKit-Package \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/PackageDerivedData" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/swift-test.log"; then
             grep -E "error:|✘|Issue recorded|Fatal error|failed" "$RUNNER_TEMP/swift-test.log" | head -n 12 | cut -c1-400 | while IFS= read -r line; do
               echo "::error::${line}"
             done
