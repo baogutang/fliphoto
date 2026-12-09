@@ -29,23 +29,43 @@ jobs:
       ios_project: ${{ steps.ios_project.outputs.present }}
     steps:
       - uses: actions/checkout@v7
-
-      - uses: dorny/paths-filter@v3
-        id: filter
         with:
-          filters: |
-            android:
-              - 'app/**'
-              - 'build.gradle.kts'
-              - 'settings.gradle.kts'
-              - 'gradle.properties'
-              - 'gradle/**'
-              - 'gradlew'
-              - 'gradlew.bat'
-              - '.github/workflows/ci.yml'
-            ios:
-              - 'ios/**'
-              - '.github/workflows/ci.yml'
+          fetch-depth: 0
+
+      # Plain git instead of a path-filter action: this repository uses the
+      # SHA-256 object format, which the common path-filter actions do not handle.
+      - name: Work out which areas changed
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          android=true
+          ios=true
+          if [ -n "${BASE_SHA:-}" ] && ! echo "$BASE_SHA" | grep -Eq '^0+$' \
+             && git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              range="${BASE_SHA}...${HEAD_SHA}"
+            else
+              range="${BASE_SHA}..${HEAD_SHA}"
+            fi
+            files="$(git diff --name-only "$range")"
+            echo "Changed files:"; echo "$files"
+            android=false
+            ios=false
+            if echo "$files" | grep -Eq '^(app/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle\.properties$|gradle/|gradlew(\.bat)?$|\.github/workflows/ci\.yml$)'; then
+              android=true
+            fi
+            if echo "$files" | grep -Eq '^(ios/|\.github/workflows/ci\.yml$)'; then
+              ios=true
+            fi
+          else
+            echo "No usable base commit, running everything."
+          fi
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "ios=$ios" >> "$GITHUB_OUTPUT"
 
       - name: Check that the iOS project exists
         id: ios_project
