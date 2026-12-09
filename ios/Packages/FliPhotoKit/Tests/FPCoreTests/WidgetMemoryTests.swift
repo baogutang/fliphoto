@@ -90,15 +90,37 @@ struct WidgetMemoryTests {
         #expect(day1.items.first?.takenDate.year != day2.items.first?.takenDate.year)
     }
 
-    @Test func emptyLibraryAndNoPastMemoriesReturnEmpty() {
+    @Test func emptyLibraryAndCurrentMonthPicks() {
         let empty = MemoryWidgetSelector.select(photos: [], on: makeDate(2026, 12, 8), calendar: utc)
         #expect(empty.kind == .empty)
         #expect(empty.items.isEmpty)
 
         let onlyCurrentYear = [makePhoto("cur", 2026, 12, 8), makePhoto("other-month", 2024, 5, 8)]
         let none = MemoryWidgetSelector.select(photos: onlyCurrentYear, on: makeDate(2026, 12, 8), calendar: utc)
-        #expect(none.kind == .empty)
-        #expect(none.items.isEmpty)
+        #expect(none.kind == .currentMonth)
+        #expect(none.items.map(\.photo.id) == ["cur"])
+        #expect(none.items.first?.yearsAgo == 0)
+    }
+
+    @Test func weekBeatsMonthAndWrapsAcrossNewYear() {
+        let photos = [
+            makePhoto("new-year-eve", 2024, 12, 31),
+            makePhoto("past-january", 2024, 1, 17),
+            makePhoto("current-january", 2026, 1, 1)
+        ]
+        let selection = MemoryWidgetSelector.select(photos: photos, on: makeDate(2026, 1, 1), calendar: utc)
+        #expect(selection.kind == .weekFallback)
+        #expect(selection.items.map(\.photo.id) == ["new-year-eve"])
+    }
+
+    @Test func localRecentPhotosAreTheFinalFallback() {
+        let photos = [
+            makePhoto("older", 2024, 11, 1),
+            makePhoto("newer", 2026, 11, 9)
+        ]
+        let selection = MemoryWidgetSelector.select(photos: photos, on: makeDate(2026, 12, 8), calendar: utc, limit: 1)
+        #expect(selection.kind == .recent)
+        #expect(selection.items.map(\.photo.id) == ["newer"])
     }
 
     @Test func excludesVideosAndScreenshots() {
@@ -156,9 +178,9 @@ struct WidgetMemoryTests {
         #expect(onLeapDay.items.map(\.photo.id) == ["leap-2024"])
         #expect(onLeapDay.items.first?.yearsAgo == 4)
 
-        // On non-leap year 2026-02-28, does NOT masquerade as exact day; falls back to month memory.
+        // On a non-leap year, February 29 is a nearby anniversary.
         let nonLeapFeb28 = MemoryWidgetSelector.select(photos: [feb29Photo], on: makeDate(2026, 2, 28), calendar: utc)
-        #expect(nonLeapFeb28.kind == .monthFallback)
+        #expect(nonLeapFeb28.kind == .weekFallback)
         #expect(nonLeapFeb28.items.map(\.photo.id) == ["leap-2024"])
 
         // 14-day schedule includes Feb 29 in leap years and skips it in non-leap years.

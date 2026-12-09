@@ -40,6 +40,7 @@ final class AppModel {
     @ObservationIgnored private var showingLimitedPicker = false
     @ObservationIgnored private var sensoryWatch: ObservationWatch<SensorySettings>?
     @ObservationIgnored private var widgetLibraryWatch: ObservationWatch<WidgetSyncSignal>?
+    @ObservationIgnored private var widgetDayObservation: WidgetDayObservation?
     @ObservationIgnored private var widgetSyncTask: Task<Void, Never>?
     @ObservationIgnored private let widgetPublication = WidgetSnapshotPublication()
     @ObservationIgnored private var restoredPendingNotice: Task<Void, Never>?
@@ -73,11 +74,12 @@ final class AppModel {
         sensory.apply(soundEnabled: store.soundEnabled, hapticsEnabled: store.hapticsEnabled)
 
         widgetLibraryWatch = ObservationWatch({ [weak self] in
-            guard let self else { return WidgetSyncSignal(revision: 0, access: .notDetermined, reloadCount: 0) }
+            guard let self else { return WidgetSyncSignal(revision: 0, access: .notDetermined, reloadCount: 0, books: nil) }
             return WidgetSyncSignal(
                 revision: self.media.library.revision,
                 access: self.media.library.access,
-                reloadCount: self.media.library.reloadCount
+                reloadCount: self.media.library.reloadCount,
+                books: self.widgetBookSettings
             )
         }) { [weak self] _ in
             guard let self, self.started else { return }
@@ -98,6 +100,7 @@ final class AppModel {
         guard !started else { return }
         started = true
         orientation.start()
+        widgetDayObservation = observeWidgetDayChanges()
         media.library.refreshAccess()
         if media.library.access.canRead { await media.library.reload() }
         if options.screen == "stats", options.bool("empty") != true { seedDemoCleaningHistory() }
@@ -148,6 +151,7 @@ final class AppModel {
         let photos = media.library.items
         let isDemo = media.isDemo
         let source = media.source
+        let books = widgetBookSettings
         let log = Self.log
         let generation = widgetPublication.next()
 
@@ -163,7 +167,8 @@ final class AppModel {
                 source: source,
                 store: store,
                 generation: generation,
-                clearOnly: clearOnly
+                clearOnly: clearOnly,
+                books: books
             )
             guard changed || clearOnly, !Task.isCancelled else { return }
             #if canImport(WidgetKit)
@@ -282,5 +287,6 @@ final class AppModel {
         var revision: Int
         var access: LibraryAccess
         var reloadCount: Int
+        var books: WidgetBookSettings?
     }
 }

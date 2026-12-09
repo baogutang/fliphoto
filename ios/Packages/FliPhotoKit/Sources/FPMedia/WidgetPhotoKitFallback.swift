@@ -33,8 +33,7 @@ public struct WidgetFallbackResult: Sendable {
 /// returns `nil` (for instance after third-party re-signing strips the App Group entitlement) or when no valid
 /// manifest is present.
 ///
-/// Only scans image assets from past years in the current month and requests small thumbnails so peak memory
-/// stays well under the ~30 MB WidgetKit extension limit.
+/// Counts candidates in PhotoKit, then retains only the handful of assets it will load.
 public enum WidgetPhotoKitFallback {
 
     public static func currentAccess() -> WidgetLibraryAccessState {
@@ -49,9 +48,13 @@ public enum WidgetPhotoKitFallback {
     /// Resolves a candidate list against the widget's current limited-library selection.
     public static func accessibleIDs(_ ids: [String]) -> Set<String> {
         guard !ids.isEmpty else { return [] }
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
         var visible = Set<String>()
-        fetched.enumerateObjects { asset, _, _ in visible.insert(asset.localIdentifier) }
+        let batchSize = 1024
+        for start in stride(from: 0, to: ids.count, by: batchSize) {
+            let batch = Array(ids[start..<min(start + batchSize, ids.count)])
+            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: batch, options: nil)
+            fetched.enumerateObjects { asset, _, _ in visible.insert(asset.localIdentifier) }
+        }
         return visible
     }
 
@@ -71,7 +74,7 @@ public enum WidgetPhotoKitFallback {
                 now: now,
                 calendar: calendar,
                 access: access,
-                maxPhotos: max(1, min(maxPhotos, WidgetMemoryConfig.maxPhotosPerDay)),
+                maxPhotos: max(1, min(maxPhotos, WidgetMemoryConfig.albumPhotoLimit)),
                 targetPixelSize: max(160, min(targetPixelSize, 640))
             )
         }.value
@@ -96,13 +99,24 @@ public enum WidgetPhotoKitFallback {
         let firstCapture = earliestDate("creationDate", matching: NSPredicate(format: "creationDate != nil"))
         let firstEdited = earliestDate("modificationDate",
                                       matching: NSPredicate(format: "creationDate == nil AND modificationDate != nil"))
-        guard let earliest = [firstCapture, firstEdited].compactMap({ $0 }).min(),
-              calendar.year(earliest) < today.year else {
-            return WidgetFallbackResult(access: access, kind: .empty, photos: [])
+
+        let month = WidgetMonth(date: today)
+        let earliestYear = [firstCapture, firstEdited].compactMap { $0 }.min().map { calendar.year($0) }
+        var months = Set([month])
+        if let earliestYear, earliestYear < today.year {
+            for year in earliestYear..<today.year {
+                let candidates = [month, month.shifted(by: -1), month.shifted(by: 1)]
+                for candidate in candidates.compactMap({ $0 }) {
+                    let adjacent = candidate == month
+                        || (candidate < month && today.day <= 3)
+                        || (candidate > month && today.day > calendar.daysInMonth(year: 2000, month: today.month) - 3)
+                    if adjacent, let past = WidgetMonth(year: year, month: candidate.month) { months.insert(past) }
+                }
+            }
         }
 
-        let ranges = (calendar.year(earliest)..<today.year).compactMap { year -> NSPredicate? in
-            guard let day = calendar.date(year: year, month: today.month, day: 1),
+        let ranges: [NSPredicate] = months.sorted().compactMap { month in
+            guard let day = calendar.date(year: month.year, month: month.month, day: 1),
                   let interval = calendar.calendar.dateInterval(of: .month, for: day) else { return nil }
             let start = interval.start as NSDate
             let end = interval.end as NSDate
@@ -111,70 +125,88 @@ public enum WidgetPhotoKitFallback {
             let edited = NSPredicate(format: "creationDate == nil AND modificationDate >= %@ AND modificationDate < %@", start, end)
             return NSCompoundPredicate(orPredicateWithSubpredicates: [capture, edited])
         }
-        let options = PHFetchOptions()
-        options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
-            images, NSCompoundPredicate(orPredicateWithSubpredicates: ranges)
-        ])
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true),
-                                   NSSortDescriptor(key: "modificationDate", ascending: true)]
-        let assets = PHAsset.fetchAssets(with: options)
-        var monthCounts: [Int: Int] = [:]
-        var dayCounts: [Int: Int] = [:]
-        assets.enumerateObjects { asset, _, _ in
-            guard !asset.mediaSubtypes.contains(.photoScreenshot),
-                  let date = asset.creationDate ?? asset.modificationDate else { return }
-            let ymd = calendar.ymd(date)
-            monthCounts[ymd.year, default: 0] += 1
-            if ymd.day == today.day { dayCounts[ymd.year, default: 0] += 1 }
-        }
-
-        let kind: MemorySelectionKind = dayCounts.isEmpty ? .monthFallback : .onThisDay
-        let counts = dayCounts.isEmpty ? monthCounts : dayCounts
-        let years = MemoryWidgetSelector.orderedYears(Array(counts.keys), for: today, kind: kind).prefix(maxPhotos)
-        guard !years.isEmpty else { return WidgetFallbackResult(access: access, kind: .empty, photos: []) }
-
-        // A second pass skips to the seeded index for each selected year.
-        var remaining = Dictionary(uniqueKeysWithValues: years.compactMap { year in
-            counts[year].map { (year, MemoryWidgetSelector.stablePickIndex(epochDay: today.epochDay, salt: year, count: $0)) }
-        })
-        var selected: [Int: PHAsset] = [:]
-        assets.enumerateObjects { asset, _, stop in
-            guard !asset.mediaSubtypes.contains(.photoScreenshot),
-                  let date = asset.creationDate ?? asset.modificationDate else { return }
-            let ymd = calendar.ymd(date)
-            guard let left = remaining[ymd.year], kind == .monthFallback || ymd.day == today.day else { return }
-            if left == 0 {
-                selected[ymd.year] = asset
-                remaining[ymd.year] = nil
-                if remaining.isEmpty { stop.pointee = true }
-            } else {
-                remaining[ymd.year] = left - 1
-            }
-        }
 
         let manager = PHImageManager.default()
         let targetSize = CGSize(width: targetPixelSize, height: targetPixelSize)
-        var loaded: [WidgetFallbackPhoto] = []
-        loaded.reserveCapacity(years.count)
-
-        for year in years {
-            guard let asset = selected[year], let date = asset.creationDate ?? asset.modificationDate else { continue }
-            guard let cgImage = requestSmallImage(asset: asset, targetSize: targetSize, manager: manager) else { continue }
-            let taken = MemoryCalendarDate(date: date, calendar: calendar)
-            let item = WidgetMemoryItem(
-                assetID: asset.localIdentifier,
-                takenDate: taken.isoString,
-                year: taken.year,
-                month: taken.month,
-                day: taken.day,
-                yearsAgo: today.year - taken.year,
-                imageFileName: ""
-            )
-            loaded.append(WidgetFallbackPhoto(item: item, image: cgImage))
+        func day(of asset: PHAsset) -> MemoryCalendarDate? {
+            guard !asset.mediaSubtypes.contains(.photoScreenshot),
+                  let date = asset.creationDate ?? asset.modificationDate else { return nil }
+            return MemoryCalendarDate(date: date, calendar: calendar)
+        }
+        func load(_ asset: PHAsset) -> WidgetFallbackPhoto? {
+            guard let taken = day(of: asset),
+                  let image = requestSmallImage(asset: asset, targetSize: targetSize, manager: manager) else { return nil }
+            let item = WidgetMemoryItem(assetID: asset.localIdentifier, takenDate: taken.isoString,
+                                        year: taken.year, month: taken.month, day: taken.day,
+                                        yearsAgo: max(0, today.year - taken.year), imageFileName: "")
+            return WidgetFallbackPhoto(item: item, image: image)
         }
 
-        let effectiveKind: MemorySelectionKind = loaded.isEmpty ? .empty : kind
-        return WidgetFallbackResult(access: access, kind: effectiveKind, photos: loaded)
+        if !ranges.isEmpty {
+            let options = PHFetchOptions()
+            options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                images, NSCompoundPredicate(orPredicateWithSubpredicates: ranges)
+            ])
+            options.sortDescriptors = [
+                NSSortDescriptor(key: "creationDate", ascending: true),
+                NSSortDescriptor(key: "modificationDate", ascending: true)
+            ]
+            let assets = PHAsset.fetchAssets(with: options)
+            var counts: [MemorySelectionKind: [Int: Int]] = [:]
+            assets.enumerateObjects { asset, _, _ in
+                guard let taken = day(of: asset) else { return }
+                let kind = MemoryWidgetSelector.match(taken, on: today)
+                if kind != .recent { counts[kind, default: [:]][taken.year, default: 0] += 1 }
+            }
+
+            for kind in MemoryWidgetSelector.tiers where kind != .recent {
+                guard let byYear = counts[kind] else { continue }
+                let years = Array(MemoryWidgetSelector.orderedYears(Array(byYear.keys), for: today, kind: kind)
+                    .prefix(maxPhotos))
+                let picks = years.flatMap { year -> [Int] in
+                    guard let count = byYear[year] else { return [] }
+                    let start = MemoryWidgetSelector.stablePickIndex(epochDay: today.epochDay, salt: year, count: count)
+                    let limit = kind == .currentMonth ? min(count, maxPhotos) : 1
+                    return (0..<limit).map { (start + $0) % count }
+                }
+                var pending: [Int: [Int: Int]] = [:]
+                if kind == .currentMonth {
+                    pending[today.year] = Dictionary(uniqueKeysWithValues: picks.enumerated().map { ($0.element, $0.offset) })
+                } else {
+                    for (slot, pair) in zip(years, picks).enumerated() { pending[pair.0] = [pair.1: slot] }
+                }
+                var offsets: [Int: Int] = [:]
+                var chosen: [Int: PHAsset] = [:]
+                assets.enumerateObjects { asset, _, stop in
+                    guard let taken = day(of: asset), let indices = pending[taken.year],
+                          MemoryWidgetSelector.match(taken, on: today) == kind else { return }
+                    let index = offsets[taken.year, default: 0]
+                    offsets[taken.year] = index + 1
+                    if let slot = indices[index] {
+                        chosen[slot] = asset
+                        if chosen.count == picks.count { stop.pointee = true }
+                    }
+                }
+                let loaded = picks.indices.compactMap { chosen[$0].flatMap(load) }
+                if !loaded.isEmpty { return WidgetFallbackResult(access: access, kind: kind, photos: loaded) }
+            }
+        }
+
+        let options = PHFetchOptions()
+        options.predicate = images
+        options.sortDescriptors = [
+            NSSortDescriptor(key: "creationDate", ascending: false),
+            NSSortDescriptor(key: "modificationDate", ascending: false)
+        ]
+        var recent: [WidgetFallbackPhoto] = []
+        var attempts = 0
+        PHAsset.fetchAssets(with: options).enumerateObjects { asset, _, stop in
+            guard day(of: asset) != nil else { return }
+            attempts += 1
+            if let photo = load(asset) { recent.append(photo) }
+            if recent.count == maxPhotos || attempts >= maxPhotos * 4 { stop.pointee = true }
+        }
+        return WidgetFallbackResult(access: access, kind: recent.isEmpty ? .empty : .recent, photos: recent)
     }
 
     private static func requestSmallImage(
@@ -200,7 +232,7 @@ public enum WidgetPhotoKitFallback {
                 if let image { fetched = image }
             }
             if let fetched, let upright = PhotoKitSource.upright(fetched) {
-                return upright
+                return WidgetImageEncoder.downscaleIfNeeded(upright, maxLongEdge: Int(targetSize.width))
             }
         }
         return nil

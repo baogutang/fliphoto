@@ -8,8 +8,17 @@ public enum WidgetMemoryConfig {
     public static let imagesDirectoryName = "images"
     public static let scheduleDays = 14
     public static let maxPhotosPerDay = 4
-    public static let maxLongEdgePixels = 1000
-    public static let maxJPEGBytes = 300 * 1024
+    /// Long edges sized for the screen pixels a photo fills: a memory spans a whole large widget
+    /// (≈ 350 × 365 pt at 3×, aspect-filled), a calendar cell up to ≈ 55 pt tall, a shelf cover the whole
+    /// small widget. The widget decodes each file down to what its family needs.
+    public static let maxLongEdgePixels = 1600
+    public static let calendarThumbnailPixels = 320
+    public static let shelfThumbnailPixels = 800
+    public static let calendarJPEGBytes = 48 * 1024
+    public static let shelfJPEGBytes = 200 * 1024
+    public static let albumPhotoLimit = 12
+    public static let monthRadius = 2
+    public static let maxJPEGBytes = 560 * 1024
     public static let widgetKind = "FliPhotoMemoriesWidget"
 }
 
@@ -96,13 +105,16 @@ public struct MemoryCalendarDate: Hashable, Sendable, Codable, Comparable {
 public enum MemorySelectionKind: String, Hashable, Sendable, Codable {
     /// Past years' photos on the exact same month and day.
     case onThisDay
-    /// No exact-day photo existed; fell back to past years' photos from the same month.
+    /// Past years' photos within three calendar days of the anniversary.
+    case weekFallback
+    /// Past years' photos from the same month.
     case monthFallback
-    /// No eligible photos exist for this day or month in past years.
+    case currentMonth
+    case recent
     case empty
 }
 
-/// One selected photo for a widget slot, always from a distinct past year.
+/// One selected photo for a widget slot. Historical tiers use one per year.
 public struct MemoryCandidate: Hashable, Sendable {
     public let photo: Photo
     public let takenDate: MemoryCalendarDate
@@ -119,7 +131,7 @@ public struct MemoryCandidate: Hashable, Sendable {
 public struct MemoryDaySelection: Hashable, Sendable {
     public let targetDate: MemoryCalendarDate
     public let kind: MemorySelectionKind
-    /// One photo per distinct past year, stably rotated for ``targetDate``.
+    /// Stably rotated for ``targetDate`` when the selection is an anniversary or current-month pick.
     public let items: [MemoryCandidate]
 
     public init(targetDate: MemoryCalendarDate, kind: MemorySelectionKind, items: [MemoryCandidate]) {
@@ -129,17 +141,26 @@ public struct MemoryDaySelection: Hashable, Sendable {
     }
 }
 
-/// Pure, deterministic photo selection for the "On This Day / 那年今日" widget.
-///
-/// Rules:
-///  1. Excludes videos (`isVideo`) and screenshots (`isScreenshot`).
-///  2. Prefers photos from past years (`photoYear < targetYear`) on the exact same month & day.
-///     When multiple years match, picks one photo per distinct year and rotates year order stably
-///     for the target date so results stay fixed throughout the day.
-///  3. If no exact-day photo exists, falls back to past years' photos from the same month
-///     (`kind == .monthFallback`), still picking one per distinct year with stable daily rotation.
-///  4. If neither exists, returns `.empty`.
+/// Deterministic anniversary selection with one photo per past year and a local-library fallback.
 public enum MemoryWidgetSelector {
+    package static let tiers: [MemorySelectionKind] = [
+        .onThisDay, .weekFallback, .monthFallback, .currentMonth, .recent
+    ]
+
+    package static func match(_ date: MemoryCalendarDate, on target: MemoryCalendarDate) -> MemorySelectionKind {
+        if date.year < target.year {
+            if date.month == target.month && date.day == target.day { return .onThisDay }
+            // Compare recurring dates in a leap reference year and wrap across New Year's Day.
+            let lhs = MemoryCalendarDate(year: 2000, month: date.month, day: date.day)
+            let rhs = MemoryCalendarDate(year: 2000, month: target.month, day: target.day)
+            let gap = abs(lhs.epochDay - rhs.epochDay)
+            if min(gap, 366 - gap) <= 3 { return .weekFallback }
+            if date.month == target.month { return .monthFallback }
+        } else if date.year == target.year && date.month == target.month {
+            return .currentMonth
+        }
+        return .recent
+    }
 
     public static func select(
         photos: [Photo],
@@ -156,56 +177,63 @@ public enum MemoryWidgetSelector {
         calendar: PhotoCalendar = .current,
         limit: Int = WidgetMemoryConfig.maxPhotosPerDay
     ) -> MemoryDaySelection {
-        guard limit > 0, !photos.isEmpty else {
-            return MemoryDaySelection(targetDate: targetDay, kind: .empty, items: [])
-        }
+        select(from: DatedPhotos(photos, calendar: calendar), on: targetDay, limit: limit)
+    }
 
-        var exactByYear: [Int: [(Photo, MemoryCalendarDate)]] = [:]
-        var monthByYear: [Int: [(Photo, MemoryCalendarDate)]] = [:]
-
-        for photo in photos {
-            guard !photo.isVideo, !photo.isScreenshot else { continue }
-            let d = MemoryCalendarDate(date: photo.date, calendar: calendar)
-            guard d.year < targetDay.year, d.month == targetDay.month else { continue }
-            monthByYear[d.year, default: []].append((photo, d))
-            if d.day == targetDay.day {
-                exactByYear[d.year, default: []].append((photo, d))
+    private static func select(from photos: DatedPhotos, on targetDay: MemoryCalendarDate, limit: Int) -> MemoryDaySelection {
+        guard limit > 0 else { return MemoryDaySelection(targetDate: targetDay, kind: .empty, items: []) }
+        var matches: [MemorySelectionKind: [Int: [DatedPhoto]]] = [:]
+        let months = [targetDay.month, (targetDay.month + 10) % 12 + 1, targetDay.month % 12 + 1]
+        for month in months {
+            for item in photos.byMonth[month] ?? [] {
+                let kind = match(item.date, on: targetDay)
+                if kind != .recent { matches[kind, default: [:]][item.date.year, default: []].append(item) }
             }
         }
 
-        let kind: MemorySelectionKind
-        let groups: [Int: [(Photo, MemoryCalendarDate)]]
-        if !exactByYear.isEmpty {
-            kind = .onThisDay
-            groups = exactByYear
-        } else if !monthByYear.isEmpty {
-            kind = .monthFallback
-            groups = monthByYear
-        } else {
-            return MemoryDaySelection(targetDate: targetDay, kind: .empty, items: [])
+        func selection(_ kind: MemorySelectionKind, _ items: [DatedPhoto]) -> MemoryDaySelection {
+            MemoryDaySelection(targetDate: targetDay, kind: kind, items: items.map {
+                MemoryCandidate(photo: $0.photo, takenDate: $0.date, yearsAgo: max(0, targetDay.year - $0.date.year))
+            })
         }
 
-        let rotatedYears = orderedYears(Array(groups.keys), for: targetDay, kind: kind)
-
-        var chosen: [MemoryCandidate] = []
-        chosen.reserveCapacity(min(limit, rotatedYears.count))
-
-        for year in rotatedYears.prefix(limit) {
-            guard let raw = groups[year], !raw.isEmpty else { continue }
-            let sorted = raw.sorted { lhs, rhs in
-                if lhs.0.date != rhs.0.date { return lhs.0.date < rhs.0.date }
-                return lhs.0.id < rhs.0.id
+        for kind in tiers {
+            guard let groups = matches[kind] else { continue }
+            if kind == .currentMonth, let sorted = groups[targetDay.year]?.sorted(by: stableOrder) {
+                let offset = stablePickIndex(epochDay: targetDay.epochDay, salt: targetDay.year, count: sorted.count)
+                return selection(kind, Array((sorted[offset...] + sorted[..<offset]).prefix(limit)))
             }
-            let pickIndex = stablePickIndex(epochDay: targetDay.epochDay, salt: year, count: sorted.count)
-            let picked = sorted[pickIndex]
-            chosen.append(MemoryCandidate(
-                photo: picked.0,
-                takenDate: picked.1,
-                yearsAgo: max(1, targetDay.year - year)
-            ))
+            let items = orderedYears(Array(groups.keys), for: targetDay, kind: kind).prefix(limit).compactMap { year -> DatedPhoto? in
+                guard let group = groups[year] else { return nil }
+                let sorted = group.sorted(by: stableOrder)
+                let index = stablePickIndex(epochDay: targetDay.epochDay, salt: year, count: sorted.count)
+                return sorted[index]
+            }
+            return selection(kind, items)
         }
+        let recent = Array(photos.all.sorted(by: stableOrder).suffix(limit).reversed())
+        return selection(recent.isEmpty ? .empty : .recent, recent)
+    }
 
-        return MemoryDaySelection(targetDate: targetDay, kind: kind, items: chosen)
+    private struct DatedPhoto {
+        let photo: Photo
+        let date: MemoryCalendarDate
+    }
+
+    private struct DatedPhotos {
+        let all: [DatedPhoto]
+        let byMonth: [Int: [DatedPhoto]]
+
+        init(_ photos: [Photo], calendar: PhotoCalendar) {
+            all = Array(photos.lazy.filter { !$0.isVideo && !$0.isScreenshot }
+                .map { DatedPhoto(photo: $0, date: MemoryCalendarDate(date: $0.date, calendar: calendar)) })
+            byMonth = Dictionary(grouping: all, by: \.date.month)
+        }
+    }
+
+    private static func stableOrder(_ lhs: DatedPhoto, _ rhs: DatedPhoto) -> Bool {
+        if lhs.photo.date != rhs.photo.date { return lhs.photo.date < rhs.photo.date }
+        return lhs.photo.id < rhs.photo.id
     }
 
     /// Generates day-by-day selections starting from `startDate` for `days` consecutive calendar days.
@@ -218,11 +246,10 @@ public enum MemoryWidgetSelector {
     ) -> [MemoryDaySelection] {
         guard days > 0 else { return [] }
         let startDay = MemoryCalendarDate(date: startDate, calendar: calendar)
-        // Pre-filter eligible photos once so 14-day scheduling stays linear on large libraries.
-        let eligible = photos.filter { !$0.isVideo && !$0.isScreenshot }
+        let eligible = DatedPhotos(photos, calendar: calendar)
         return (0..<days).compactMap { offset -> MemoryDaySelection? in
             guard let day = startDay.addingDays(offset, calendar: calendar) else { return nil }
-            return select(photos: eligible, on: day, calendar: calendar, limit: limit)
+            return select(from: eligible, on: day, limit: limit)
         }
     }
 
@@ -322,26 +349,57 @@ public struct WidgetMemoryDay: Hashable, Sendable, Codable {
 
 /// Manifest written by the main app to the App Group container and read by the widget extension.
 public struct WidgetMemoryManifest: Hashable, Sendable, Codable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
 
     public let version: Int
     public let generatedAt: Date
     public let access: WidgetLibraryAccessState
     public let isDemo: Bool
     public let days: [WidgetMemoryDay]
+    public let months: [WidgetCalendarPage]
+    public let shelf: [WidgetShelfBook]
 
     public init(
         version: Int = Self.currentVersion,
         generatedAt: Date,
         access: WidgetLibraryAccessState,
         isDemo: Bool = false,
-        days: [WidgetMemoryDay]
+        days: [WidgetMemoryDay],
+        months: [WidgetCalendarPage] = [],
+        shelf: [WidgetShelfBook] = []
     ) {
         self.version = version
         self.generatedAt = generatedAt
         self.access = access
         self.isDemo = isDemo
         self.days = days
+        self.months = months
+        self.shelf = shelf
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case version, generatedAt, access, isDemo, days, months, shelf
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decode(Int.self, forKey: .version)
+        guard version == 1 || version == Self.currentVersion else {
+            throw DecodingError.dataCorruptedError(forKey: .version, in: container,
+                                                   debugDescription: "Unsupported widget manifest version")
+        }
+        generatedAt = try container.decode(Date.self, forKey: .generatedAt)
+        access = try container.decode(WidgetLibraryAccessState.self, forKey: .access)
+        isDemo = try container.decodeIfPresent(Bool.self, forKey: .isDemo) ?? false
+        days = try container.decode([WidgetMemoryDay].self, forKey: .days)
+        months = version == 1 ? [] : try container.decode([WidgetCalendarPage].self, forKey: .months)
+        shelf = version == 1 ? [] : try container.decode([WidgetShelfBook].self, forKey: .shelf)
+    }
+
+    public var imageFileNames: Set<String> {
+        Set(days.flatMap { $0.items.map(\.imageFileName) })
+            .union(months.flatMap { $0.dayCovers.values.map(\.imageFileName) })
+            .union(shelf.compactMap { $0.cover?.imageFileName })
     }
 
     /// True if the meaningful content (excluding `generatedAt`) is equal.
@@ -350,6 +408,8 @@ public struct WidgetMemoryManifest: Hashable, Sendable, Codable {
             && access == other.access
             && isDemo == other.isDemo
             && days == other.days
+            && months == other.months
+            && shelf == other.shelf
     }
 
     public func encoded() throws -> Data {
@@ -363,58 +423,5 @@ public struct WidgetMemoryManifest: Hashable, Sendable, Codable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(WidgetMemoryManifest.self, from: data)
-    }
-}
-
-// MARK: - Deep Link URLs
-
-/// Generates and parses `fliphoto://` URLs used when tapping a widget card.
-///
-/// Format:
-///  - `fliphoto://` → home
-///  - `fliphoto://day?date=YYYY-MM-DD&asset=<localIdentifier>` → open that day's photo wheel (or that year's book if the asset is gone)
-public enum WidgetDeepLink {
-    public static let scheme = "fliphoto"
-
-    public enum Destination: Hashable, Sendable {
-        case home
-        case day(date: MemoryCalendarDate, assetID: String?)
-    }
-
-    public static func url(for destination: Destination) -> URL {
-        var components = URLComponents()
-        components.scheme = scheme
-        switch destination {
-        case .home:
-            return URL(string: "\(scheme)://")!
-        case .day(let date, let assetID):
-            components.host = "day"
-            var query: [URLQueryItem] = [URLQueryItem(name: "date", value: date.isoString)]
-            if let assetID, !assetID.isEmpty {
-                query.append(URLQueryItem(name: "asset", value: assetID))
-            }
-            components.queryItems = query
-            return components.url ?? URL(string: "\(scheme)://")!
-        }
-    }
-
-    public static func parse(_ url: URL) -> Destination? {
-        guard url.scheme?.lowercased() == scheme else { return nil }
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        let host = components.host?.lowercased() ?? ""
-        switch host {
-        case "", "home":
-            return .home
-        case "day":
-            let items = components.queryItems ?? []
-            guard let dateString = items.first(where: { $0.name == "date" })?.value,
-                  let date = MemoryCalendarDate(isoString: dateString)
-            else { return nil }
-            let rawAsset = items.first(where: { $0.name == "asset" })?.value
-            let asset = (rawAsset?.isEmpty == false) ? rawAsset : nil
-            return .day(date: date, assetID: asset)
-        default:
-            return nil
-        }
     }
 }

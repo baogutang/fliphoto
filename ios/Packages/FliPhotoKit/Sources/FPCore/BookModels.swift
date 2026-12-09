@@ -135,6 +135,13 @@ public struct MonthSpread: Hashable, Sendable {
         let list = photos(on: day)
         return list.first { !$0.isScreenshot } ?? list.first
     }
+
+    public func cover(on day: Int, preferredID: String?) -> Photo? {
+        if let preferredID, let picked = photos(on: day).first(where: { $0.id == preferredID }) {
+            return picked
+        }
+        return automaticCover(on: day)
+    }
 }
 
 /// One book on the shelf.

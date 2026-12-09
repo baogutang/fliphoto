@@ -279,71 +279,11 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         home.surface.layer.setAffineTransform(.identity)
         model.nightStage = false
 
-        switch destination {
-        case .home:
-            break
-        case .day(let date, let assetID):
-            let calendar = PhotoCalendar.current
-            if let assetID, let photo = model.media.library.photo(id: assetID) {
-                let ymd = calendar.ymd(photo.date)
-                let spread = monthSpread(year: ymd.year, month: ymd.month, fallbackPhoto: photo)
-                let curtain = CurtainCopy(
-                    headline: String(spread.year),
-                    subhead: CalendarText.monthDay(month: spread.month, day: ymd.day),
-                    color: Stage.monthColor(spread.month)
-                )
-                let request = PhotoWheelRequest(
-                    items: spread.photos,
-                    startPhotoID: photo.id,
-                    scopeTitle: spread.title,
-                    monthKey: spread.monthKey,
-                    deleteSession: .widgetDay(year: ymd.year, month: ymd.month, day: ymd.day)
-                )
-                push(.photoWheel(request, curtain), from: home, position: nil)
-                return
-            }
-
-            if assetID == nil,
-               let spread = existingMonthSpread(year: date.year, month: date.month),
-               let dayPhoto = spread.photos(on: date.day).max(by: { $0.date < $1.date }) {
-                let curtain = CurtainCopy(
-                    headline: String(spread.year),
-                    subhead: CalendarText.monthDay(month: spread.month, day: date.day),
-                    color: Stage.monthColor(spread.month)
-                )
-                let request = PhotoWheelRequest(
-                    items: spread.photos,
-                    startPhotoID: dayPhoto.id,
-                    scopeTitle: spread.title,
-                    monthKey: spread.monthKey,
-                    deleteSession: .widgetDay(year: date.year, month: date.month, day: date.day)
-                )
-                push(.photoWheel(request, curtain), from: home, position: nil)
-                return
-            }
-
-            // Asset missing (or no photo on that day): fall back to that year's book.
-            let yearID = BookID.year(date.year)
-            if let yearBook = model.books.first(where: { $0.id == yearID }) {
-                if (1...yearBook.months.count).contains(date.month) {
-                    model.bookState(for: yearID).snapTo(date.month)
-                    openedBooks.insert(yearID)
-                }
-                push(.book(yearID), from: home, position: nil)
-            }
+        if let route = WidgetDeepLinkNavigation.route(for: destination, model: model, didSetPage: bookTouched) {
+            push(route, from: home, position: nil)
+        } else {
+            reverseButton.view.isHidden = true
         }
-    }
-
-    private func existingMonthSpread(year: Int, month: Int) -> MonthSpread? {
-        guard let book = model.books.first(where: { $0.id == BookID.year(year) }) else { return nil }
-        return book.months.first(where: { $0.month == month })
-    }
-
-    private func monthSpread(year: Int, month: Int, fallbackPhoto: Photo) -> MonthSpread {
-        if let spread = existingMonthSpread(year: year, month: month), !spread.isEmpty {
-            return spread
-        }
-        return BookShelf.monthSpread(year: year, month: month, photos: [fallbackPhoto])
     }
 
     // MARK: Transition setup and frame loop
