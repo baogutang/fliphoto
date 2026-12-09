@@ -32,6 +32,7 @@ final class RouteEntry {
     let surface = UIView()
     let bookBackdrop: PaperBackdropView?
     let wheelNavigation: PhotoWheelNavigation?
+    let detailNavigation: PhotoDetailNavigation?
     var screen: UIHostingController<AppScreen>?
     var spread: CGRect?
 
@@ -39,6 +40,8 @@ final class RouteEntry {
         self.route = route
         if case .photoWheel = route { wheelNavigation = PhotoWheelNavigation() }
         else { wheelNavigation = nil }
+        if case .detail = route { detailNavigation = PhotoDetailNavigation() }
+        else { detailNavigation = nil }
         if case .book = route {
             let backdrop = PaperBackdropView()
             bookBackdrop = backdrop
@@ -219,7 +222,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
             }
         } else if let top = stack.last {
             if let wheel = top.wheelNavigation { wheel.goBack() }
-            else { pop(from: top) }
+            else if top.detailNavigation?.goBack() != true { pop(from: top) }
         }
     }
 

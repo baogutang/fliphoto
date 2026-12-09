@@ -214,6 +214,20 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         }
         attachScreenshot(named: "wheel_after_undo")
 
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let detail = waitForElement("detail.media")
+        let detailBack = waitForElement("detail.back")
+        detail.doubleTap()
+        waitForCondition(description: "wheel detail zooms in") { (self.parseZoomScale(detail) ?? 1) > 1.5 }
+        swipeBackFromWindowEdge()
+        waitForCondition(description: "edge back resets zoom in the wheel detail") {
+            self.parseZoomScale(detail) == 1
+        }
+        XCTAssertTrue(detail.exists)
+        detailBack.tap()
+        waitForDisappearance(detail)
+        _ = waitForElement("wheel.card")
+
         // Drag two cards into the trash.
         dragSelectedPhotoToTrash(card: card)
         waitForCondition(description: "first of two deletions queued") {
@@ -271,11 +285,18 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         // Tap the focused card to open detail.
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let media = waitForElement("detail.media")
+        let back = waitForElement("detail.back")
         waitForCondition(description: "detail media initial zoom at 1x") {
             guard let scale = self.parseZoomScale(media) else { return false }
             return scale <= 1.05
         }
         attachScreenshot(named: "detail_opened")
+
+        media.tap()
+        waitForDisappearance(back, description: "Single tap hides detail chrome")
+        XCTAssertFalse(back.isHittable)
+        media.tap()
+        waitForCondition(description: "second single tap restores detail chrome") { back.isHittable }
 
         // Double tap to zoom in (> 1x, target 2.5x).
         media.doubleTap()
@@ -283,13 +304,12 @@ final class FliPhotoUITests: FliPhotoUITestCase {
             guard let scale = self.parseZoomScale(media) else { return false }
             return scale > 1.5
         }
+        XCTAssertTrue(back.isHittable, "Double tap should leave chrome visible")
         attachScreenshot(named: "detail_zoomed_in")
 
-        // Double tap again to reset back to 1x.
-        media.doubleTap()
-        waitForCondition(description: "detail zoom scale returns to ~1.0 after second double tap") {
-            guard let scale = self.parseZoomScale(media) else { return false }
-            return scale <= 1.05
+        back.tap()
+        waitForCondition(description: "detail stays open at 100% after Back") {
+            media.exists && back.isHittable && self.parseZoomScale(media) == 1
         }
         attachScreenshot(named: "detail_zoomed_reset")
 
@@ -312,8 +332,9 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         launchDemo(screen: "compare")
         let first = waitForElement("compare.first")
         let second = waitForElement("compare.second")
+        let back = waitForElement("compare.back")
         waitForCondition(description: "both comparison panes start at 1x") {
-            (self.parseZoomScale(first) ?? 0) <= 1.05 && (self.parseZoomScale(second) ?? 0) <= 1.05
+            self.parseZoomScale(first) == 1 && self.parseZoomScale(second) == 1
         }
         attachScreenshot(named: "compare_initial")
 
@@ -325,26 +346,37 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         }
         attachScreenshot(named: "compare_zoomed_sync")
 
-        // Double-tap the second image; both panes should return to 1x in sync.
-        second.doubleTap()
-        waitForCondition(description: "both comparison panes reset to 1x in sync") {
-            guard let s1 = self.parseZoomScale(first), let s2 = self.parseZoomScale(second) else { return false }
-            return s1 <= 1.05 && s2 <= 1.05
+        back.tap()
+        waitForCondition(description: "Back keeps both comparison panes open at 100%") {
+            first.exists && second.exists && self.parseZoomScale(first) == 1 && self.parseZoomScale(second) == 1
         }
 
         let keepFirst = waitForElement("compare.keep.first")
+        let keepSecond = waitForElement("compare.keep.second")
+        let undo = element("compare.undo")
+        XCTAssertFalse(undo.exists)
+        XCTAssertFalse(undo.isHittable)
+        let firstFrame = keepFirst.frame
+        let secondFrame = keepSecond.frame
         keepFirst.tap()
         let pendingSecond = waitForElement("compare.pending.second")
+        _ = waitForElement("compare.undo")
+        XCTAssertEqual(keepFirst.frame, firstFrame)
+        XCTAssertEqual(keepSecond.frame, secondFrame)
         keepFirst.tap()
         XCTAssertTrue(pendingSecond.exists)
-        waitForElement("compare.keep.second").tap()
+        keepSecond.tap()
         let pendingFirst = waitForElement("compare.pending.first")
         waitForDisappearance(pendingSecond, description: "Keeping the second photo should restore it")
-        waitForElement("compare.undo").tap()
+        undo.tap()
         waitForDisappearance(pendingFirst, description: "Undo should clear the pending badge")
+        waitForDisappearance(undo)
+        XCTAssertFalse(undo.isHittable)
+        XCTAssertEqual(keepFirst.frame, firstFrame)
+        XCTAssertEqual(keepSecond.frame, secondFrame)
 
         // Tap back to return to the wheel.
-        waitForElement("compare.back").tap()
+        back.tap()
         _ = waitForElement("wheel.card")
         attachScreenshot(named: "compare_returned")
         assertRunningForeground()
@@ -380,11 +412,18 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         // Tap a visible cell to open detail.
         let targetCell = cells.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? cells.firstMatch
         targetCell.tap()
-        _ = waitForElement("detail.media")
+        let media = waitForElement("detail.media")
+        let back = waitForElement("detail.back")
         attachScreenshot(named: "timeline_detail")
 
-        // Tap back to return to timeline.
-        waitForElement("detail.back").tap()
+        media.doubleTap()
+        waitForCondition(description: "timeline detail zooms in") { (self.parseZoomScale(media) ?? 1) > 1.5 }
+        swipeBackFromWindowEdge()
+        waitForCondition(description: "edge back keeps the timeline detail open at 100%") {
+            media.exists && self.parseZoomScale(media) == 1
+        }
+        back.tap()
+        waitForDisappearance(media)
         _ = waitForElement("timeline.grid")
         attachScreenshot(named: "timeline_returned")
         assertRunningForeground()

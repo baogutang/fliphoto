@@ -134,6 +134,12 @@ class FliPhotoUITestCase: XCTestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy))
     }
 
+    func swipeBackFromWindowEdge() {
+        let start = windowCoordinate(dx: 0, dy: 0.5).withOffset(CGVector(dx: 2, dy: 0))
+        drag(from: start, to: windowCoordinate(dx: 0.7, dy: 0.5), pressDuration: 0.1, velocity: .slow)
+        attachScreenshot(named: "after_edge_swipe")
+    }
+
     func drag(
         from start: XCUICoordinate,
         to end: XCUICoordinate,

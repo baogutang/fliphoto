@@ -25,6 +25,11 @@ public final class ThumbnailTicket {
 
     init(_ token: MediaRequestToken?) { self.token = token }
 
+    fileprivate func attach(_ token: MediaRequestToken) {
+        if isCancelled { token.cancel() }
+        else { self.token = token }
+    }
+
     public func cancel() {
         guard !isCancelled else { return }
         isCancelled = true
@@ -65,7 +70,15 @@ public final class ThumbnailLoader {
         }
     }
 
-    private func requestResult(_ id: String, pixelSize: CGSize, mode: ImageContentMode,
+    /// Starts the detail placeholder's PhotoKit lookup off the main thread.
+    public func requestDetailPlaceholder(_ id: String, pixelSize: CGSize,
+                                         deliver: @escaping @MainActor (CGImage) -> Void) -> ThumbnailTicket {
+        requestResult(id, pixelSize: pixelSize, mode: .fit, inBackground: true) { image, _ in
+            if let image { deliver(image) }
+        }
+    }
+
+    private func requestResult(_ id: String, pixelSize: CGSize, mode: ImageContentMode, inBackground: Bool = false,
                                deliver: @escaping @MainActor (CGImage?, Bool) -> Void) -> ThumbnailTicket {
         let bucket = ThumbnailSize.bucket(for: pixelSize)
         if let hit = cached(id, bucket: bucket, mode: mode) {
@@ -73,12 +86,12 @@ public final class ThumbnailLoader {
             return ThumbnailTicket(nil)
         }
         let ref = TicketRef()
+        let ticket = ThumbnailTicket(nil)
+        ref.ticket = ticket
         let key = Self.keyString(id, bucket, mode)
         let deliverBox = UncheckedSendable(deliver)
-        let token = source.requestImage(
-            MediaImageRequest(id: id, targetPixels: ThumbnailSize.target(bucket), mode: mode, quality: .thumbnail),
-            progress: nil
-        ) { [weak self] result in
+        let request = MediaImageRequest(id: id, targetPixels: ThumbnailSize.target(bucket), mode: mode, quality: .thumbnail)
+        let receive: @Sendable (MediaImageResult) -> Void = { [weak self] result in
             guard result.image != nil || result.isFinal else { return }
             let isFinal = result.isFinal
             let image = result.image
@@ -89,8 +102,14 @@ public final class ThumbnailLoader {
             }
             if Thread.isMainThread { MainActor.assumeIsolated(work) } else { DispatchQueue.main.async(execute: work) }
         }
-        let ticket = ThumbnailTicket(token)
-        ref.ticket = ticket
+        if inBackground {
+            DispatchQueue.global(qos: .userInitiated).async { [source] in
+                let token = source.requestImage(request, progress: nil, handler: receive)
+                DispatchQueue.main.async { ticket.attach(token) }
+            }
+        } else {
+            ticket.attach(source.requestImage(request, progress: nil, handler: receive))
+        }
         return ticket
     }
 
@@ -122,6 +141,12 @@ public final class ThumbnailLoader {
     /// The cached image for [id] at this size or larger, if any.
     public func cached(_ id: String, pixelSize: CGSize, mode: ImageContentMode = .fill) -> CGImage? {
         cached(id, bucket: ThumbnailSize.bucket(for: pixelSize), mode: mode)
+    }
+
+    /// The largest uncropped thumbnail already in memory, even if below the new display size.
+    public func bestFitCached(_ id: String) -> CGImage? {
+        ThumbnailSize.steps.compactMap { cache.object(forKey: Self.key(id, $0, .fit))?.image }
+            .max { max($0.width, $0.height) < max($1.width, $1.height) }
     }
 
     /// Warms the PhotoKit cache for items about to be shown (the wheel's next few, the next spread).

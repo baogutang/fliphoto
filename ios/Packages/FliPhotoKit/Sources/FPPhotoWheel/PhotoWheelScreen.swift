@@ -78,7 +78,8 @@ public struct PhotoWheelScreen: View {
                     Stage.night.bg.color
                     let safe = StageLayout(size: layout.size, safeArea: controls.safeInsets ?? layout.safeArea).safeRect
                     PhotoCompareScreen(first: pair.first, second: pair.second, group: pair.group, media: media,
-                                       onBack: { controls.engine?.closeComparison() },
+                                       navigation: controls.comparisonNavigation,
+                                       onBack: { [weak controls = controls] in controls?.engine?.closeComparison() },
                                        onKeep: { controls.engine?.keepCompared($0) })
                         .frame(width: safe.width, height: safe.height)
                         .position(x: safe.midX, y: safe.midY)
@@ -114,7 +115,10 @@ public struct PhotoWheelScreen: View {
             navigation?.back = { [weak controls] in
                 guard let controls else { return }
                 if sortExpanded { sortExpanded = false; return }
-                if controls.comparison != nil { controls.engine?.closeComparison(); return }
+                if controls.comparison != nil {
+                    if !controls.comparisonNavigation.goBack() { controls.engine?.closeComparison() }
+                    return
+                }
                 guard controls.engine?.handleDetailBack() != true else { return }
                 Self.leave(controls, queue: media.deleteQueue, onBack: onBack, onCommitDeletes: onCommitDeletes)
             }
@@ -303,6 +307,7 @@ public struct PhotoWheelScreen: View {
 final class PhotoWheelControls {
     @ObservationIgnored weak var engine: PhotoWheelController?
     @ObservationIgnored var didLeave = false
+    let comparisonNavigation = PhotoDetailNavigation()
     var safeInsets: StageInsets?
     var detailVisible = false
     var comparison: WheelComparison?

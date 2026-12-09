@@ -27,7 +27,7 @@ struct RootView: View {
         }
         .overlay(alignment: .top) {
             if model.restoredPendingCount > 0 {
-                let notice = String(localized: "已放回 \(model.restoredPendingCount) 张")
+                let notice = String(localized: "上次取消删除的 \(model.restoredPendingCount) 张已放回")
                 Text(verbatim: notice)
                     .font(.subheadline.weight(.medium))
                     .multilineTextAlignment(.center)

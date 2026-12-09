@@ -48,11 +48,14 @@ enum PhotoWheelLogic {
 struct DetailZoom: Equatable {
     static let maxScale: CGFloat = 5
     static let doubleTapScale: CGFloat = 2.5
+    private static let pinchScales: ClosedRange<CGFloat> = 0.6...7
+    private static let resistance: CGFloat = 0.35
+    static let comparisonViewport = CGSize(width: 1, height: 1)
     var scale: CGFloat = 1
     var offset: CGPoint = .zero
 
     func magnified(to newScale: CGFloat, from previous: CGPoint, to current: CGPoint, frame: CGRect) -> Self {
-        let next = min(max(newScale, 1), Self.maxScale)
+        let next = Self.clamp(newScale, to: Self.pinchScales)
         let ratio = next / scale
         return Self(scale: next, offset: CGPoint(
             x: current.x - frame.midX - (previous.x - frame.midX - offset.x) * ratio,
@@ -61,11 +64,50 @@ struct DetailZoom: Equatable {
     }
 
     func bounded(frame: CGRect, viewport: CGSize) -> Self {
-        guard scale > 1 else { return Self() }
+        settled(at: CGPoint(x: frame.midX, y: frame.midY), frame: frame, viewport: viewport)
+    }
+
+    func settled(at focus: CGPoint, frame: CGRect, viewport: CGSize) -> Self {
+        let target = Self.clamp(scale, to: 1...Self.maxScale)
+        return magnified(to: target, from: focus, to: focus, frame: frame)
+            .clampedOffsets(frame: frame, viewport: viewport)
+    }
+
+    func doubleTapped(at focus: CGPoint, frame: CGRect, viewport: CGSize) -> Self {
+        let target = scale > 1 ? 1 : Self.doubleTapScale
+        return magnified(to: target, from: focus, to: focus, frame: frame)
+            .clampedOffsets(frame: frame, viewport: viewport)
+    }
+
+    func panned(by delta: CGPoint, frame: CGRect, viewport: CGSize) -> Self {
         let x = Self.axisBounds(length: viewport.width, media: frame.width * scale, center: frame.midX)
         let y = Self.axisBounds(length: viewport.height, media: frame.height * scale, center: frame.midY)
-        return Self(scale: scale, offset: CGPoint(x: min(max(offset.x, x.lowerBound), x.upperBound),
-                                                  y: min(max(offset.y, y.lowerBound), y.upperBound)))
+        return Self(scale: scale, offset: CGPoint(x: Self.resistedMove(offset.x, by: delta.x, within: x),
+                                                  y: Self.resistedMove(offset.y, by: delta.y, within: y)))
+    }
+
+    private func clampedOffsets(frame: CGRect, viewport: CGSize) -> Self {
+        let x = Self.axisBounds(length: viewport.width, media: frame.width * scale, center: frame.midX)
+        let y = Self.axisBounds(length: viewport.height, media: frame.height * scale, center: frame.midY)
+        return Self(scale: scale, offset: CGPoint(x: Self.clamp(offset.x, to: x), y: Self.clamp(offset.y, to: y)))
+    }
+
+    private static func clamp(_ value: CGFloat, to range: ClosedRange<CGFloat>) -> CGFloat {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    private static func resistedMove(_ offset: CGFloat, by delta: CGFloat, within range: ClosedRange<CGFloat>) -> CGFloat {
+        let edge = clamp(offset, to: range)
+        let raw = edge + (offset - edge) / resistance + delta
+        let next = clamp(raw, to: range)
+        return next + (raw - next) * resistance
+    }
+
+    /// The wider and taller fitted fractions define the shared limits of the two panes.
+    static func comparisonFrame(first: CGSize, second: CGSize) -> CGRect {
+        let width = max(first.width, second.width)
+        let height = max(first.height, second.height)
+        return CGRect(x: (1 - width) / 2, y: (1 - height) / 2, width: width, height: height)
     }
 
     private static func axisBounds(length: CGFloat, media: CGFloat, center: CGFloat) -> ClosedRange<CGFloat> {
@@ -77,6 +119,15 @@ struct DetailZoom: Equatable {
 
     static func dismissProgress(drag: CGFloat, height: CGFloat) -> CGFloat {
         height > 0 ? min(max(drag / (0.30 * height), 0), 1) : 0
+    }
+
+    static func dismissScale(drag: CGFloat, height: CGFloat) -> CGFloat {
+        1 - 0.4 * dismissProgress(drag: drag, height: height)
+    }
+
+    func absorbingDismissDrag(_ drag: CGPoint, height: CGFloat) -> Self {
+        Self(scale: scale * Self.dismissScale(drag: drag.y, height: height),
+             offset: CGPoint(x: offset.x + drag.x, y: offset.y + drag.y))
     }
 
     static func shouldDismiss(drag: CGFloat, velocity: CGFloat, height: CGFloat) -> Bool {

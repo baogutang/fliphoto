@@ -1,10 +1,17 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
-    "已放回 %lld 张": {
+    "上次取消删除的 %lld 张已放回": {
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Put back %lld items" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已放回 %lld 张" } }
+        "en": {
+          "variations": {
+            "plural": {
+              "one": { "stringUnit": { "state": "translated", "value": "Put back %lld item you didn’t delete last time" } },
+              "other": { "stringUnit": { "state": "translated", "value": "Put back %lld items you didn’t delete last time" } }
+            }
+          }
+        },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "上次取消删除的 %lld 张已放回" } }
       }
     },
     "对比相似照片" : {

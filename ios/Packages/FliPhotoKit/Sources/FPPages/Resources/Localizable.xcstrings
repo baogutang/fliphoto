@@ -1,6 +1,12 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "更早的清理没有留下逐月记录。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Earlier cleanups didn’t leave a month-by-month record." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "更早的清理没有留下逐月记录。" } }
+      }
+    },
     "%@ · %@": {
       "extractionState": "manual",
       "localizations": {

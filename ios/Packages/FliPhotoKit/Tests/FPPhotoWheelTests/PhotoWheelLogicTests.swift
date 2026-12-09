@@ -66,7 +66,7 @@ import Testing
         #expect(reversed.firstIndex { $0.id == "b" } == 2)
     }
 
-    @Test func detailPoseMatchesRotatedContentAndFitsChrome() {
+    @Test func detailPoseMatchesRotatedFullViewport() {
         let window = CGSize(width: 320, height: 628)
         for orientation in [StageOrientation.portrait, .landscapeLeft, .landscapeRight] {
             let size = DetailLayout.contentSize(window: window, orientation: orientation)
@@ -77,8 +77,7 @@ import Testing
             #expect(pose.size == frame.size)
             #expect(pose.rotation == orientation.contentRotation)
             #expect(abs(frame.width / frame.height - 1.25) < 0.001)
-            #expect(DetailLayout.topChromeCenter(height: size.height, hitTarget: 48) + 24 <= frame.minY + 0.0001)
-            #expect(DetailLayout.bottomChromeCenter(height: size.height, hitTarget: 48) - 24 >= frame.maxY - 0.0001)
+            #expect(frame.width == size.width || frame.height == size.height)
         }
         let landscape = StageOrientation.landscapeLeft
         let rect = CGRect(x: 100, y: 20, width: 80, height: 60)
@@ -101,7 +100,8 @@ import Testing
         let large = DetailZoom(scale: 5, offset: CGPoint(x: 100_000, y: -100_000)).bounded(frame: frame, viewport: viewport)
         #expect(large.offset == CGPoint(x: 550, y: -600))
         let maxZoom = zoom.magnified(to: 10, from: touch, to: touch, frame: frame)
-        #expect(maxZoom.scale == DetailZoom.maxScale)
+        #expect(maxZoom.scale > DetailZoom.maxScale)
+        #expect(maxZoom.bounded(frame: frame, viewport: viewport).scale == DetailZoom.maxScale)
         let minZoom = zoom.magnified(to: 0, from: touch, to: touch, frame: frame)
         #expect(minZoom.bounded(frame: frame, viewport: viewport) == DetailZoom())
         #expect(DetailZoom.dismissProgress(drag: 240, height: 800) == 1)
