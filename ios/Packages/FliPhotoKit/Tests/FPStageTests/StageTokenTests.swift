@@ -8,6 +8,23 @@ import Testing
 
 @Suite("Colour and tokens")
 struct StageTokenTests {
+    /// The widgets' month colours (`WidgetInk.monthInk` over the app's month palette) read on both papers
+    /// and change only where they must (Android `monthColoursReadOnBothPapersAndChangeOnlyWhereTheyMust`).
+    @Test func widgetMonthColoursReadOnBothPapers() {
+        for month in 1...12 {
+            let base = Stage.monthColor(month).argb & 0xFF_FFFF
+            let light = WidgetInk.monthInk(base, dark: false)
+            let dark = WidgetInk.monthInk(base, dark: true)
+            #expect(WidgetInk.contrast(light, WidgetInk.paperLight) >= 3.0, "month \(month) light")
+            #expect(WidgetInk.contrast(dark, WidgetInk.paperDark) >= 4.5, "month \(month) dark")
+            // Small type (weekend dates, the link) in a deeper shade where it needs one.
+            let type = WidgetInk.monthInk(base, dark: false, target: 4.5)
+            #expect(WidgetInk.contrast(type, WidgetInk.paperLight) >= 4.5, "month \(month) type")
+            #expect(WidgetInk.luminance(type) <= WidgetInk.luminance(light), "month \(month) type")
+            #expect(WidgetInk.monthInk(base, dark: true, target: 4.5) == dark)
+        }
+    }
+
     @Test func colourComponents() {
         let c = StageColor(argb: 0x80FF_8000)
         #expect(abs(c.alpha - 128.0 / 255) < 1e-12)

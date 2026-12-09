@@ -13,11 +13,18 @@ public enum WidgetMemoryConfig {
     /// small widget. The widget decodes each file down to what its family needs.
     public static let maxLongEdgePixels = 1600
     public static let calendarThumbnailPixels = 320
+    /// The month's cover in the calendar's column: up to ≈ 80 × 130 pt on a phone (3×), ≈ 150 × 250 pt on
+    /// an iPad's extra large widget (2×), aspect-filled.
+    public static let monthCoverPixels = 640
     public static let shelfThumbnailPixels = 800
     public static let calendarJPEGBytes = 48 * 1024
+    public static let monthCoverJPEGBytes = 120 * 1024
     public static let shelfJPEGBytes = 200 * 1024
     public static let albumPhotoLimit = 12
+    /// Calendar pages in the snapshot: this month, up to `monthRadius` ahead (plus the month the schedule
+    /// runs into) and `monthsBack` back, so "previous month" can be tapped three times from today.
     public static let monthRadius = 2
+    public static let monthsBack = 3
     public static let maxJPEGBytes = 560 * 1024
     public static let widgetKind = "FliPhotoMemoriesWidget"
 }
@@ -399,6 +406,7 @@ public struct WidgetMemoryManifest: Hashable, Sendable, Codable {
     public var imageFileNames: Set<String> {
         Set(days.flatMap { $0.items.map(\.imageFileName) })
             .union(months.flatMap { $0.dayCovers.values.map(\.imageFileName) })
+            .union(months.compactMap { $0.cover?.imageFileName })
             .union(shelf.compactMap { $0.cover?.imageFileName })
     }
 

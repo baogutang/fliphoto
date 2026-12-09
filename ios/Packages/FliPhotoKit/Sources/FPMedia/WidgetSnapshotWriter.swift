@@ -315,7 +315,8 @@ public enum WidgetSnapshotGenerator {
         }
         let months = bookSnapshot.months.map { page in
             WidgetCalendarPage(month: page.month, spine: page.spine, note: page.note,
-                               dayCovers: page.dayCovers.filter { availableFiles.contains($0.value.imageFileName) })
+                               dayCovers: page.dayCovers.filter { availableFiles.contains($0.value.imageFileName) },
+                               cover: page.cover.flatMap { availableFiles.contains($0.imageFileName) ? $0 : nil })
         }
         let shelf = bookSnapshot.shelf.map { book in
             let cover = book.cover.flatMap { availableFiles.contains($0.imageFileName) ? $0 : nil }
@@ -361,6 +362,7 @@ public enum WidgetSnapshotGenerator {
     private static func assetIDs(in manifest: WidgetMemoryManifest) -> Set<String> {
         Set(manifest.days.flatMap { $0.items.map(\.assetID) })
             .union(manifest.months.flatMap { $0.dayCovers.values.map(\.assetID) })
+            .union(manifest.months.compactMap { $0.cover?.assetID })
             .union(manifest.shelf.compactMap { $0.cover?.assetID })
     }
 
@@ -372,7 +374,8 @@ public enum WidgetSnapshotGenerator {
         }
         let months = previous.months.map { page in
             WidgetCalendarPage(month: page.month, spine: page.spine, note: page.note,
-                               dayCovers: page.dayCovers.filter { visible.contains($0.value.assetID) })
+                               dayCovers: page.dayCovers.filter { visible.contains($0.value.assetID) },
+                               cover: page.cover.flatMap { visible.contains($0.assetID) ? $0 : nil })
         }
         let shelf = previous.shelf.map { book in
             WidgetShelfBook(id: book.id, title: book.title, kind: book.kind, year: book.year, spine: book.spine,

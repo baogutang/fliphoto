@@ -77,7 +77,7 @@ final class WidgetGalleryUITests: XCTestCase {
     }
 
     /// Switches the Home Screen look (edit mode → Edit → Customize) to `FP_WIDGET_LOOK`, the label of one of
-    /// the sheet's looks (e.g. 着色 / Tinted, 透明 / Clear, 默认 / Default), capturing the sheet before and after.
+    /// the sheet's looks (e.g. 色调 / Tinted, 透明 / Clear, 默认 / Default), capturing the sheet before and after.
     func testHomeLook() throws {
         goHome()
         enterEditMode()
@@ -114,6 +114,26 @@ final class WidgetGalleryUITests: XCTestCase {
         snap("tap_0_before", dump: env["FP_WIDGET_DUMP"] == "1")
         let steps = (env["FP_WIDGET_TAP"] ?? "").split(separator: "|").map(String.init)
         for (index, step) in steps.enumerated() {
+            // "@x,y": a tap at a point of the screen (fractions of its width and height), e.g. on a widget's body.
+            if step.hasPrefix("@") {
+                let xy = step.dropFirst().split(separator: ",").compactMap { Double($0) }
+                guard xy.count == 2 else { XCTFail("Bad point '\(step)'"); continue }
+                springboard.coordinate(withNormalizedOffset: CGVector(dx: xy[0], dy: xy[1])).tap()
+                sleep(UInt32(env["FP_WIDGET_WAIT"] ?? "3") ?? 3)
+                snap("tap_\(index + 1)")
+                continue
+            }
+            // "~home": back to the Home Screen page (after a tap opened the app).
+            if step == "~home" {
+                goHome()
+                for _ in 1..<max(1, page) {
+                    springboard.swipeLeft()
+                    sleep(1)
+                }
+                sleep(3)
+                snap("tap_\(index + 1)")
+                continue
+            }
             let parts = step.split(separator: "#").map(String.init)
             let match = parts.count > 1 ? Int(parts[1]) ?? 0 : 0
             let query = springboard.descendants(matching: .any).matching(NSPredicate(format: "label == %@", parts[0]))

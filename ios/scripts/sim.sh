@@ -30,7 +30,10 @@
 #                                   tap widget controls by accessibility label on Home Screen page <page>
 #                                   (#n = n-th match, 0-based); tap_0_before, then tap_<n> after each tap
 #             e.g. widgets tap 2 '下个月|上个月|回到本月'   (album: 下一段回忆, shelf: 下一组书)
-#        widgets look <name>        switch the Home Screen look (Edit → Customize): 着色, 透明, 默认 …
+#             '@0.5,0.3' taps that point of the screen (fractions); '~home' goes back to the Home Screen page
+#             (On the simulator a tapped widget is often drawn anew only at the next tap: a capture can show the
+#             previous step's page. A later `widgets home` run shows the settled state.)
+#        widgets look <name>        switch the Home Screen look (Edit → Customize): 色调 (tinted), 透明, 默认 …
 #        Gallery page order, iPhone: 0 月历 M, 1 月历 L, 2 相册书 M, 3 相册书 L, 4 那年今日 S, 5 M, 6 L,
 #        7 书架 S, 8 书架 M, 9 书架 L. iPad adds 月历 XL after 1 and 那年今日 XL after 那年今日 L.
 #             e.g. ios/scripts/sim.sh ipad widgets add 9,5,10,3,11,1,8,2   (one of each family, XL on top)

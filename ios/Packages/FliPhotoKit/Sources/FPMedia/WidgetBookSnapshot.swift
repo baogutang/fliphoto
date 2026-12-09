@@ -18,12 +18,13 @@ public struct WidgetBookSettings: Equatable, Sendable {
 }
 
 enum WidgetImageVariant: String, Hashable, Sendable {
-    case memory, calendar, shelf
+    case memory, calendar, monthCover, shelf
 
     var pixels: Int {
         switch self {
         case .memory: WidgetMemoryConfig.maxLongEdgePixels
         case .calendar: WidgetMemoryConfig.calendarThumbnailPixels
+        case .monthCover: WidgetMemoryConfig.monthCoverPixels
         case .shelf: WidgetMemoryConfig.shelfThumbnailPixels
         }
     }
@@ -32,6 +33,7 @@ enum WidgetImageVariant: String, Hashable, Sendable {
         switch self {
         case .memory: WidgetMemoryConfig.maxJPEGBytes
         case .calendar: WidgetMemoryConfig.calendarJPEGBytes
+        case .monthCover: WidgetMemoryConfig.monthCoverJPEGBytes
         case .shelf: WidgetMemoryConfig.shelfJPEGBytes
         }
     }
@@ -73,21 +75,31 @@ struct WidgetBookSnapshot {
         let firstMonth = WidgetMonth(date: today)
         let radius = WidgetMemoryConfig.monthRadius
         let lastOffset = end.month == today.month ? radius : radius + 1
-        months = (-radius...lastOffset).compactMap { offset in
+        months = (-WidgetMemoryConfig.monthsBack...lastOffset).compactMap { offset in
             guard let month = firstMonth.shifted(by: offset) else { return nil }
             let yearID = BookID.year(month.year)
             let spine = configs[yearID]?.spineColor ?? settings.coverConfigs[yearID]?.spineColor ?? .meadow
             let spread = yearBooks[month.year]?.months.first { $0.month == month.month }
             var dayCovers: [Int: WidgetThumbnail] = [:]
+            var choices: [WidgetCoverChoice] = []
+            var photos: [Int: Photo] = [:]
             if let spread {
                 for day in spread.days.keys {
                     let key = AtelierStore.dayKey(year: month.year, month: month.month, day: day)
                     if let photo = spread.cover(on: day, preferredID: settings.dayCovers[key]) {
                         dayCovers[day] = thumbnail(for: photo, variant: .calendar)
+                        photos[day] = photo
+                        choices.append(WidgetCoverChoice(
+                            day: day, width: photo.pixelWidth, height: photo.pixelHeight, screenshot: photo.isScreenshot,
+                            picked: settings.dayCovers[key] == photo.id || photo.isFavorite
+                        ))
                     }
                 }
             }
-            return WidgetCalendarPage(month: month, spine: spine, note: settings.monthNotes[month.id], dayCovers: dayCovers)
+            let cover = WidgetCoverChoice.monthCoverDay(choices).flatMap { photos[$0] }
+                .map { thumbnail(for: $0, variant: .monthCover) }
+            return WidgetCalendarPage(month: month, spine: spine, note: settings.monthNotes[month.id], dayCovers: dayCovers,
+                                      cover: cover)
         }
 
         shelf = WidgetShelfSelection.ordered(books).compactMap { book in
