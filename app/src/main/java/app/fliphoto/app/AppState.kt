@@ -156,7 +156,7 @@ class AppState(
     internal fun showRestoredMarks(count: Int) {
         if (count == 0) return
         val message = context.resources.getQuantityString(R.plurals.cleanup_marks_restored, count, count)
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
     /** Delete from the timeline detail: this one photo, straight to the system confirmation. */

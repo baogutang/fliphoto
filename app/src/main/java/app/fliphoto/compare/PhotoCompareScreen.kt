@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -47,6 +48,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -250,19 +252,25 @@ internal fun PhotoCompareScreen(
                 StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), onBack, atmosphere = Stage.Night)
                 Text(stringResource(R.string.cleanup_compare), style = Stage.title(20.sp, Stage.Night.ink))
             }
-            if (pendingId != null) {
-                Row(
-                    Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        stringResource(R.string.cleanup_compare_kept),
-                        Modifier.weight(1f),
-                        style = Stage.body(14.sp, Stage.Night.ink),
-                    )
-                    StagePill(stringResource(R.string.cleanup_compare_undo), { onUndo(pendingId) }, atmosphere = Stage.Night)
-                }
+            // Always composed so the banner never changes the height of the panes below it: while
+            // nothing is pending the same row is laid out invisibly, inert and hidden from a11y.
+            val bannerShown = pendingId != null
+            Row(
+                Modifier.fillMaxWidth()
+                    .then(if (bannerShown) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier.alpha(0f).clearAndSetSemantics { }),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.cleanup_compare_kept),
+                    Modifier.weight(1f),
+                    style = Stage.body(14.sp, Stage.Night.ink),
+                )
+                StagePill(
+                    stringResource(R.string.cleanup_compare_undo),
+                    { if (pendingId != null) onUndo(pendingId) },
+                    atmosphere = Stage.Night,
+                )
             }
             if (orientation.isLandscape) {
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

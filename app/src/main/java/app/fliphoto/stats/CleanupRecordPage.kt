@@ -48,10 +48,15 @@ internal fun CleanupRecordPage(
             Column(Modifier.fillMaxWidth().padding(start = 6.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(stringResource(R.string.cleanup_total_space), style = Stage.body(14.sp, Stage.Paper.inkSoft))
                 Text(formats.size(totalBytes), style = Stage.numeral(42.sp, Stage.Paper.ink))
-                Text(pluralStringResource(R.plurals.cleanup_total_count, count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count), style = Stage.title(17.sp, Stage.Paper.ink))
+                if (history.isEmpty() && totalBytes > 0L) {
+                    // Older versions only kept the running total, so there is nothing month-by-month to show.
+                    Text(stringResource(R.string.cleanup_record_legacy_note), style = Stage.body(14.sp, Stage.Paper.inkSoft))
+                } else {
+                    Text(pluralStringResource(R.plurals.cleanup_total_count, count.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), count), style = Stage.title(17.sp, Stage.Paper.ink))
+                }
             }
         }
-        if (history.isEmpty()) {
+        if (history.isEmpty() && totalBytes <= 0L) {
             item {
                 Column(Modifier.padding(start = 6.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(stringResource(R.string.cleanup_record_empty_action), style = Stage.title(16.sp, Stage.Paper.ink))
