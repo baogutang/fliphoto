@@ -140,6 +140,7 @@ jobs:
           set -euo pipefail
           xcodebuild -version
           swift --version
+          echo "::notice::$(xcodebuild -version | tr '\n' ' ') / $(swift --version 2>&1 | head -n 1)"
           major="$(xcodebuild -version | sed -n 's/^Xcode \([0-9][0-9]*\).*/\1/p' | head -n 1)"
           if [ -z "$major" ] || [ "$major" -lt 16 ]; then
             echo "::error::FliPhoto needs Xcode 16 or newer (iOS 18 SDK, Swift 6, project format 77). This runner has Xcode '${major:-unknown}'. Pick a newer macOS runner image."
@@ -147,18 +148,32 @@ jobs:
           fi
 
       # FliPhotoKit declares macOS 15 next to iOS 18, so its pure-logic tests run natively.
+      # Logs of a public repository need a sign-in to download, so on failure the
+      # first error lines are repeated as annotations that anyone can read.
       - name: Swift package tests
         working-directory: ios/Packages/FliPhotoKit
-        run: swift test
+        run: |
+          set -o pipefail
+          if ! swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"; then
+            grep -E "error:|✘|Issue recorded|Fatal error|failed" "$RUNNER_TEMP/swift-test.log" | head -n 12 | cut -c1-400 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
 
       - name: Build the app for iOS Simulator (unsigned)
         run: |
           set -euo pipefail
-          xcodebuild build \
+          if ! xcodebuild build \
             -project ios/FliPhoto.xcodeproj \
             -scheme FliPhoto \
             -configuration Debug \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"; then
+            grep -E "error:|BUILD FAILED" "$RUNNER_TEMP/xcodebuild.log" | head -n 12 | cut -c1-400 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit 1
+          fi
