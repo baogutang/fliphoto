@@ -139,6 +139,10 @@ public final class OrbitalWheelView: UIView {
     public let panRecognizer = UIPanGestureRecognizer()
     public let tapRecognizer = UITapGestureRecognizer()
     public let longPressRecognizer = UILongPressGestureRecognizer()
+    /// Mouse wheel notches (discrete scrolls). Each notch calls ``onStep``, or ``step(by:)`` when unset.
+    public let stepRecognizer = UIPanGestureRecognizer.scrollOnly(.discrete, target: nil, action: nil)
+    /// Replaces the default one-notch-one-item move (the photo wheel routes it through its own rules).
+    public var onStep: ((Int) -> Void)?
 
     var frameObserver: ((DisplayFrame) -> Void)?
     var reducesMotion: Bool {
@@ -170,6 +174,9 @@ public final class OrbitalWheelView: UIView {
     private var caughtByTouch = false
     private var pressedKey: AnyHashable?
     private var lastPanTranslation: CGFloat = 0
+    private var scrollFilter = ScrollSequenceFilter()
+    private var stepper = ScrollStepper()
+    private var lastStepTranslation = CGPoint.zero
     private let touchObserver = WheelTouchObserver()
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.tick(frame) ?? false }
     private var clock: CFTimeInterval = 0
@@ -192,6 +199,9 @@ public final class OrbitalWheelView: UIView {
         pointerLayer.zPosition = 20
         panRecognizer.addTarget(self, action: #selector(handlePan(_:)))
         panRecognizer.maximumNumberOfTouches = 1
+        // A two-finger trackpad swipe drives the same drag, fling and snapping as a finger.
+        panRecognizer.allowedScrollTypesMask = .continuous
+        stepRecognizer.addTarget(self, action: #selector(handleStep(_:)))
         tapRecognizer.addTarget(self, action: #selector(handleTap(_:)))
         longPressRecognizer.addTarget(self, action: #selector(handleLongPress(_:)))
         longPressRecognizer.minimumPressDuration = 0.5
@@ -205,6 +215,7 @@ public final class OrbitalWheelView: UIView {
         addGestureRecognizer(panRecognizer)
         addGestureRecognizer(tapRecognizer)
         addGestureRecognizer(longPressRecognizer)
+        addGestureRecognizer(stepRecognizer)
         isAccessibilityElement = false
         registerForTraitChanges([UITraitDisplayScale.self]) { (view: OrbitalWheelView, _: UITraitCollection) in
             view.setNeedsLayout()
@@ -316,6 +327,22 @@ public final class OrbitalWheelView: UIView {
             }
         }
     }
+
+    /// Moves one item per call from where the wheel is heading (keyboard, mouse wheel), so quick
+    /// repeats add up instead of restarting from the item currently passing the pointer.
+    public func step(by delta: Int) {
+        guard itemCount > 0, delta != 0, motion.phase != .dragging else { return }
+        let base: Int = restingIndex
+        let offset: Int = delta > 0 ? 1 : -1
+        let target: Int = min(max(base + offset, 0), itemCount - 1)
+        guard target != base else { return }
+        resumeWaiter()
+        operation &+= 1
+        move(to: target)
+    }
+
+    /// The index the wheel comes to rest on if nothing else happens.
+    public var restingIndex: Int { pendingIndex ?? motion.animationTarget ?? nearestIndex }
 
     /// Stops the current move and jumps directly to an index, without emitting detents.
     public func snap(toIndex index: Int) {
@@ -688,6 +715,8 @@ public final class OrbitalWheelView: UIView {
     }
 
     @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
+        // Trackpad sequences that only carry the previous swipe's momentum are swallowed.
+        guard pan.admit(&scrollFilter, axis: .vertical) else { return }
         let pitch = max(self.pitch, 1)
         let translation = pan.translation(in: self).y
         switch pan.state {
@@ -715,6 +744,20 @@ public final class OrbitalWheelView: UIView {
             if motion.phase == .dragging { settleDrag() }
         default:
             break
+        }
+    }
+
+    @objc private func handleStep(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began, .changed:
+            let translation = pan.translation(in: self)
+            let delta = CGVector(dx: translation.x - lastStepTranslation.x, dy: translation.y - lastStepTranslation.y)
+            lastStepTranslation = translation
+            let step = stepper.step(delta: ScrollStepper.dominant(delta), at: CACurrentMediaTime())
+            guard step != 0 else { return }
+            if let onStep { onStep(step) } else { self.step(by: step) }
+        default:
+            lastStepTranslation = .zero
         }
     }
 

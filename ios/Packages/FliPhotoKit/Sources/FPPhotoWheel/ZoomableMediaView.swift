@@ -74,6 +74,9 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     private var pinchLocation = CGPoint.zero
     private var pinching = false
     private var panMode: PanMode?
+    private var scrollFilter = ScrollSequenceFilter()
+    private var lastWheelTranslation = CGPoint.zero
+    private var wheelPan: UIPanGestureRecognizer?
     private var caughtMotion = false
     private var scrubbing = false
     private var lastRemainingSecond: Int?
@@ -109,12 +112,17 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
         pan.maximumNumberOfTouches = 1
+        // Trackpad two-finger swipes pan a zoomed image and pull down / swipe up like a finger.
+        pan.allowedScrollTypesMask = .continuous
+        // A mouse wheel only pans a zoomed image (a notch must never dismiss the photo).
+        let wheel = UIPanGestureRecognizer.scrollOnly(.discrete, target: self, action: #selector(wheeled(_:)))
+        wheelPan = wheel
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
         tap.require(toFail: doubleTap)
-        for gesture in [pan, pinch, doubleTap, tap] {
+        for gesture in [pan, wheel, pinch, doubleTap, tap] {
             gesture.delegate = self
             addGestureRecognizer(gesture)
         }
@@ -334,6 +342,7 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === wheelPan { return isZoomed && !pinching }
         guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
         let v = pan.velocity(in: self)
         return !pinching && (isZoomed || abs(v.y) > abs(v.x))
@@ -355,7 +364,8 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
             pinch.scale = 1
             applyPose()
         case .changed:
-            guard pinching, pinch.numberOfTouches >= 2 else { return }
+            // A trackpad pinch carries no touches; a finger pinch that lost a finger is ignored.
+            guard pinching, pinch.numberOfTouches != 1 else { return }
             let next = pinch.location(in: self)
             zoom = zoom.magnified(to: zoom.scale * pinch.scale, from: pinchLocation, to: next, frame: mediaFrame)
             pinch.scale = 1
@@ -371,7 +381,7 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
-        guard !pinching else { return }
+        guard !pinching, pan.admit(&scrollFilter, axis: nil) else { return }
         let point = pan.translation(in: self)
         switch pan.state {
         case .began:
@@ -418,6 +428,25 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
             panMode = nil
             settle(to: zoom.bounded(frame: mediaFrame, viewport: bounds.size))
         default: break
+        }
+    }
+
+    @objc private func wheeled(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began, .changed:
+            let translation = pan.translation(in: self)
+            let delta = CGPoint(x: translation.x - lastWheelTranslation.x, y: translation.y - lastWheelTranslation.y)
+            lastWheelTranslation = translation
+            guard isZoomed, !pinching else { return }
+            if pan.state == .began {
+                caughtMotion = false
+                stopMotion()
+            }
+            zoom = zoom.panned(by: delta, frame: mediaFrame, viewport: bounds.size)
+            applyPose()
+        default:
+            lastWheelTranslation = .zero
+            if isZoomed, !pinching, animation == nil { settle(to: zoom.bounded(frame: mediaFrame, viewport: bounds.size)) }
         }
     }
 
