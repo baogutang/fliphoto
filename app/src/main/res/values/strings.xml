@@ -257,4 +257,96 @@
         <item quantity="one">%1$d year ago this month</item>
         <item quantity="other">%1$d years ago this month</item>
     </plurals>
+    <string name="cleanup_source_one_by_one">One by one</string>
+    <plurals name="cleanup_group_total">
+        <item quantity="one">%1$,d group</item>
+        <item quantity="other">%1$,d groups</item>
+    </plurals>
+    <plurals name="cleanup_group_suggest">
+        <item quantity="one">%1$,d suggested to delete (about %2$s)</item>
+        <item quantity="other">%1$,d suggested to delete (about %2$s)</item>
+    </plurals>
+    <string name="cleanup_groups_tip">Each group has a suggested photo to keep. Tap any photo to change it.</string>
+    <plurals name="cleanup_select_suggested">
+        <item quantity="one">Select suggested (%1$,d · about %2$s)</item>
+        <item quantity="other">Select suggested (%1$,d · about %2$s)</item>
+    </plurals>
+    <string name="cleanup_unselect_page">Clear selection on this page</string>
+    <plurals name="cleanup_group_head_similar">
+        <item quantity="one">%1$,d similar</item>
+        <item quantity="other">%1$,d similar</item>
+    </plurals>
+    <plurals name="cleanup_group_head_burst">
+        <item quantity="one">%1$,d in burst</item>
+        <item quantity="other">%1$,d in burst</item>
+    </plurals>
+    <string name="cleanup_group_split">keep %1$s · delete %2$s</string>
+    <string name="cleanup_group_none_kept">Nothing kept in this group</string>
+    <string name="cleanup_compare_zoom">Compare up close</string>
+    <string name="cleanup_compare_burst">Compare burst shots</string>
+    <string name="cleanup_compare_previous">Previous photo</string>
+    <string name="cleanup_compare_next">Next photo</string>
+    <string name="cleanup_compare_best">Sharpest</string>
+    <string name="cleanup_keep_best">Keep · Sharpest</string>
+    <string name="cleanup_keep_favorite">Keep · Favorite</string>
+    <string name="cleanup_keep_cover">Keep · Cover</string>
+    <string name="cleanup_badge_pending">To delete</string>
+    <string name="cleanup_badge_suggested">Suggested</string>
+    <string name="cleanup_badge_favorite">Favorite</string>
+    <string name="cleanup_grid_tip">Tap to select. Touch and hold to view. Hold, then drag to select several.</string>
+    <string name="cleanup_grid_largest_first">Largest first. %1$s</string>
+    <plurals name="cleanup_select_old_screenshots">
+        <item quantity="one">Select screenshots older than 30 days (%1$,d)</item>
+        <item quantity="other">Select screenshots older than 30 days (%1$,d)</item>
+    </plurals>
+    <string name="cleanup_unselect_old_screenshots">Unselect screenshots older than 30 days</string>
+    <string name="cleanup_no_old_screenshots">No screenshots older than 30 days</string>
+    <string name="cleanup_month_select">Select month</string>
+    <string name="cleanup_month_unselect">Unselect month</string>
+    <plurals name="cleanup_review_bar">
+        <item quantity="one">%1$,d to delete · about %2$s · Review</item>
+        <item quantity="other">%1$,d to delete · about %2$s · Review</item>
+    </plurals>
+    <string name="cleanup_mark_tip">Nothing is deleted yet. Review your picks, then move them to Recently Deleted together.</string>
+    <string name="cleanup_review_title">Review</string>
+    <string name="cleanup_review_explain">Confirmed items move to Recently Deleted in your gallery, where you can restore them within 30 days. FliPhoto never deletes anything permanently.</string>
+    <string name="cleanup_review_tap_hint">Tap a photo to take it out. Tap again to put it back.</string>
+    <plurals name="cleanup_review_move">
+        <item quantity="one">Move to Recently Deleted (%1$,d · about %2$s)</item>
+        <item quantity="other">Move to Recently Deleted (%1$,d · about %2$s)</item>
+    </plurals>
+    <string name="cleanup_review_clear">Clear all picks</string>
+    <plurals name="cleanup_review_clear_title">
+        <item quantity="one">Clear %1$,d pick?</item>
+        <item quantity="other">Clear all %1$,d picks?</item>
+    </plurals>
+    <string name="cleanup_review_clear_message">Nothing is deleted. The photos just won’t be selected anymore.</string>
+    <string name="cleanup_review_clear_confirm">Clear</string>
+    <string name="cleanup_cancel">Cancel</string>
+    <string name="cleanup_review_taken_out">Taken out</string>
+    <string name="cleanup_review_waiting">Waiting for the system confirmation</string>
+    <string name="cleanup_review_batch">Moving to Recently Deleted: part %1$d of %2$d</string>
+    <plurals name="cleanup_review_done">
+        <item quantity="one">Moved %1$,d item to Recently Deleted, freeing about %2$s. You can restore it from your gallery within 30 days.</item>
+        <item quantity="other">Moved %1$,d items to Recently Deleted, freeing about %2$s. You can restore them from your gallery within 30 days.</item>
+    </plurals>
+    <plurals name="cleanup_review_left">
+        <item quantity="one">%1$,d item wasn’t moved. It’s still in your picks.</item>
+        <item quantity="other">%1$,d items weren’t moved. They’re still in your picks.</item>
+    </plurals>
+    <string name="cleanup_review_empty">Nothing to review</string>
+    <string name="cleanup_review_empty_hint">Tap photos on the cleanup pages to pick them.</string>
+    <plurals name="cleanup_review_dropped">
+        <item quantity="one">%1$,d item is no longer in your library and was taken out of your picks</item>
+        <item quantity="other">%1$,d items are no longer in your library and were taken out of your picks</item>
+    </plurals>
+    <plurals name="cleanup_leave_title">
+        <item quantity="one">%1$,d item still to delete</item>
+        <item quantity="other">%1$,d items still to delete</item>
+    </plurals>
+    <string name="cleanup_leave_message">Nothing has been deleted yet. Discarding only clears the selection; no photos are deleted.</string>
+    <string name="cleanup_leave_review">Review</string>
+    <string name="cleanup_leave_discard">Discard picks</string>
+    <string name="cleanup_wheel_tip">Swipe left to keep, right to mark for deletion, or use the buttons below.</string>
+    <string name="cleanup_mark_button">Delete</string>
 </resources>
