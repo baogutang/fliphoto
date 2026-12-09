@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
  *   首页 → 书 → 照片转盘（详情在转盘里）
  *   首页 → 时间轴（详情在时间轴里）
  *   首页 / 书 → 照片转盘（清理：全部、一本书或一个月）
+ *   首页 → 清理 → 分组页（相似、连拍）/ 网格页（截图、长视频、大文件）/ 照片转盘（全部）
+ *   任一清理页 → 复核待删
  *   首页长按书 → 封面选择
  *   首页 → 设置 → 年度影集（先选书）
  */
@@ -46,6 +48,21 @@ sealed interface Route {
 
     data object Cleanup : Route {
         override val key: String get() = "cleanup"
+    }
+
+    /** Similar photos or bursts, one group per block (page A). */
+    data class CleanupGroups(val category: CleanupCategory) : Route {
+        override val key: String get() = "cleanupGroups|${category.name}"
+    }
+
+    /** Screenshots, long videos or large files as a multi-select grid (page B). */
+    data class CleanupGrid(val category: CleanupCategory) : Route {
+        override val key: String get() = "cleanupGrid|${category.name}"
+    }
+
+    /** Everything marked for deletion, before it goes to the system (page C). */
+    data object CleanupBasket : Route {
+        override val key: String get() = "cleanupBasket"
     }
 
     data object CleanupRecord : Route {
@@ -79,6 +96,9 @@ sealed interface Route {
                 "timeline" -> Timeline
                 "settings" -> Settings
                 "cleanup" -> Cleanup
+                "cleanupGroups" -> CleanupCategory.entries.firstOrNull { it.name == rest }?.let { CleanupGroups(it) }
+                "cleanupGrid" -> CleanupCategory.entries.firstOrNull { it.name == rest }?.let { CleanupGrid(it) }
+                "cleanupBasket" -> CleanupBasket
                 "cleanupRecord" -> CleanupRecord
                 "trashInfo" -> TrashInfo
                 "picker" -> Picker(rest)
@@ -114,6 +134,14 @@ data class WheelScope(
         val All = WheelScope(null, null, null, null)
     }
 }
+
+/**
+ * The screens where photos are picked for deletion. Leaving them for any other screen with picks
+ * still pending asks first (review or discard); moving between them keeps the picks.
+ */
+val Route.isCleanupWork: Boolean
+    get() = this is Route.Wheel || this == Route.Cleanup || this is Route.CleanupGroups ||
+        this is Route.CleanupGrid || this == Route.CleanupBasket
 
 /** How a screen comes in and goes out. */
 enum class Motion {

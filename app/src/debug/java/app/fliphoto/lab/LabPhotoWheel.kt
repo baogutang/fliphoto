@@ -123,10 +123,9 @@ fun LabPhotoWheel(env: LabEnv) {
                     Log.i("FpLab", "onBack pending=${queue.pending.size}")
                     inside = false
                 },
-                onCommitDeletes = { finished ->
-                    say("移到最近删除 ${queue.pending.size} 项（实验室只提示，不删除）")
-                    Log.i("FpLab", "onCommitDeletes ids=${queue.pending.map { it.id }}")
-                    finished()
+                onReview = {
+                    say("去复核 ${queue.pending.size} 项（实验室只提示，不删除）")
+                    Log.i("FpLab", "onReview ids=${queue.pending.map { it.id }}")
                 },
             )
         }
