@@ -46,9 +46,12 @@ import java.util.Locale
  * Widget lab: every widget at several sizes, light and dark, drawn by the widgets' own code.
  *
  *   -e screen widgets [-e kind calendar|spread|memories|shelf] [-e mode data|sample|single|none]
- *                     [-e theme light|dark] [-e month 2025-03] [-e save 1]
+ *                     [-e theme light|dark] [-e month 2025-03] [-e days 4] [-e books 2] [-e only phone]
+ *                     [-e save 1] [-e tag name]
  *     sample: sample photos (debug assets); single: sample photos, one memory; none: no photo access
- *     save 1: also writes every tile as PNG to <external files>/widget_lab/
+ *     days: sample calendar with photos on that many days; books: sample shelf of that many books
+ *     only phone: only the sizes of the user's phone
+ *     save 1: also writes every tile as PNG to <external files>/widget_lab/ (tag: added to the names)
  *   -e screen widgets -e export 1   writes the picker previews (sample photos, en + zh, light + dark)
  *                                   to <external files>/widget_previews/
  *   -e screen widgets -e pin calendar|spread|memories|shelf   asks the launcher to add that widget
@@ -60,6 +63,10 @@ internal fun LabWidgets(env: LabEnv) {
     val mode = env.args["mode"] ?: "data"
     val month = env.args["month"]?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
     val save = env.args["save"] == "1"
+    val days = env.args["days"]?.toIntOrNull()
+    val books = env.args["books"]?.toIntOrNull()
+    val only = env.args["only"]
+    val tag = env.args["tag"]?.let { "_$it" }.orEmpty()
     val themes = when (env.args["theme"]) {
         "light" -> listOf(false)
         "dark" -> listOf(true)
@@ -90,16 +97,17 @@ internal fun LabWidgets(env: LabEnv) {
             buildList {
                 for (spec in Specs) {
                     if (kind != null && spec.kind != kind) continue
+                    if (only == "phone" && !spec.label.startsWith("phone")) continue
                     for (dark in themes) {
                         val start = SystemClock.elapsedRealtime()
-                        val bmp = runCatching { render(context, spec, dark, samples, mode, month) }
+                        val bmp = runCatching { render(context, spec, dark, samples, mode, month, days, books) }
                             .onFailure { Log.w("FpWidgetLab", "render failed", it) }.getOrNull()
                         val ms = SystemClock.elapsedRealtime() - start
                         Log.i("FpWidgetLab", "${spec.kind} ${spec.label} dark=$dark ${bmp?.width}x${bmp?.height} ${(bmp?.allocationByteCount ?: 0) / 1024} KB $ms ms")
                         if (bmp != null) {
                             add(Tile("${spec.kind} ${spec.label} · ${bmp.width}×${bmp.height}", spec.size, dark, bmp))
                             if (dir != null) {
-                                val name = "${spec.kind}_${spec.label.replace("×", "x").replace(" ", "_")}_${mode}_${if (dark) "dark" else "light"}.png"
+                                val name = "${spec.kind}_${spec.label.replace("×", "x").replace(" ", "_")}_${mode}${tag}_${if (dark) "dark" else "light"}.png"
                                 File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                             }
                         }
@@ -108,6 +116,7 @@ internal fun LabWidgets(env: LabEnv) {
             }
         }
         if (status == "…") status = "${tiles.size} tiles · ${SystemClock.elapsedRealtime() - t0} ms"
+        Log.i("FpWidgetLab", "done ${tiles.size} tiles")
     }
     Column(
         Modifier.fillMaxSize().background(Stage.Paper.bg).verticalScroll(rememberScrollState()).padding(vertical = 36.dp, horizontal = 12.dp),
@@ -138,45 +147,48 @@ private class Spec(val kind: String, val label: String, val size: WidgetDp, val 
 private const val PhoneDensity = 3.5f
 private fun phone(wPx: Int, hPx: Int) = WidgetDp(wPx / PhoneDensity, hPx / PhoneDensity)
 
-/** Sizes as a Pixel launcher gives them (portrait), then the user's phone's sizes in real pixels. */
+/**
+ * Sizes as a Pixel launcher gives them (portrait), then the user's phone's sizes in real pixels:
+ * 4×2 is 1183 × 553 and 2×2 553 × 553 there (measured); 4×3 and 4×4 add one and two cells (about
+ * 277 px each, estimated).
+ */
 private val Specs = listOf(
     Spec("calendar", "4×2", WidgetDp(340f, 170f)),
     Spec("calendar", "4×3", WidgetDp(340f, 260f)),
     Spec("calendar", "4×4", WidgetDp(340f, 350f)),
-    Spec("calendar", "phone 4×2", phone(1230, 575), PhoneDensity),
-    Spec("calendar", "phone 4×4", phone(1230, 1230), PhoneDensity),
+    Spec("calendar", "phone 4×4", phone(1183, 1106), PhoneDensity),
+    Spec("calendar", "phone 4×2", phone(1183, 553), PhoneDensity),
     Spec("spread", "4×2", WidgetDp(340f, 170f)),
     Spec("spread", "4×3", WidgetDp(340f, 260f)),
-    Spec("spread", "phone 4×2", phone(1230, 575), PhoneDensity),
+    Spec("spread", "phone 4×2", phone(1183, 553), PhoneDensity),
     Spec("memories", "2×2", WidgetDp(170f, 170f)),
     Spec("memories", "3×3", WidgetDp(250f, 260f)),
-    Spec("memories", "phone 2×2", phone(575, 575), PhoneDensity),
+    Spec("memories", "phone 2×2", phone(553, 553), PhoneDensity),
     Spec("shelf", "2×2", WidgetDp(170f, 170f)),
     Spec("shelf", "3×2", WidgetDp(250f, 170f)),
     Spec("shelf", "4×2", WidgetDp(340f, 170f)),
     Spec("shelf", "4×3", WidgetDp(340f, 260f)),
-    Spec("shelf", "phone 2×2", phone(575, 575), PhoneDensity),
-    // Between the phone's 4×2 and 4×4 (1230 px), one more cell high.
-    Spec("shelf", "phone 4×3", phone(1230, 902), PhoneDensity),
-    Spec("shelf", "phone 4×2", phone(1230, 575), PhoneDensity),
+    Spec("shelf", "phone 2×2", phone(553, 553), PhoneDensity),
+    Spec("shelf", "phone 4×3", phone(1183, 830), PhoneDensity),
+    Spec("shelf", "phone 4×2", phone(1183, 553), PhoneDensity),
 )
 
 private val SampleToday: LocalDate = LocalDate.of(2025, 5, 21)
 
-private fun render(context: Context, spec: Spec, dark: Boolean, samples: WidgetComposer.Samples?, mode: String, month: YearMonth?): Bitmap {
+private fun render(context: Context, spec: Spec, dark: Boolean, samples: WidgetComposer.Samples?, mode: String, month: YearMonth?, days: Int?, books: Int?): Bitmap {
     val plan = if (spec.density != null) WidgetComposer.plan(context, spec.size, density = spec.density) else WidgetComposer.plan(context, spec.size)
-    return draw(context, spec.kind, spec.size, plan, dark, samples, mode, month)
+    return draw(context, spec.kind, plan, dark, samples, mode, month, days, books)
 }
 
-private fun draw(context: Context, kind: String, size: WidgetDp, plan: app.fliphoto.widget.PxPlan, dark: Boolean, samples: WidgetComposer.Samples?, mode: String, month: YearMonth? = null): Bitmap {
+private fun draw(context: Context, kind: String, plan: app.fliphoto.widget.PxPlan, dark: Boolean, samples: WidgetComposer.Samples?, mode: String, month: YearMonth? = null, days: Int? = null, books: Int? = null): Bitmap {
     val today = if (samples != null) SampleToday else null
     val none = mode == "none"
     val count = if (mode == "single") 1 else 4
     return when (kind) {
-        "calendar" -> WidgetComposer.calendar(context, plan, dark, samples, month ?: today?.let(YearMonth::from), today, none)
+        "calendar" -> WidgetComposer.calendar(context, plan, dark, samples, month ?: today?.let(YearMonth::from), today, none, days)
         "spread" -> WidgetComposer.wideMemory(context, plan, samples, today, none, count)
         "memories" -> WidgetComposer.smallMemory(context, plan, samples, today, none, minOf(count, 3))
-        else -> WidgetComposer.shelf(context, size, plan, samples, today, none)
+        else -> WidgetComposer.shelf(context, plan, dark, samples, today, none, books ?: 6)
     }
 }
 
@@ -189,9 +201,9 @@ private fun loadSamples(context: Context): WidgetComposer.Samples =
     )
 
 /**
- * The packaged picker previews, sample photos only: the calendar in English and Chinese, light and
- * dark; the two "On This Day" widgets in English and Chinese (the photo looks the same in both
- * themes); the shelf once (its books carry only years).
+ * The packaged picker previews, sample photos only: the calendar and the shelf in English and
+ * Chinese, light and dark (the shelf's books carry years and their number of photos); the two
+ * "On This Day" widgets in English and Chinese (the photo looks the same in both themes).
  */
 private fun exportPreviews(context: Context): String {
     val samples = loadSamples(context)
@@ -209,11 +221,11 @@ private fun exportPreviews(context: Context): String {
         val config = Configuration(context.resources.configuration).apply { setLocales(LocaleList(Locale.forLanguageTag(if (lang == "zh") "zh-CN" else "en-US"))) }
         val c = context.createConfigurationContext(config)
         for (dark in listOf(false, true)) {
-            write("calendar_${lang}_${if (dark) "night" else "day"}", draw(c, "calendar", wide, WidgetComposer.plan(c, wide, density = density), dark, samples, "sample"))
+            write("calendar_${lang}_${if (dark) "night" else "day"}", draw(c, "calendar", WidgetComposer.plan(c, wide, density = density), dark, samples, "sample"))
+            write("shelf_${lang}_${if (dark) "night" else "day"}", draw(c, "shelf", WidgetComposer.plan(c, wide, density = density), dark, samples, "sample"))
         }
-        write("spread_$lang", draw(c, "spread", wide, WidgetComposer.plan(c, wide, density = density), false, samples, "sample"))
-        write("memories_$lang", draw(c, "memories", square, WidgetComposer.plan(c, square, density = density), false, samples, "sample"))
-        if (lang == "en") write("shelf", draw(c, "shelf", wide, WidgetComposer.plan(c, wide, density = density), false, samples, "sample"))
+        write("spread_$lang", draw(c, "spread", WidgetComposer.plan(c, wide, density = density), false, samples, "sample"))
+        write("memories_$lang", draw(c, "memories", WidgetComposer.plan(c, square, density = density), false, samples, "sample"))
     }
     return "exported $n previews to $dir"
 }

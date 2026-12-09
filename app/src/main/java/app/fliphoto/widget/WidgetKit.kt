@@ -24,6 +24,7 @@ import android.util.SizeF
 import android.view.WindowManager
 import androidx.compose.ui.graphics.toArgb
 import app.fliphoto.R
+import app.fliphoto.stage.Stage
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -32,7 +33,7 @@ import kotlin.math.sqrt
 /**
  * Shared drawing kit for the home-screen widgets: every widget is drawn by the app into plain
  * software ARGB_8888 bitmaps with [android.graphics.Canvas], at the widget's real pixel size, and
- * handed to [android.widget.RemoteViews]. Fonts, paper and cloth grain, the seasonal art and the
+ * handed to [android.widget.RemoteViews]. Fonts, paper and cloth grain, the month colours and the
  * text-over-photo helpers live here.
  */
 
@@ -123,13 +124,12 @@ internal fun bakedCorner(dp: Float): Float = if (Build.VERSION.SDK_INT >= 31) 0f
 
 // ------------------------------------------------------------------------------------------ colours
 
-/** The calendar's paper in light or dark. The photo widgets look the same in both. */
+/** The widgets' paper in light or dark (the calendar and the shelf). */
 internal class WidgetInk(val dark: Boolean) {
     /** Warm paper; in the dark a deep warm grey, never black. */
-    val paper = if (dark) 0xFF2A2724.toInt() else 0xFFF8F4EC.toInt()
-    /** A day without a photo: the paper, a shade deeper. */
-    val cell = if (dark) 0xFF33302C.toInt() else 0xFFF1ECE2.toInt()
-    val cellLine = if (dark) 0x26FFFFFF else 0x1F5A4A32
+    val paper = if (dark) PaperDark else PaperLight
+    /** A hairline on the paper: the paper a few percent deeper. */
+    val hairline = if (dark) 0xFF34312D.toInt() else 0xFFEDE8DE.toInt()
     val ink = if (dark) 0xFFEDE8DF.toInt() else 0xFF1F1C18.toInt()
     val inkSoft = if (dark) 0xFFB5AEA3.toInt() else 0xFF6E665B.toInt()
     /** The sheet under the page (seen in the turned-up corner). */
@@ -137,29 +137,59 @@ internal class WidgetInk(val dark: Boolean) {
     /** Back of the page on the curled corner. */
     val paperBack = if (dark) 0xFF3A3632.toInt() else 0xFFFFFDF8.toInt()
 
-    /** The month's colour, a little lighter on dark paper so it keeps its contrast. */
-    fun month(month: Int): Int {
-        val c = MonthInk[(month - 1).coerceIn(0, 11)]
-        return if (dark) blend(c, 0xFFFFFFFF.toInt(), 0.22f) else c
-    }
+    /** The month's colour (the app's month palette), as dark or light as this paper needs; see [monthInk]. */
+    fun month(month: Int): Int = monthInk(Stage.MonthColors[(month - 1).coerceIn(0, 11)].toArgb(), dark)
 
     companion object {
-        /** One vivid colour per month, picked to go with that month's illustration. */
-        val MonthInk = intArrayOf(
-            0xFF2C6E57.toInt(), // pine
-            0xFFC2457E.toInt(), // plum blossom
-            0xFF4E9A2F.toInt(), // spring leaves
-            0xFFE0607E.toInt(), // cherry blossom
-            0xFF2B8C7A.toInt(), // lily of the valley
-            0xFF4A62C8.toInt(), // hydrangea
-            0xFF1D97B0.toInt(), // summer water
-            0xFFE08A12.toInt(), // sunflower
-            0xFF7A3FA0.toInt(), // grapes
-            0xFFD4561E.toInt(), // maple
-            0xFFB88310.toInt(), // ginkgo
-            0xFFC8232F.toInt(), // camellia
-        )
+        const val PaperLight = 0xFFF8F4EC.toInt()
+        const val PaperDark = 0xFF2A2724.toInt()
     }
+}
+
+/**
+ * A month colour made to read on the widgets' paper: on light paper it is darkened (mixed with
+ * black) until it stands out at least 3 : 1 (large type), on dark paper lightened (mixed with
+ * white) until at least 4.5 : 1, in steps of 2 % and at most 60 %. Contrast is the WCAG ratio of
+ * relative luminances; the mix is per sRGB channel, rounded. Colours that already reach the
+ * contrast are kept as they are.
+ */
+internal fun monthInk(base: Int, dark: Boolean): Int {
+    val paper = if (dark) WidgetInk.PaperDark else WidgetInk.PaperLight
+    val toward = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+    val target = if (dark) 4.5 else 3.0
+    var step = 0
+    var c = base
+    while (contrastRatio(c, paper) < target && step < 30) {
+        step++
+        c = mixRgb(base, toward, step * 0.02f)
+    }
+    return c
+}
+
+/** [a] mixed with [b] by [t] per sRGB channel (rounded), opaque. */
+internal fun mixRgb(a: Int, b: Int, t: Float): Int {
+    fun ch(shift: Int): Int {
+        val x = (a ushr shift) and 0xFF
+        val y = (b ushr shift) and 0xFF
+        return (x + (y - x) * t).roundToInt().coerceIn(0, 255)
+    }
+    return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+}
+
+/** WCAG relative luminance of an sRGB colour. */
+internal fun luminance(c: Int): Double {
+    fun lin(v: Int): Double {
+        val x = v / 255.0
+        return if (x <= 0.04045) x / 12.92 else Math.pow((x + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * lin((c ushr 16) and 0xFF) + 0.7152 * lin((c ushr 8) and 0xFF) + 0.0722 * lin(c and 0xFF)
+}
+
+/** WCAG contrast ratio of two colours (1 … 21). */
+internal fun contrastRatio(a: Int, b: Int): Double {
+    val la = luminance(a)
+    val lb = luminance(b)
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
 
 /** Book cloth: the board colour and the shade of its edges. */
@@ -175,7 +205,7 @@ internal class Cloth(val color: Int, val deep: Int) {
 // ------------------------------------------------------------------------------------------ kit
 
 /**
- * Fonts, baked material tiles and the seasonal art. One per process; images are decoded once.
+ * Fonts and baked material tiles. One per process; images are decoded once.
  * Thread-safe enough for the single widget executor and the debug lab.
  */
 internal class WidgetKit private constructor(context: Context) {
@@ -185,9 +215,6 @@ internal class WidgetKit private constructor(context: Context) {
     private val paperTex: Bitmap? = decode(R.drawable.tex_paper)
     private val clothTex: Bitmap? = decode(R.drawable.tex_cloth)
     private val tiles = HashMap<Long, Bitmap>()
-    private val months = HashMap<Int, Bitmap?>()
-    val plankTop: Bitmap? by lazy { decode(R.drawable.widget_plank_top) }
-    val plankFront: Bitmap? by lazy { decode(R.drawable.widget_plank_front) }
 
     private fun decode(id: Int): Bitmap? = runCatching {
         BitmapFactory.decodeResource(res, id, BitmapFactory.Options().apply {
@@ -195,13 +222,6 @@ internal class WidgetKit private constructor(context: Context) {
             inScaled = false
         })
     }.getOrNull()
-
-    /** The month's corner illustration (a plant growing from the bottom-left corner, transparent around it). */
-    @Synchronized
-    fun monthArt(month: Int): Bitmap? = months.getOrPut(month) {
-        val id = MonthArt.getOrNull(month - 1) ?: return@getOrPut null
-        decode(id)
-    }
 
     /** System sans at an explicit weight (immune to the global "font weight" setting of some phones). */
     @Synchronized
@@ -214,6 +234,12 @@ internal class WidgetKit private constructor(context: Context) {
         textSize = size
         this.color = color
         letterSpacing = -0.01f
+    }
+
+    /** [numeralPaint] with lining figures (all on the baseline, as tall as capitals), for dates in a grid and titles. */
+    fun liningPaint(size: Float, color: Int, weight: Int = 900): Paint = numeralPaint(size, color).apply {
+        fontFeatureSettings = "'lnum' 1"
+        if (weight != 900) fontVariationSettings = "'wght' $weight"
     }
 
     fun sansPaint(size: Float, weight: Int, color: Int): Paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
@@ -249,12 +275,6 @@ internal class WidgetKit private constructor(context: Context) {
     }
 
     companion object {
-        private val MonthArt = intArrayOf(
-            R.drawable.widget_month_01, R.drawable.widget_month_02, R.drawable.widget_month_03, R.drawable.widget_month_04,
-            R.drawable.widget_month_05, R.drawable.widget_month_06, R.drawable.widget_month_07, R.drawable.widget_month_08,
-            R.drawable.widget_month_09, R.drawable.widget_month_10, R.drawable.widget_month_11, R.drawable.widget_month_12,
-        )
-
         @Volatile private var instance: WidgetKit? = null
         fun get(context: Context): WidgetKit = instance ?: synchronized(this) {
             instance ?: WidgetKit(context).also { instance = it }

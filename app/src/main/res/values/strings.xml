@@ -233,7 +233,8 @@
     <string name="widget_prev_month">Previous month</string>
     <string name="widget_next_month">Next month</string>
     <string name="widget_this_month">Back to this month</string>
-    <string name="widget_back_short">This month</string>
+    <string name="widget_back_short">Today</string>
+    <string name="widget_no_photos_month">No photos this month</string>
     <string name="widget_open_month">Open %1$s in the book</string>
     <string name="widget_next_shelf">Show more books</string>
     <string name="widget_open_book">Open %1$s</string>

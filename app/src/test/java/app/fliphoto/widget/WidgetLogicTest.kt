@@ -129,6 +129,38 @@ class WidgetLogicTest {
         assertEquals(YearMonth.of(1900, 1), calendarTarget(YearMonth.of(1900, 1), now, CalendarRenderer.ActionPrev))
     }
 
+    @Test
+    fun theMonthsCoverIsAWideNonScreenshotPhotoPickedByTheUserElseTheEarliest() {
+        fun c(day: Int, w: Int, h: Int, screenshot: Boolean = false, picked: Boolean = false) = CoverChoice(day, w, h, screenshot, picked)
+        // Landscape before portrait, even later in the month.
+        assertEquals(12, monthCoverDay(listOf(c(3, 1024, 1536), c(12, 1536, 1024), c(20, 1536, 1024))))
+        // Near square counts as wide; among wide ones a photo the user picked comes first.
+        assertEquals(20, monthCoverDay(listOf(c(3, 1000, 1080), c(12, 1536, 1024), c(20, 1536, 1024, picked = true))))
+        assertEquals(3, monthCoverDay(listOf(c(3, 1000, 1080), c(12, 1536, 1024))))
+        // A portrait the user picked does not beat a landscape.
+        assertEquals(9, monthCoverDay(listOf(c(2, 1024, 1536, picked = true), c(9, 1536, 1024))))
+        // Screenshots only when there is nothing else; unknown sizes count as portrait.
+        assertEquals(15, monthCoverDay(listOf(c(1, 1920, 1080, screenshot = true, picked = true), c(15, 0, 0))))
+        assertEquals(1, monthCoverDay(listOf(c(1, 1080, 1920, screenshot = true))))
+        assertEquals(null, monthCoverDay(emptyList()))
+    }
+
+    @Test
+    fun monthColoursReadOnBothPapersAndChangeOnlyWhereTheyMust() {
+        for (m in 1..12) {
+            val light = WidgetInk(false).month(m)
+            val dark = WidgetInk(true).month(m)
+            assertTrue("month $m light", contrastRatio(light, WidgetInk.PaperLight) >= 3.0)
+            assertTrue("month $m dark", contrastRatio(dark, WidgetInk.PaperDark) >= 4.5)
+        }
+        // January's red already reads on the light paper and is kept as it is.
+        assertEquals(0xFFD9534F.toInt(), monthInk(0xFFD9534F.toInt(), dark = false))
+        // February's ochre is too light for the warm white paper and is darkened.
+        val feb = monthInk(0xFFD3A24D.toInt(), dark = false)
+        assertTrue(feb != 0xFFD3A24D.toInt() && luminance(feb) < luminance(0xFFD3A24D.toInt()))
+        assertEquals(0xFF808080.toInt(), mixRgb(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0.5f))
+    }
+
     // ------------------------------------------------------------------ memories ladder
 
     private data class M(val id: Long, val date: Long, val video: Boolean = false)
@@ -219,28 +251,118 @@ class WidgetLogicTest {
         assertEquals((0 until 11).toList(), all)
     }
 
+    // The user's phone: 4×2 is 1183 × 553 px, 2×2 553 × 553 px, at 3.5 px a dp; 4×3 one cell higher.
+    private val phone4x2 = 1183f / 3.5f to 553f / 3.5f
+    private val phone2x2 = 553f / 3.5f to 553f / 3.5f
+    private val phone4x3 = 1183f / 3.5f to 830f / 3.5f
+
     @Test
-    fun shelfLayoutFitsTheWidgetSize() {
-        assertTrue(shelfLayout(170f, 170f).single)
-        assertTrue(shelfLayout(340f, 90f).single)
-        // 4×2 (a Pixel's 340 × 170 dp, the user's phone 351 × 164 dp): four books.
-        assertEquals(ShelfLayout(1, 4), shelfLayout(340f, 170f))
-        assertEquals(ShelfLayout(1, 4), shelfLayout(351f, 164f))
-        assertEquals(ShelfLayout(1, 3), shelfLayout(250f, 170f))
-        assertEquals(ShelfLayout(1, 2), shelfLayout(200f, 170f))
-        assertEquals(ShelfLayout(2, 4), shelfLayout(340f, 260f))
-        assertEquals(8, shelfLayout(340f, 260f).slots)
+    fun shelfHoldsThreeBooksOnAWideWidgetOneOnASmallOneAndStaysInOneRow() {
+        for ((w, h) in listOf(phone4x2, 340f to 170f)) {
+            assertEquals(3, shelfCapacity(w, h, withNext = false))
+            assertEquals(3, shelfCapacity(w, h, withNext = true))
+        }
+        for ((w, h) in listOf(phone2x2, 170f to 170f)) {
+            assertEquals(1, shelfCapacity(w, h, withNext = false))
+            assertEquals(1, shelfCapacity(w, h, withNext = true))
+        }
+        // A taller widget makes the books larger rather than adding a second shelf.
+        assertEquals(2, shelfCapacity(phone4x3.first, phone4x3.second, withNext = true))
+        assertEquals(2, shelfCapacity(250f, 170f, withNext = true))
+        // A Pixel's 4×2 is taller (360 × 232 dp at 420 dpi): three books still stand side by side.
+        assertEquals(3, shelfCapacity(360f, 232f, withNext = false))
+        assertEquals(2, shelfCapacity(360f, 232f, withNext = true))
+        // Every book stands at least 55 % and at most 84 % of the widget's height.
+        for ((w, h) in listOf(phone4x2, phone2x2, phone4x3, 340f to 170f, 250f to 170f, 170f to 170f)) {
+            for (next in listOf(false, true)) {
+                val n = shelfCapacity(w, h, next)
+                val bh = shelfBookHeight(w, h, n, next)
+                assertTrue("$w×$h $n", bh >= h * 0.55f - 0.01f && bh <= h * 0.84f + 0.01f)
+            }
+        }
     }
 
     @Test
-    fun shelfRowsHoldTheBooksOfAPage() {
-        assertEquals(listOf(4), shelfRowCounts(ShelfLayout(1, 4), 4))
-        assertEquals(listOf(3), shelfRowCounts(ShelfLayout(1, 4), 3))
-        assertEquals(listOf(4, 2), shelfRowCounts(ShelfLayout(2, 4), 6))
-        assertEquals(listOf(4), shelfRowCounts(ShelfLayout(2, 4), 4))
-        assertEquals(listOf(1), shelfRowCounts(ShelfLayout(1, 1), 5))
-        // A page with nothing on it still shows its one (quiet) book.
-        assertEquals(listOf(1), shelfRowCounts(ShelfLayout(1, 4), 0))
+    fun shelfShowsEveryBookWhenTheyFitAndOtherwiseLeavesRoomForTheNextOne() {
+        val (w, h) = phone4x2
+        assertEquals(3, shelfSlots(w, h, 2))
+        assertEquals(3, shelfSlots(w, h, 3))
+        assertEquals(1, shelfPages(3, shelfSlots(w, h, 3)))
+        assertEquals(3, shelfSlots(w, h, 6))
+        assertEquals(2, shelfPages(6, shelfSlots(w, h, 6)))
+        val (sw, sh) = phone2x2
+        assertEquals(1, shelfSlots(sw, sh, 3))
+        assertEquals(3, shelfPages(3, shelfSlots(sw, sh, 3)))
+    }
+
+    @Test
+    fun withoutANextGroupTheBooksStandCentredWithEvenGaps() {
+        val (w, h) = phone4x2
+        for (n in 1..3) {
+            val row = ShelfRow(w, h, n, 3, withNext = false)
+            assertEquals(null, row.nextLeft)
+            assertEquals(n, row.lefts.size)
+            val leftMargin = row.lefts.first()
+            val rightMargin = w - (row.lefts.last() + row.bookW)
+            assertEquals(leftMargin, rightMargin, 0.01f)
+            assertTrue(row.gap in 10f..14f)
+            for (i in 1 until n) assertEquals(row.gap, row.lefts[i] - (row.lefts[i - 1] + row.bookW), 0.01f)
+            // Same size whatever the number of books; even margins above and below; covers close to 3 : 4.
+            assertEquals(ShelfRow(w, h, 3, 3, false).bookH, row.bookH, 0.01f)
+            assertEquals(row.top, h - row.bottom, 0.01f)
+            assertEquals(0.75f, row.bookW / row.bookH, 0.001f)
+            // No tap area for a next group: the books' columns cover the whole width.
+            val zones = row.zones()
+            assertEquals(n, zones.size)
+            assertEquals(0f, zones.first().start, 0f)
+            assertEquals(w, zones.last().endInclusive, 0f)
+        }
+    }
+
+    @Test
+    fun theNextBookPeeksInAtTheRightEdgeAndHasItsOwnTapColumn() {
+        val (w, h) = phone4x2
+        val row = ShelfRow(w, h, 3, 3, withNext = true)
+        val next = row.nextLeft!!
+        // About a third of it shows, a full gap after the last book.
+        assertEquals(0.35f, (w - next) / row.bookW, 0.001f)
+        assertEquals(row.gap, next - (row.lefts.last() + row.bookW), 0.01f)
+        assertTrue(row.lefts.first() >= ShelfGap - 0.01f)
+        assertTrue(row.gap in 10f..14f)
+        val zones = row.zones()
+        assertEquals(4, zones.size)
+        // Columns touch and cover the width; each holds most of its book, the last the visible
+        // part of the next one and is at least 40 dp wide.
+        assertEquals(0f, zones.first().start, 0f)
+        assertEquals(w, zones.last().endInclusive, 0f)
+        for (i in 1 until zones.size) assertEquals(zones[i - 1].endInclusive, zones[i].start, 0f)
+        for (i in 0 until 3) {
+            assertTrue(row.lefts[i] >= zones[i].start && row.lefts[i] + row.bookW * 0.85f <= zones[i].endInclusive)
+        }
+        assertTrue(next >= zones[3].start)
+        assertTrue(zones[3].endInclusive - zones[3].start >= ShelfNextTap - 0.01f)
+    }
+
+    @Test
+    fun aSmallShelfCentresItsBookAndAShortLastPageKeepsTheBooksSize() {
+        val (w, h) = phone2x2
+        val one = ShelfRow(w, h, 1, 1, withNext = true)
+        assertEquals((w - one.bookW) / 2f, one.lefts.single(), 0.01f)
+        assertEquals(0.20f, (w - one.nextLeft!!) / one.bookW, 0.001f)
+        assertTrue(one.nextLeft!! - (one.lefts.single() + one.bookW) >= ShelfGap - 0.01f)
+        assertTrue(one.bookH >= h * 0.55f)
+        val tap = one.zones()
+        assertEquals(2, tap.size)
+        assertTrue(tap[1].endInclusive - tap[1].start >= ShelfNextTap - 0.01f)
+        assertTrue(one.lefts.single() + one.bookW / 2f < tap[0].endInclusive)
+        // The last page of 4 books on a 4×2 holds one: as large as the others, in the middle of the full page's place.
+        val (ww, wh) = phone4x2
+        val full = ShelfRow(ww, wh, 3, 3, withNext = true)
+        val last = ShelfRow(ww, wh, 1, 3, withNext = true)
+        assertEquals(full.bookH, last.bookH, 0.001f)
+        val middle = (full.lefts.first() + full.lefts.last() + full.bookW) / 2f
+        assertEquals(middle, last.lefts.single() + last.bookW / 2f, 0.01f)
+        assertEquals(2, last.zones().size)
     }
 
     @Test

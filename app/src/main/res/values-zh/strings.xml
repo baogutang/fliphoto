@@ -222,6 +222,7 @@
     <string name="widget_next_month">下个月</string>
     <string name="widget_this_month">回到本月</string>
     <string name="widget_back_short">回到本月</string>
+    <string name="widget_no_photos_month">这个月还没有照片</string>
     <string name="widget_open_month">在书里打开%1$s</string>
     <string name="widget_next_shelf">换一组</string>
     <string name="widget_open_book">打开%1$s</string>

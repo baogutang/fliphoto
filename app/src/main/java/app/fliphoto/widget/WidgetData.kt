@@ -23,6 +23,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
+import kotlin.math.min
 
 /** How much of the library the app may read. */
 internal enum class MediaAccess { None, Partial, Full }
@@ -287,35 +288,119 @@ internal fun shelfPage(total: Int, slots: Int, page: Int): IntRange {
     return (p * slots) until minOf(total, p * slots + slots)
 }
 
-/** Shelves and books per shelf for a widget of [widthDp]×[heightDp]. */
-internal data class ShelfLayout(val rows: Int, val perRow: Int) {
-    val slots: Int get() = rows * perRow
-    /** A single book shown large (the 2×2 widget). */
-    val single: Boolean get() = slots == 1
+/** Covers stand this wide for their height (close to 3 : 4). */
+internal const val ShelfAspect = 0.75f
+
+/** Room between books, and at least as much at the ends (dp). */
+internal const val ShelfGap = 12f
+
+/** The most room between books when there is room to spare (dp). */
+internal const val ShelfGapMax = 14f
+
+/** The narrowest tap column of the next book peeking in (dp). */
+internal const val ShelfNextTap = 40f
+
+/** Share of the next book's width that peeks in at the right edge: about a third, a fifth beside a single book. */
+internal fun shelfPeek(slots: Int): Float = if (slots <= 1) 0.20f else 0.35f
+
+/**
+ * Height in dp of the books when [n] stand side by side in a [w]×[h] dp widget, with the next
+ * book peeking in at the right edge or not: 80 % of the widget's height (84 % for a single book),
+ * or less where the width needs it.
+ */
+internal fun shelfBookHeight(w: Float, h: Float, n: Int, withNext: Boolean): Float {
+    val k = n.coerceAtLeast(1)
+    val p = shelfPeek(k)
+    val fitW = when {
+        !withNext -> (w - (k + 1) * ShelfGap) / k
+        // A single book stands in the middle, with room for the next one beside it.
+        k == 1 -> (w - 2 * ShelfGap) / (1 + 2 * p)
+        else -> (w - (k + 1) * ShelfGap) / (k + p)
+    }
+    val target = h * (if (k == 1) 0.84f else 0.80f)
+    return min(target, fitW / ShelfAspect).coerceAtLeast(0f)
 }
 
 /**
- * Small widgets show one book filling them; otherwise a shelf (two from about 230 dp tall) of as
- * many books side by side, two to four, as fit while each stays at least 0.56 as wide as it is
- * tall (books stand about 80 % of a shelf's height).
+ * The most books (one to four) that stand side by side at least 55 % of the widget's height and
+ * 75 dp wide (room for a title on the cover).
  */
-internal fun shelfLayout(widthDp: Float, heightDp: Float): ShelfLayout {
-    if (widthDp < 180f || heightDp < 100f) return ShelfLayout(1, 1)
-    val rows = if (heightDp >= 230f) 2 else 1
-    val bookH = heightDp / rows * 0.80f
-    val usable = widthDp - 12f
-    val perRow = (4 downTo 2).firstOrNull { n -> (usable - (n - 1) * 3f) / n >= bookH * 0.56f } ?: 2
-    return ShelfLayout(rows, perRow)
+internal fun shelfCapacity(w: Float, h: Float, withNext: Boolean): Int =
+    (4 downTo 2).firstOrNull {
+        val bh = shelfBookHeight(w, h, it, withNext)
+        bh >= h * 0.55f && bh * ShelfAspect >= 75f
+    } ?: 1
+
+/**
+ * Books on a page of a [w]×[h] dp shelf of [total] books: all of them if they fit without the next
+ * one peeking in, else as many as fit beside it (the rest come on the next pages).
+ */
+internal fun shelfSlots(w: Float, h: Float, total: Int): Int {
+    val all = shelfCapacity(w, h, withNext = false)
+    return if (total <= all) all else shelfCapacity(w, h, withNext = true)
 }
 
-/** Books on each shelf of a page holding [n] books laid out as [layout] (a page shows at least one). */
-internal fun shelfRowCounts(layout: ShelfLayout, n: Int): List<Int> {
-    if (layout.single) return listOf(1)
-    val out = ArrayList<Int>()
-    var left = n.coerceAtLeast(1)
-    repeat(layout.rows) {
-        if (left > 0) out += minOf(layout.perRow, left)
-        left -= layout.perRow
+/**
+ * Where the books of one page stand in a [w]×[h] dp widget, in one row: [n] books of a page of
+ * [slots], all as large as a full page's (a short last page stands centred where the full page
+ * stands), the row centred, or, with [withNext], the next book cut off by the right edge.
+ */
+internal class ShelfRow(val w: Float, val h: Float, val n: Int, val slots: Int, val withNext: Boolean) {
+    val bookH: Float = shelfBookHeight(w, h, slots, withNext)
+    val bookW: Float = bookH * ShelfAspect
+    val top: Float = (h - bookH) / 2f
+    val bottom: Float get() = top + bookH
+    /** Room between two books. */
+    val gap: Float
+    /** Left edge of each book. */
+    val lefts: List<Float>
+    /** Left edge of the next book (cut off by the right edge), or null. */
+    val nextLeft: Float?
+
+    init {
+        val k = slots.coerceAtLeast(1)
+        val count = n.coerceIn(0, k)
+        // The room the full page's books take, and where they start.
+        val start: Float
+        val end: Float
+        if (!withNext) {
+            gap = min(ShelfGapMax, (w - k * bookW) / (k + 1)).coerceAtLeast(0f)
+            nextLeft = null
+            start = 0f
+            end = w
+        } else if (k == 1) {
+            gap = ShelfGap
+            nextLeft = w - shelfPeek(1) * bookW
+            start = 0f
+            end = w
+        } else {
+            val peekAt = w - shelfPeek(k) * bookW
+            gap = min(ShelfGapMax, (peekAt - k * bookW) / (k + 1)).coerceAtLeast(0f)
+            nextLeft = peekAt
+            end = peekAt - gap
+            start = end - (k * bookW + (k - 1) * gap)
+        }
+        val group = count * bookW + (count - 1).coerceAtLeast(0) * gap
+        val first = start + ((end - start) - group) / 2f
+        lefts = List(count) { first + it * (bookW + gap) }
     }
-    return out
+
+    /**
+     * Tap columns from left to right, in dp, the whole height: one per book, then the next
+     * book's; each border halfway between two books (the next book's column at least
+     * [ShelfNextTap] wide), so together they cover the whole width.
+     */
+    fun zones(): List<ClosedFloatingPointRange<Float>> {
+        val out = ArrayList<ClosedFloatingPointRange<Float>>()
+        val nextFrom = nextLeft?.let { min((lefts.lastOrNull()?.plus(bookW) ?: it) / 2f + it / 2f, w - ShelfNextTap) }
+        var from = 0f
+        for (i in lefts.indices) {
+            val right = lefts[i] + bookW
+            val to = lefts.getOrNull(i + 1)?.let { (right + it) / 2f } ?: nextFrom ?: w
+            out += from..to
+            from = to
+        }
+        if (nextFrom != null) out += from..w
+        return out
+    }
 }

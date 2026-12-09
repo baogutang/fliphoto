@@ -14,10 +14,11 @@ import java.time.ZoneId
 
 /**
  * The photo calendar (4×2, up to 4×4): one full page of warm paper, the month in a column on the
- * left (its number, name, a seasonal illustration) and the days on the right, a photo filling
- * every day that has one. The turned-up corner turns to the next month, the chevron at the
- * column's foot to the previous one, the month's number back to this month; the days open the
- * month in its year book.
+ * left (its number, name and, where there is room, the month's cover photo) and the days on the
+ * right, a photo filling every day that has one and only the date on the others. The turned-up
+ * corner turns to the next month, the arrow under the name to the previous one, the month's
+ * number or the "this month" link back to this month; the rest of the page opens the month in its
+ * year book.
  */
 class CalendarBookWidget : BookWidgetProvider() {
     override val actions: Set<String> = setOf(CalendarRenderer.ActionPrev, CalendarRenderer.ActionNext, CalendarRenderer.ActionToday)
@@ -50,6 +51,26 @@ internal fun dayCovers(photos: List<Photo>, year: Int, month: Int, zone: ZoneId,
     return out
 }
 
+/** A day's photo as a candidate for the month's cover: its day, size, whether it is a screenshot, and whether the user picked it (day cover or favourite). */
+internal class CoverChoice(val day: Int, val width: Int, val height: Int, val screenshot: Boolean, val picked: Boolean) {
+    /** Landscape or near square (at least 0.9 as wide as high); unknown sizes count as not. */
+    val wide: Boolean get() = width > 0 && height > 0 && width >= height * 0.9f
+}
+
+/**
+ * The day whose photo stands for the month in the calendar's column: screenshots last; then
+ * landscape and near-square photos before portrait ones (the column's photo is wide or square in
+ * most sizes); then photos the user picked (a chosen day cover or a favourite); then the earliest
+ * day. Null when there are none.
+ */
+internal fun monthCoverDay(choices: Collection<CoverChoice>): Int? =
+    choices.minWithOrNull(
+        compareBy<CoverChoice> { it.screenshot }
+            .thenBy { !it.wide }
+            .thenBy { !it.picked }
+            .thenBy { it.day },
+    )?.day
+
 internal object CalendarRenderer : WidgetRenderer {
     const val ActionPrev = "app.fliphoto.widget.CAL_PREV"
     const val ActionNext = "app.fliphoto.widget.CAL_NEXT"
@@ -64,6 +85,11 @@ internal object CalendarRenderer : WidgetRenderer {
         Deck(R.id.cal_flip_next, arrayOf(Slot(R.id.cal_n0_day, R.id.cal_n0_night), Slot(R.id.cal_n1_day, R.id.cal_n1_night)), leavingMoves = true),
         Deck(R.id.cal_flip_prev, arrayOf(Slot(R.id.cal_p0_day, R.id.cal_p0_night), Slot(R.id.cal_p1_day, R.id.cal_p1_night)), leavingMoves = false),
     )
+
+    private val TapToday = TapZone(R.id.cal_zone_today, R.id.cal_cols_today, R.id.cal_col_today, R.id.cal_rows_today, R.id.cal_click_today)
+    private val TapBack = TapZone(R.id.cal_zone_back, R.id.cal_cols_back, R.id.cal_col_back, R.id.cal_rows_back, R.id.cal_click_back)
+    private val TapPrev = TapZone(R.id.cal_zone_prev, R.id.cal_cols_prev, R.id.cal_col_prev, R.id.cal_rows_prev, R.id.cal_click_prev)
+    private val TapNext = TapZone(R.id.cal_zone_next, R.id.cal_cols_next, R.id.cal_col_next, R.id.cal_rows_next, R.id.cal_click_next)
 
     /** The page sent last to each widget (key: month, size, data). */
     private val lastPage = HashMap<Int, Pair<String, Page>>()
@@ -116,12 +142,21 @@ internal object CalendarRenderer : WidgetRenderer {
             lastPage[id] = pageKey to fresh
 
             val monthName = formats.monthYear(target.year, target.monthValue)
+            // Tap areas over the parts of the page that turn it; the rest opens the month.
+            val spots = CalendarArt.spots(kit, g, model)
+            val away = target != now
+            views.placeTap(TapPrev, spots.prev, plan.w, plan.h)
+            views.placeTap(TapNext, spots.next, plan.w, plan.h)
+            views.placeTap(TapToday, spots.today.takeIf { away }, plan.w, plan.h)
+            views.placeTap(TapBack, spots.back.takeIf { away }, plan.w, plan.h)
             views.setOnClickPendingIntent(R.id.cal_click_prev, selfIntent(context, CalendarBookWidget::class.java, ActionPrev, id, 1))
             views.setOnClickPendingIntent(R.id.cal_click_next, selfIntent(context, CalendarBookWidget::class.java, ActionNext, id, 2))
             views.setOnClickPendingIntent(R.id.cal_click_today, selfIntent(context, CalendarBookWidget::class.java, ActionToday, id, 3))
+            views.setOnClickPendingIntent(R.id.cal_click_back, selfIntent(context, CalendarBookWidget::class.java, ActionToday, id, 5))
             views.setContentDescription(R.id.cal_click_prev, context.getString(R.string.widget_prev_month))
             views.setContentDescription(R.id.cal_click_next, context.getString(R.string.widget_next_month))
             views.setContentDescription(R.id.cal_click_today, context.getString(R.string.widget_this_month))
+            views.setContentDescription(R.id.cal_click_back, context.getString(R.string.widget_this_month))
             val body = if (key.access == MediaAccess.None || facts == null || facts.years.none { it.first == target.year }) {
                 openAppIntent(context, id * 16 + 4)
             } else {
@@ -146,16 +181,18 @@ internal object CalendarRenderer : WidgetRenderer {
         zone: ZoneId,
     ): CalendarModel {
         val noAccess = key.access == MediaAccess.None
-        val photos: Map<Int, Bitmap?> = if (noAccess) emptyMap() else {
+        val covers: Map<Int, Photo> = if (noAccess) emptyMap() else {
             val all = WidgetLibrary.month(context, ym, key)
-            val covers = dayCovers(all, ym.year, ym.monthValue, zone) { d -> settings.dayCover(ym.year, ym.monthValue, d) }
+            dayCovers(all, ym.year, ym.monthValue, zone) { d -> settings.dayCover(ym.year, ym.monthValue, d) }
+        }
+        val photos: Map<Int, Bitmap?> = if (covers.isEmpty()) emptyMap() else {
             val rows = CalendarGrid(ym.year, ym.monthValue).rows
             val w = kotlin.math.ceil(g.colW).toInt()
             val h = kotlin.math.ceil(g.rowH(rows)).toInt()
             val pics = WidgetLibrary.photos(context, covers.values.associate { it.id to PhotoRequest(it, w, h) })
             covers.mapValues { (_, p) -> pics[p.id] }
         }
-        return CalendarModel(
+        val model = CalendarModel(
             year = ym.year,
             month = ym.monthValue,
             today = today,
@@ -169,6 +206,15 @@ internal object CalendarRenderer : WidgetRenderer {
             guidance = if (noAccess) context.getString(R.string.widget_memories_permission) else null,
             backLabel = if (ym != YearMonth.from(today)) context.getString(R.string.widget_back_short) else null,
             daysLabel = context.resources.getQuantityString(R.plurals.widget_photo_days, photos.size),
+            emptyLabel = context.getString(R.string.widget_no_photos_month),
         )
+        // The month's cover photo, if the column has room for one.
+        val spot = CalendarArt.spots(WidgetKit.get(context), g, model, withCover = true).cover ?: return model
+        val day = monthCoverDay(covers.map { (d, p) ->
+            CoverChoice(d, p.width, p.height, p.isScreenshot, settings.dayCover(ym.year, ym.monthValue, d) == p.id || p.id in settings.favorites)
+        }) ?: return model
+        val photo = covers[day] ?: return model
+        val bmp = WidgetLibrary.photo(context, photo, kotlin.math.ceil(spot.width()).toInt(), kotlin.math.ceil(spot.height()).toInt())
+        return model.withCover(bmp)
     }
 }

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bookshelf widget: the shelf in a flipper, one tap area per book, the strip where the next book peeks in. -->
+<!-- Bookshelf widget: the shelf (light + dark) in a flipper, a tap area per book, the next book's. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_frame_photo"
+    android:background="@drawable/widget_frame_paper"
     android:clipToOutline="true"
     android:forceDarkAllowed="false">
 
@@ -13,35 +13,90 @@
         android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
         android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start">
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sh_0"
+            <ImageView android:id="@+id/sh_0_day" style="@style/WidgetDay"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
+            <ImageView android:id="@+id/sh_0_night" style="@style/WidgetNight"
                 android:layout_width="match_parent" android:layout_height="match_parent"
                 android:importantForAccessibility="no" android:scaleType="fitXY" />
         </FrameLayout>
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sh_1"
+            <ImageView android:id="@+id/sh_1_day" style="@style/WidgetDay"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
+            <ImageView android:id="@+id/sh_1_night" style="@style/WidgetNight"
                 android:layout_width="match_parent" android:layout_height="match_parent"
                 android:importantForAccessibility="no" android:scaleType="fitXY" />
         </FrameLayout>
     </ViewFlipper>
 
-    <!-- One tap area per book (up to two shelves of four, the unused ones hidden so the rest share
-         the width as the books do), then the strip at the right end where the next book peeks in. -->
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
-        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical">
-            <LinearLayout android:id="@+id/sh_row_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
-                <FrameLayout android:id="@+id/sh_click_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
-                <FrameLayout android:id="@+id/sh_click_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
-                <FrameLayout android:id="@+id/sh_click_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
-                <FrameLayout android:id="@+id/sh_click_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
-            </LinearLayout>
-            <LinearLayout android:id="@+id/sh_row_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">
-                <FrameLayout android:id="@+id/sh_click_4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
-                <FrameLayout android:id="@+id/sh_click_5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
-                <FrameLayout android:id="@+id/sh_click_6" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
-                <FrameLayout android:id="@+id/sh_click_7" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+    <!-- Tap areas, placed by the code over the books as drawn: a column per book (up to four),
+         then the next book peeking in at the right edge. The code places each as shares of the
+         widget's size through the weight sums of the nested layouts around it (placeTap). -->
+    <LinearLayout android:id="@+id/sh_zone_0" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
-        <FrameLayout android:id="@+id/sh_click_next" android:layout_width="@dimen/widget_shelf_next" android:layout_height="match_parent" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_1" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_2" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_3" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_next" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_next" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_next" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 
 </FrameLayout>

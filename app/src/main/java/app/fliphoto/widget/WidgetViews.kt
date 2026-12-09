@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
 import android.util.Log
 import android.view.View
@@ -106,6 +107,43 @@ internal object Flips {
         views.setDisplayedChild(deck.flipper, order.old)
         views.setPage(deck.children[order.new], new)
         views.setDisplayedChild(deck.flipper, order.new)
+    }
+}
+
+// ------------------------------------------------------------------------------------------ taps
+
+/**
+ * A tap area that can be put anywhere over the widget as shares of its size (see [placeTap]):
+ * four nested linear layouts and the tappable view in the innermost one.
+ */
+internal class TapZone(val outer: Int, val cols: Int, val column: Int, val rows: Int, val click: Int)
+
+/**
+ * Puts [zone] over [rect], given in px of a [w]×[h] picture that fills the widget. The area is set
+ * as shares of the widget's size, so it lands on the picture whatever size the launcher gives the
+ * view: each layout gives its one child a share of its length through its weight sum. [TapZone.outer]
+ * keeps the part left of the rect's right edge, [TapZone.cols] (gravity right) the part of that from
+ * the rect's left edge; [TapZone.column] the part above the rect's bottom, [TapZone.rows] (gravity
+ * bottom) the part of that from the rect's top. Null hides the area.
+ */
+internal fun RemoteViews.placeTap(zone: TapZone, rect: RectF?, w: Int, h: Int) {
+    if (rect == null || w <= 0 || h <= 0 || rect.width() <= 0f || rect.height() <= 0f) {
+        setViewVisibility(zone.outer, View.GONE)
+        return
+    }
+    val l = (rect.left / w).coerceIn(0f, 1f)
+    val r = (rect.right / w).coerceIn(l + 0.001f, 1f)
+    val t = (rect.top / h).coerceIn(0f, 1f)
+    val b = (rect.bottom / h).coerceIn(t + 0.001f, 1f)
+    setFloat(zone.outer, "setWeightSum", 1f / r)
+    setFloat(zone.cols, "setWeightSum", r / (r - l))
+    setFloat(zone.column, "setWeightSum", 1f / b)
+    setFloat(zone.rows, "setWeightSum", b / (b - t))
+    // A new weight sum alone does not lay the views out again (an update reuses the views on
+    // screen): hiding and showing each one does.
+    for (v in intArrayOf(zone.outer, zone.cols, zone.column, zone.rows)) {
+        setViewVisibility(v, View.GONE)
+        setViewVisibility(v, View.VISIBLE)
     }
 }
 

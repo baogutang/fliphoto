@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Width of the strip at the right end of the bookshelf widget where the next book peeks in (ShelfNextDp). -->
-    <dimen name="widget_shelf_next">28dp</dimen>
-</resources>

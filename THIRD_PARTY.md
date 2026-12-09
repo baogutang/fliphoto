@@ -9,7 +9,7 @@ iOS / iPadOS 随包分发同一份 Playfair Display 字体（`PlayfairDisplay.tt
 - **Apache 2.0**（全部 Gradle 依赖、Gradle Wrapper）：可以并入 GPL-3.0 的作品（Apache 2.0 与 GPLv3 兼容，与 GPLv2 不兼容）。
 - **CC0 1.0**（Kenney 音效）：放弃版权，没有限制。
 - **SIL OFL 1.1**（四个字体）：字体以独立文件原样打包、不与程序代码合并，属于和 GPL 程序一起分发的聚合，这是常见做法。需要遵守的只有 OFL 本身：保留版权和许可声明，不单独出售字体，修改后的字体不能再叫保留的字体名。
-- **本项目生成的素材**（`sfx_trash_whoosh.wav`、`bgm_atelier_warm.wav`、`tex_paper.png`、`tex_cloth.png`、小组件的月份插画、搁板纹理、示例照片和预览图、图标）：没有用到第三方素材，随本项目按 GPL-3.0 分发。
+- **本项目生成的素材**（`sfx_trash_whoosh.wav`、`bgm_atelier_warm.wav`、`tex_paper.png`、`tex_cloth.png`、示例照片和预览图、图标）：没有用到第三方素材，随本项目按 GPL-3.0 分发。
 
 ## 字体（`app/src/main/res/font/`）
 
@@ -41,15 +41,13 @@ Kenney 素材地址：https://kenney.nl/assets/rpg-audio
 | 文件 | 说明 |
 |---|---|
 | `tex_paper.png` `tex_cloth.png` | 512×512 灰度纸纹、书布纹（叠加混合用，平均 50% 灰）。2026-12-08 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成：只给了文字要求（无参考图），出图后由 Codex 拉平光照、融合四边以便平铺，得到 1024×1024 的原图，再缩成 512×512。核对结果：仓库里的两个文件与出图工作目录里的 `tex_paper_final.png`、`tex_cloth_final.png` 逐字节相同；把 1024 原图缩到 512 后与成品逐像素比较，中心区域相关系数 0.99 以上（纸纹四边因融合处理略有不同）；两次出图的运行记录里都是内置出图工具生成的文件被复制成原图。出图要求和过程文件不在仓库里 |
-| `widget_month_01.webp` … `widget_month_12.webp` | 照片月历小组件左下角的 12 张时令花草插画（一月松枝南天竹、二月梅、三月桃花、四月樱、五月铃兰芍药、六月绣球、七月荷、八月向日葵、九月葡萄、十月枫叶柿子、十一月银杏橡果、十二月山茶），透明底，448×448 有损 WebP（带透明通道）。2026-12-09 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成：只给了文字要求（无参考图；水粉 / 水彩植物画风格，无文字、无边框、无签名），出图工具生成的文件被缩放、补透明边，得到 1024×1024 的透明 PNG 原图，再由本项目缩成 448×448 转 WebP。运行记录里每张原图都来自内置出图工具的 `generated_images` 目录。出图要求和过程文件不在仓库里 |
-| `widget_plank_top.webp` `widget_plank_front.webp` | 书架小组件木搁板的顶面和前沿纹理，1024×96 WebP，左右可平铺。2026-12-09 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成两张 1536×1024 的橡木纹原图（只给了文字要求，无参考图；运行记录里两张原图都是内置出图工具生成的文件被原样复制），再由本项目各截一条横带、首尾交叉淡化成可平铺的条，缩成 1024×96 转 WebP。出图要求和过程文件不在仓库里 |
 
 ## 小组件预览图与示例照片
 
 | 文件 | 说明 |
 |---|---|
 | `app/src/debug/assets/widget_samples/photo_01.jpg` … `photo_14.jpg` | 14 张示例照片（海边金毛犬、咖啡馆的猫、雪山湖与樱花、海边白房子、运河夜景、草莓蛋糕、雪山木屋、红叶石径、城市夜景摩天轮、海浪沙滩、笑着抱狗的年轻女子、拉面、油菜花田与小火车、雪地哈士奇），横图 1536×1024、竖图 1024×1536 的 JPEG，**只在 debug 包里**，供小组件实验页和导出预览图用，不进正式包。2026-12-09 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成：只给了文字要求（无参考图；要求原创、写实、无文字、无商标和品牌、无著名地标、无可辨认的真人，人物只能是虚构的普通人且最多两张），出图工具生成的文件被复制成原图，再由本项目重新压缩成 JPEG。运行记录里每张原图都来自内置出图工具的 `generated_images` 目录。出图要求和过程文件不在仓库里 |
-| `app/src/main/res/drawable-nodpi/widget_preview_*.webp`（以及 `drawable-night-nodpi`、`drawable-zh-nodpi`、`drawable-zh-night-nodpi` 下的同名文件） | 小组件选择器里的预览图（宽的 1020×510，方的 510×510）。由小组件自己的绘制代码画出（debug 包实验页 `-e screen widgets -e export 1` 导出），照片部分只用上面的示例照片，插画和纹理是上表的贴图，书名、日期等文字来自本项目的字符串和 Playfair Display 字体；月历有英文 / 简体 × 浅色 / 深色四张，两个“那年今日”有英文 / 简体两张（照片铺满，深浅色相同），书架一张（只有年份），转成 WebP |
+| `app/src/main/res/drawable-nodpi/widget_preview_*.webp`（以及 `drawable-night-nodpi`、`drawable-zh-nodpi`、`drawable-zh-night-nodpi` 下的同名文件） | 小组件选择器里的预览图（宽的 1020×510，方的 510×510）。由小组件自己的绘制代码画出（debug 包实验页 `-e screen widgets -e export 1` 导出），照片部分只用上面的示例照片，纸纹是上表的贴图，书名、日期、照片张数等文字来自本项目的字符串和 Playfair Display 字体；月历和书架各有英文 / 简体 × 浅色 / 深色四张，两个“那年今日”有英文 / 简体两张（照片铺满，深浅色相同），转成 WebP |
 
 以上素材没有用到第三方图片，随本项目按 GPL-3.0 分发。
 

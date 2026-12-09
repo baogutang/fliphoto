@@ -55,21 +55,63 @@
         </FrameLayout>
     </ViewFlipper>
 
-    <!-- Tap areas: the month column (top: back to this month; foot: a month back), the days (open
-         the month in its book), and the turned-up corner at the top right (a month forward). -->
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
-        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="25" android:orientation="vertical">
-            <FrameLayout android:id="@+id/cal_click_today" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="58" />
-            <FrameLayout android:id="@+id/cal_click_prev" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="42" />
+    <!-- Tap areas. The days and the rest of the page open the month in its book; over it, the
+         parts of the page that turn it: the arrow (a month back), the turned-up corner (a month
+         forward), the month's number and name and the "this month" link (back to this month, only
+         on another month). The code places each as shares of the widget's size through the weight
+         sums of the nested layouts around it (placeTap). -->
+    <FrameLayout android:id="@+id/cal_click_body" android:layout_width="match_parent" android:layout_height="match_parent" />
+    <LinearLayout android:id="@+id/cal_zone_today" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/cal_cols_today" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/cal_col_today" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/cal_rows_today" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/cal_click_today" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
-        <FrameLayout android:id="@+id/cal_click_body" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="75" />
     </LinearLayout>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="30" android:orientation="horizontal">
-            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="84" />
-            <FrameLayout android:id="@+id/cal_click_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="16" />
+    <LinearLayout android:id="@+id/cal_zone_back" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/cal_cols_back" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/cal_col_back" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/cal_rows_back" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/cal_click_back" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
-        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="70" />
+    </LinearLayout>
+    <LinearLayout android:id="@+id/cal_zone_prev" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/cal_cols_prev" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/cal_col_prev" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/cal_rows_prev" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/cal_click_prev" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/cal_zone_next" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/cal_cols_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/cal_col_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/cal_rows_next" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/cal_click_next" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 
 </FrameLayout>
