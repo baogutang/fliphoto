@@ -136,6 +136,7 @@ public struct CleanupStatsScreen: View {
         let calendar = PhotoCalendar.current
         let byMonth = Dictionary(grouping: photos) { CleaningMonth($0.date, calendar: calendar) }
         let history = store.cleaningHistory
+        let hasLegacyTotal = history.isEmpty && store.totalBytesCleaned > 0
         let recorded = history.keys.compactMap(CleaningMonth.init(key:))
         let years = Set(byMonth.keys.map(\.year) + recorded.map(\.year)).sorted(by: >)
         CleanupPaperPage(title: Text("清理记录", bundle: .module), backIdentifier: "stats.back", onBack: onBack) { availableWidth in
@@ -147,11 +148,16 @@ public struct CleanupStatsScreen: View {
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                     .accessibilityIdentifier("stats.bytes")
-                Text("已清理 \(store.totalItemsCleaned) 项", bundle: .module)
-                    .stageScaledText(StageType.title(size: 20), color: Stage.paper.ink, maximumScale: 2)
-                    .accessibilityIdentifier("stats.count")
+                if hasLegacyTotal {
+                    Text("更早的清理没有留下逐月记录。", bundle: .module)
+                        .stageScaledText(StageType.body(size: 15), color: Stage.paper.inkSoft, maximumScale: 2)
+                } else {
+                    Text("已清理 \(store.totalItemsCleaned) 项", bundle: .module)
+                        .stageScaledText(StageType.title(size: 20), color: Stage.paper.ink, maximumScale: 2)
+                        .accessibilityIdentifier("stats.count")
+                }
             }
-            if history.isEmpty {
+            if history.isEmpty && !hasLegacyTotal {
                 VStack(alignment: .leading, spacing: 8) {
                     StagePill(Text("开始清理相册", bundle: .module), action: onStart)
                         .accessibilityIdentifier("stats.start")

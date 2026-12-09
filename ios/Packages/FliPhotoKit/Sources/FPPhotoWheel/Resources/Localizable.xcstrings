@@ -1,6 +1,13 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "切换详情控件": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Show or hide detail controls" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "切换详情控件" } }
+      }
+    },
     "待删": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Pending deletion" } },

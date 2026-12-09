@@ -22,6 +22,7 @@ final class WheelCardArtwork {
     private var metadata: Metadata?
     private var renderTask: Task<Void, Never>?
     private var thumbnail: ThumbnailTicket?
+    private var thumbnailBucket: Int?
     private var version = 0
     private var imageVersion = 0
 
@@ -67,7 +68,8 @@ final class WheelCardArtwork {
         if label.superlayer !== labelParent { labelParent.addSublayer(label) }
     }
 
-    func prepare(unit: CGFloat, scale: CGFloat, labelSize: CGSize, metadata: Metadata, thumbnails: ThumbnailLoader) {
+    func prepare(unit: CGFloat, scale: CGFloat, focusedScale: CGFloat, labelSize: CGSize, metadata: Metadata,
+                 thumbnails: ThumbnailLoader) {
         guard let photo, unit > 0, scale > 0 else { return }
         let size = PhotoWheelLogic.cardSize(aspect: photo.aspectRatio, unit: unit)
         let resized = size != cardSize || self.scale != scale
@@ -90,11 +92,13 @@ final class WheelCardArtwork {
             label.contentsScale = scale
             CATransaction.commit()
         }
-        if resized || thumbnail == nil {
+        let pixels = CGSize(width: size.width * scale * focusedScale, height: size.height * scale * focusedScale)
+        let bucket = ThumbnailSize.bucket(for: pixels)
+        if bucket != thumbnailBucket || thumbnail == nil {
             thumbnail?.cancel()
+            thumbnailBucket = bucket
             imageVersion += 1
             let imageVersion = imageVersion
-            let pixels = CGSize(width: size.width * scale * 1.08, height: size.height * scale * 1.08)
             thumbnail = thumbnails.request(photo.id, pixelSize: pixels, mode: .fit) { [weak self] image, _ in
                 guard let self, self.imageVersion == imageVersion else { return }
                 self.image = image

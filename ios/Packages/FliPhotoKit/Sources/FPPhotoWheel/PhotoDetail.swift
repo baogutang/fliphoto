@@ -37,6 +37,7 @@ public struct DetailTopInfo: View {
                 Text(verbatim: StageFormat.monthDot(month: date.month, day: date.day))
                     .stageScaledText(StageType.numeral(size: 34), maximumScale: 1.25)
                     .foregroundStyle(Stage.night.ink)
+                    .shadow(color: .black.opacity(0.65), radius: 2, y: 1)
                     .accessibilityLabel(Text(photo.date, format: .dateTime.year().month().day()))
                 if let originalProgress {
                     ProgressView(value: originalProgress)
@@ -45,7 +46,7 @@ public struct DetailTopInfo: View {
                         .frame(maxWidth: 90)
                 }
             }
-            StageIconButton(systemImage: "info.circle", label: Text("拍摄参数", bundle: .module), size: 34, action: onInfo)
+            StageIconButton(systemImage: "info.circle", label: Text("拍摄参数", bundle: .module), size: 34, fill: .clear, action: onInfo)
                 .accessibilityIdentifier("detail.info")
                 .accessibilityValue(byteSize.map(StageFormat.bytes) ?? "")
             if let byteSize {
@@ -53,6 +54,7 @@ public struct DetailTopInfo: View {
                     Text(verbatim: StageFormat.bytes(byteSize))
                         .stageScaledText(StageType.body(size: 12), maximumScale: 1.3)
                         .foregroundStyle(Stage.night.inkSoft)
+                        .shadow(color: .black.opacity(0.65), radius: 2, y: 1)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .frame(minHeight: stageMinimumHitTarget)
@@ -62,7 +64,7 @@ public struct DetailTopInfo: View {
             }
             StageIconButton(systemImage: isCover ? "bookmark.fill" : "bookmark",
                             label: isCover ? Text("取消封面", bundle: .module) : Text("设为封面", bundle: .module),
-                            size: 34, tint: isCover ? Stage.favorite : nil, action: onToggleCover)
+                            size: 34, tint: isCover ? Stage.favorite : nil, fill: .clear, action: onToggleCover)
                 .accessibilityIdentifier("detail.cover")
         }
     }
@@ -93,9 +95,9 @@ public struct DetailActionBar: View {
         HStack(spacing: 6) {
             StageIconButton(systemImage: isFavorite ? "heart.fill" : "heart",
                             label: isFavorite ? Text("取消收藏", bundle: .module) : Text("收藏", bundle: .module),
-                            tint: isFavorite ? Stage.favorite : nil, action: onFavorite)
+                            tint: isFavorite ? Stage.favorite : nil, fill: .clear, action: onFavorite)
                 .accessibilityIdentifier("detail.favorite")
-            StageIconButton(systemImage: "square.and.arrow.up", label: Text("分享", bundle: .module), action: onShare)
+            StageIconButton(systemImage: "square.and.arrow.up", label: Text("分享", bundle: .module), fill: .clear, action: onShare)
                 .accessibilityIdentifier("detail.share")
             ViewThatFits(in: .horizontal) {
                 StagePill(Text("留着", bundle: .module), fill: Stage.keep, action: onKeep).fixedSize()
@@ -151,6 +153,16 @@ public struct DetailInfoCard: View {
     }
 }
 
+/// Lets a route's edge gesture use the same back action as its media screen.
+@MainActor
+public final class PhotoDetailNavigation {
+    var back: (() -> Bool)?
+
+    public init() {}
+
+    public func goBack() -> Bool { back?() ?? false }
+}
+
 public struct PhotoDetailScreen: View {
     let photo: Photo
     let store: AtelierStore
@@ -161,13 +173,14 @@ public struct PhotoDetailScreen: View {
     let onDismiss: () -> Void
     let onKeep: () -> Void
     let onDelete: () -> Void
+    let navigation: PhotoDetailNavigation?
 
     @Environment(\.stageOrientation) private var orientation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(photo: Photo, store: AtelierStore, media: MediaServices, sensory: Sensory, isMarkedForDelete: Bool,
                 onDismiss: @escaping () -> Void, onKeep: @escaping () -> Void, onDelete: @escaping () -> Void,
-                commitsDeletion: Bool = false) {
+                commitsDeletion: Bool = false, navigation: PhotoDetailNavigation? = nil) {
         self.photo = photo
         self.store = store
         self.media = media
@@ -177,6 +190,7 @@ public struct PhotoDetailScreen: View {
         self.onDismiss = onDismiss
         self.onKeep = onKeep
         self.onDelete = onDelete
+        self.navigation = navigation
     }
 
     public var body: some View {
@@ -199,6 +213,10 @@ private struct DetailRepresentable: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ controller: PhotoDetailController, context: Context) {
+        screen.navigation?.back = { [weak controller] in
+            guard let controller, controller.viewIfLoaded?.window != nil else { return false }
+            return controller.accessibilityPerformEscape()
+        }
         controller.chromeState.marked = screen.isMarkedForDelete
         controller.onClose = { [weak controller] fromDrag in
             if fromDrag { controller?.mediaView.flingOut(completion: screen.onDismiss) }
@@ -256,6 +274,8 @@ final class PhotoDetailController: UIViewController {
     private let black = UIView()
     private var layout = StageLayout(size: .zero)
     private var orientation: StageOrientation = .portrait
+    private var chromeVisible = true
+    private var chromeDragProgress: CGFloat = 0
     private var elapsed: Double = 0
     private var rotation = SpringValue(0, spring: .rotation)
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.rotate(delta: frame.delta) ?? false }
@@ -304,21 +324,24 @@ final class PhotoDetailController: UIViewController {
         chrome.view.accessibilityViewIsModal = false
         upright.media = mediaView
         upright.chromeContains = { [weak self] point in
-            guard let self else { return false }
-            let size = self.upright.bounds.size
+            guard let self, self.chromeVisible else { return false }
+            let layout = DetailLayout.Chrome(safe: self.chrome.view.frame, isVideo: self.photo.isVideo)
             let half = stageMinimumHitTarget / 2 + 4
-            let top = DetailLayout.topChromeCenter(height: size.height, hitTarget: stageMinimumHitTarget)
-            let bottom = DetailLayout.bottomChromeCenter(height: size.height, hitTarget: stageMinimumHitTarget)
-            return abs(point.y - top) <= half || abs(point.y - bottom) <= half
-                || (self.chromeState.infoVisible && abs(point.y - size.height * 0.60) <= size.height * 0.19)
+            let actionRow = CGRect(x: layout.safe.midX - layout.actionWidth / 2, y: layout.bottom - half,
+                                   width: layout.actionWidth, height: 2 * half)
+            return (abs(point.y - layout.top) <= half && self.chrome.view.frame.contains(point))
+                || actionRow.contains(point)
+                || (self.chromeState.infoVisible && layout.infoCard.contains(point))
         }
+        mediaView.onTap = { [weak self] in self?.tapMedia() }
         mediaView.onDismiss = { [weak self] _ in self?.close(fromDrag: true) }
         mediaView.onSwipe = { [weak self] up in self?.showInfo(up) }
         mediaView.onOriginalProgress = { [weak self] progress in self?.chromeState.originalProgress = progress }
         mediaView.onDismissProgress = { [weak self] progress in
-            guard let self else { return }
+            guard let self, self.chromeDragProgress != CGFloat(progress) else { return }
             self.black.alpha = 1 - progress
-            self.chrome.view.alpha = 1 - progress
+            self.chromeDragProgress = CGFloat(progress)
+            self.applyChromeOpacity()
             self.onDragProgress?(progress)
         }
         mediaView.allowsCloudVideo = { [weak store] in store?.iCloudOriginalsEnabled == true }
@@ -367,12 +390,15 @@ final class PhotoDetailController: UIViewController {
     }
 
     private func layoutContent() {
-        let safe = layout.protectingWindowInsets(in: view).safeRect
-        let size = DetailLayout.contentSize(window: safe.size, orientation: orientation)
-        upright.bounds = CGRect(origin: .zero, size: size)
-        upright.center = safe.center
+        guard !view.bounds.isEmpty else { return }
+        let full = StageLayout(size: view.bounds.size, safeArea: layout.safeArea)
+        let content = full.protectingWindowInsets(in: view).rotated(for: orientation)
+        upright.bounds = content.bounds
+        upright.center = view.bounds.center
         mediaView.frame = upright.bounds
-        chrome.view.frame = upright.bounds
+        mediaView.chromeSafeRect = content.safeRect
+        mediaView.chromeOrientation = orientation
+        chrome.view.frame = content.safeRect
         mediaView.layoutIfNeeded()
         applyRotation()
     }
@@ -391,11 +417,11 @@ final class PhotoDetailController: UIViewController {
     }
 
     func targetPose() -> WheelItemPose {
-        let safe = layout.protectingWindowInsets(in: view).safeRect
-        let size = DetailLayout.contentSize(window: safe.size, orientation: orientation)
+        let window = view.bounds.size
+        let size = DetailLayout.contentSize(window: window, orientation: orientation)
         let frame = DetailLayout.mediaFrame(in: size, aspectRatio: photo.aspectRatio)
-        return DetailLayout.screenPose(of: frame, window: safe.size, orientation: orientation)
-            .offsetBy(dx: safe.minX, dy: safe.minY)
+        return DetailLayout.screenPose(of: frame, window: window, orientation: orientation)
+            .offsetBy(dx: view.bounds.minX, dy: view.bounds.minY)
     }
 
     func displayedPose() -> WheelItemPose {
@@ -407,7 +433,8 @@ final class PhotoDetailController: UIViewController {
     func revealChrome() {
         black.alpha = 1
         chrome.view.alpha = 0
-        UIView.animate(withDuration: Motion.transitionMin) { self.chrome.view.alpha = 1 }
+        mediaView.setChromeOpacity(0)
+        UIView.animate(withDuration: Motion.transitionMin) { self.applyChromeOpacity() }
     }
 
     func cancelShare() {
@@ -418,13 +445,40 @@ final class PhotoDetailController: UIViewController {
     }
 
     private func close(fromDrag: Bool) {
-        if chromeState.infoVisible {
-            showInfo(false)
-            mediaView.reset(animated: true)
-        } else { onClose(fromDrag) }
+        let hadInfo = chromeState.infoVisible
+        if hadInfo { showInfo(false) }
+        if mediaView.resetZoomForBack() { return }
+        if hadInfo { mediaView.reset(animated: true) }
+        else { onClose(fromDrag) }
+    }
+
+    private func tapMedia() {
+        if chromeState.infoVisible { showInfo(false) }
+        else { setChromeVisible(!chromeVisible) }
+    }
+
+    private func setChromeVisible(_ visible: Bool) {
+        guard visible != chromeVisible else { return }
+        chromeVisible = visible
+        chrome.view.accessibilityElementsHidden = !visible
+        mediaView.chromeInteractive = visible
+        if reduceMotion { applyChromeOpacity() }
+        else {
+            UIView.animate(withDuration: visible ? 0.18 : 0.16,
+                           delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                self.applyChromeOpacity()
+            }
+        }
+    }
+
+    private func applyChromeOpacity() {
+        let opacity = chromeVisible ? 1 - chromeDragProgress : 0
+        chrome.view.alpha = opacity
+        mediaView.setChromeOpacity(opacity)
     }
 
     private func showInfo(_ show: Bool) {
+        if show { setChromeVisible(true) }
         chromeState.infoVisible = show
         mediaView.dismissEnabled = !show
     }
@@ -527,13 +581,12 @@ private struct DetailChrome: View {
         GeometryReader { proxy in
             let size = proxy.size
             let current = media.library.photo(id: photo.id) ?? photo
-            let layout = StageLayout(size: size)
-            let margin = max(8, layout.u(0.025))
+            let layout = DetailLayout.Chrome(safe: CGRect(origin: .zero, size: size), isVideo: photo.isVideo)
             let center = size.width / 2
             ZStack {
                 HStack(spacing: 4) {
                     StageIconButton(systemImage: "chevron.backward", label: Text("返回", bundle: .module),
-                                    size: 34, action: onClose)
+                                    size: 34, fill: .clear, action: onClose)
                         .accessibilityIdentifier("detail.back")
                     Spacer(minLength: 0)
                     DetailTopInfo(photo: current, byteSize: media.sizes.size(of: photo.id), isCover: isCover,
@@ -541,8 +594,8 @@ private struct DetailChrome: View {
                                   onInfo: onInfo)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, margin)
-                .position(x: center, y: DetailLayout.topChromeCenter(height: size.height, hitTarget: stageMinimumHitTarget))
+                .padding(.horizontal, layout.margin)
+                .position(x: center, y: layout.top)
 
                 if state.infoVisible {
                     ScrollView {
@@ -550,17 +603,19 @@ private struct DetailChrome: View {
                         else { ProgressView().tint(.white).accessibilityLabel(Text("正在读取", bundle: .module)) }
                     }
                     .padding(14)
-                    .frame(width: max(0, min(size.width - 2 * margin, max(240, layout.unit))), height: max(0, size.height * 0.38))
+                    .frame(width: layout.infoCard.width, height: layout.infoCard.height)
                     .background(Stage.night.chromeFill.color, in: RoundedRectangle(cornerRadius: 18))
-                    .position(x: center, y: size.height * 0.60)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onInfo)
+                    .position(x: center, y: layout.infoCard.midY)
                 }
 
                 DetailActionBar(isFavorite: current.isFavorite, isMarkedForDelete: state.marked,
                                 onFavorite: onFavorite, onShare: onShare, onKeep: onKeep, onDelete: onDelete,
                                 commitsDeletion: commitsDeletion)
                     .disabled(commitsDeletion && media.deleter.isCommitting)
-                    .frame(maxWidth: max(0, min(size.width - 2 * margin, max(280, layout.unit))))
-                    .position(x: center, y: DetailLayout.bottomChromeCenter(height: size.height, hitTarget: stageMinimumHitTarget))
+                    .frame(maxWidth: layout.actionWidth)
+                    .position(x: center, y: layout.bottom)
 
                 if state.sharing {
                     ProgressView()

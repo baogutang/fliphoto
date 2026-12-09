@@ -50,15 +50,18 @@ public final class FullImageLoader {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Result, any Error>) in
                 pending.attach(cont)
-                let token = source.requestImage(request, progress: progress) { result in
-                    guard result.isFinal else { return }
-                    if let image = result.image {
-                        pending.finish(.success(Result(image: image, isFullQuality: !result.isInCloud && !result.isDegraded)))
-                    } else {
-                        pending.finish(.failure(result.error ?? MediaError.unavailable))
+                DispatchQueue.global(qos: .userInitiated).async { [source] in
+                    guard !pending.isCancelled else { return }
+                    let token = source.requestImage(request, progress: progress) { result in
+                        guard result.isFinal else { return }
+                        if let image = result.image {
+                            pending.finish(.success(Result(image: image, isFullQuality: !result.isInCloud && !result.isDegraded)))
+                        } else {
+                            pending.finish(.failure(result.error ?? MediaError.unavailable))
+                        }
                     }
+                    pending.setToken(token)
                 }
-                pending.setToken(token)
             }
         } onCancel: {
             pending.cancel()
@@ -72,6 +75,12 @@ final class PendingResult: @unchecked Sendable {
     private var cont: CheckedContinuation<FullImageLoader.Result, any Error>?
     private var token: MediaRequestToken?
     private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
 
     func attach(_ c: CheckedContinuation<FullImageLoader.Result, any Error>) {
         lock.lock()

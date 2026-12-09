@@ -234,7 +234,7 @@ final class AppModel {
         restoredPendingNotice?.cancel()
         restoredPendingCount += count
         restoredPendingNotice = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(4))
             if !Task.isCancelled { self?.restoredPendingCount = 0 }
         }
     }

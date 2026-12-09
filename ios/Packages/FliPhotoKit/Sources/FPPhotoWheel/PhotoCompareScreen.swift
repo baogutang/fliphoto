@@ -12,6 +12,7 @@ public struct PhotoCompareScreen: View {
     let second: Photo
     let group: SimilarGroup
     let media: MediaServices
+    let navigation: PhotoDetailNavigation?
     let onBack: () -> Void
     let onKeep: (Photo) -> Void
 
@@ -20,11 +21,13 @@ public struct PhotoCompareScreen: View {
     @State private var zoom = ComparisonZoom()
 
     public init(first: Photo, second: Photo, group: SimilarGroup, media: MediaServices,
+                navigation: PhotoDetailNavigation? = nil,
                 onBack: @escaping () -> Void, onKeep: @escaping (Photo) -> Void) {
         self.first = first
         self.second = second
         self.group = group
         self.media = media
+        self.navigation = navigation
         self.onBack = onBack
         self.onKeep = onKeep
     }
@@ -36,7 +39,7 @@ public struct PhotoCompareScreen: View {
             StageUpright(orientation) {
                 VStack(spacing: 8) {
                     HStack {
-                        StageIconButton(systemImage: "chevron.backward", label: Text("返回", bundle: .module), action: onBack)
+                        StageIconButton(systemImage: "chevron.backward", label: Text("返回", bundle: .module), action: requestBack)
                             .accessibilityIdentifier("compare.back")
                         Text("对比相似照片", bundle: .module)
                             .stageScaledText(StageType.title(size: 22), color: Stage.night.ink, maximumScale: 2)
@@ -51,27 +54,41 @@ public struct PhotoCompareScreen: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.bottom, 4)
-                    if let pending = [first.id, second.id].first(where: media.deleteQueue.contains) {
-                        HStack {
-                            Text("另一张加入待删，可撤销", bundle: .module)
-                                .font(.footnote)
-                                .foregroundStyle(Stage.night.ink)
-                            StagePill(Text("撤销", bundle: .module), systemImage: "arrow.uturn.backward") {
-                                media.deleteQueue.unmark(pending)
-                            }
-                            .accessibilityIdentifier("compare.undo")
-                            .disabled(media.deleter.isCommitting)
+                    let pending = [first.id, second.id].first(where: media.deleteQueue.contains)
+                    HStack {
+                        Text("另一张加入待删，可撤销", bundle: .module)
+                            .font(.footnote)
+                            .foregroundStyle(Stage.night.ink)
+                        StagePill(Text("撤销", bundle: .module), systemImage: "arrow.uturn.backward") {
+                            if let pending { media.deleteQueue.unmark(pending) }
                         }
-                        .padding(.horizontal, 12)
+                        .accessibilityIdentifier(pending == nil ? "compare.undo.idle" : "compare.undo")
+                        .disabled(pending == nil || media.deleter.isCommitting)
                     }
+                    .padding(.horizontal, 12)
+                    .opacity(pending == nil ? 0 : 1)
+                    .allowsHitTesting(pending != nil)
+                    .accessibilityHidden(pending == nil)
                 }
                 .frame(width: layout.width, height: layout.height, alignment: .top)
             }
         }
         .background(Stage.night.bg.color.ignoresSafeArea())
         .stageAtmosphere(Stage.night)
-        .accessibilityAction(.escape, onBack)
+        .accessibilityAction(.escape, requestBack)
+        .onAppear {
+            navigation?.back = { [weak zoom = zoom, onBack] in
+                guard let zoom else { return false }
+                if !zoom.resetZoomForBack() { onBack() }
+                return true
+            }
+        }
+        .onDisappear { navigation?.back = nil }
         .task(id: [first.id, second.id]) { _ = await media.sizes.resolveKnown([first.id, second.id]) }
+    }
+
+    private func requestBack() {
+        if !zoom.resetZoomForBack() { onBack() }
     }
 
     private func pane(_ photo: Photo, other: Photo, leading: Bool) -> some View {
@@ -170,6 +187,10 @@ private final class ComparisonZoom {
     private weak var first: ComparisonImageView?
     private weak var second: ComparisonImageView?
     private var pose = DetailZoom()
+    private let viewport = DetailZoom.comparisonViewport
+    private var frame: CGRect {
+        DetailZoom.comparisonFrame(first: first?.fittedFraction ?? .zero, second: second?.fittedFraction ?? .zero)
+    }
     private var flight: (from: DetailZoom, to: DetailZoom, curve: SpringCurve, elapsed: Double)?
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.step(frame.delta) ?? false }
     var reduceMotion = false
@@ -188,41 +209,48 @@ private final class ComparisonZoom {
         second?.apply(pose)
     }
 
-    func magnify(_ factor: CGFloat, from: CGPoint, to: CGPoint, in view: ComparisonImageView) {
-        let current = view.displayedZoom(pose)
-        let next = current.magnified(to: current.scale * factor, from: from, to: to, frame: view.fit)
-        pose = normalized(next, in: view)
+    func magnify(_ factor: CGFloat, from: CGPoint, to: CGPoint) {
+        pose = pose.magnified(to: pose.scale * factor, from: from, to: to, frame: frame)
         refresh()
     }
 
-    func pan(_ translation: CGPoint, in view: ComparisonImageView) {
-        var next = view.displayedZoom(pose)
-        next.offset.x += translation.x
-        next.offset.y += translation.y
-        pose = normalized(next, in: view)
+    func pan(_ translation: CGPoint) {
+        pose = pose.panned(by: translation, frame: frame, viewport: viewport)
         refresh()
     }
 
-    var isZoomed: Bool { pose.scale > 1.01 }
+    var isZoomed: Bool { pose.scale > 1 }
 
-    func zoom(to scale: CGFloat, at point: CGPoint, in view: ComparisonImageView) {
-        let target = view.displayedZoom(pose).magnified(to: scale, from: point, to: point, frame: view.fit)
-        settle(to: normalized(target, in: view))
+    func doubleTap(at point: CGPoint) {
+        settle(to: pose.doubleTapped(at: point, frame: frame, viewport: viewport))
     }
 
-    func release(_ velocity: CGPoint, in view: ComparisonImageView) {
-        guard !reduceMotion else { return }
-        var target = view.displayedZoom(pose)
+    func zoom(to scale: CGFloat) {
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        let target = pose.magnified(to: scale, from: center, to: center, frame: frame)
+        settle(to: target.bounded(frame: frame, viewport: viewport))
+    }
+
+    func releasePinch(at focus: CGPoint) {
+        settle(to: pose.settled(at: focus, frame: frame, viewport: viewport))
+    }
+
+    func releasePan(_ velocity: CGPoint) {
+        let bounded = pose.bounded(frame: frame, viewport: viewport)
+        if reduceMotion || bounded != pose {
+            settle(to: bounded)
+            return
+        }
+        var target = pose
         target.offset.x += velocity.x * 0.10
         target.offset.y += velocity.y * 0.10
-        settle(to: normalized(target, in: view))
+        settle(to: target.bounded(frame: frame, viewport: viewport))
     }
 
-    private func normalized(_ zoom: DetailZoom, in view: ComparisonImageView) -> DetailZoom {
-        guard view.fit.width > 0, view.fit.height > 0 else { return .init() }
-        let pixels = zoom.bounded(frame: view.fit, viewport: view.bounds.size)
-        return DetailZoom(scale: pixels.scale, offset: CGPoint(x: pixels.offset.x / view.fit.width,
-                                                               y: pixels.offset.y / view.fit.height))
+    func resetZoomForBack() -> Bool {
+        guard pose != DetailZoom() || flight != nil else { return false }
+        if flight?.to != DetailZoom() { settle(to: DetailZoom()) }
+        return true
     }
 
     private func settle(to target: DetailZoom) {
@@ -261,9 +289,16 @@ private final class ComparisonImageView: UIView {
     private var load: Task<Void, Never>?
     private var requested = false
     private var lastPinch = CGPoint.zero
+    private var pinching = false
+    private var lastPanTranslation = CGPoint.zero
     private var lastAccessibleZoomPercent = 100
     private var currentScale: CGFloat = 1
-    private(set) var fit = CGRect.zero
+    private var fit = CGRect.zero
+
+    var fittedFraction: CGSize {
+        guard !bounds.isEmpty else { return .zero }
+        return CGSize(width: fit.width / bounds.width, height: fit.height / bounds.height)
+    }
 
     init(photo: Photo, media: MediaServices, zoom: ComparisonZoom, leading: Bool) {
         self.photo = photo
@@ -309,9 +344,7 @@ private final class ComparisonImageView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let width = min(bounds.width, bounds.height * photo.aspectRatio)
-        let height = width / photo.aspectRatio
-        fit = CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+        fit = DetailLayout.mediaFrame(in: bounds.size, aspectRatio: photo.aspectRatio)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         bitmap.bounds = CGRect(origin: .zero, size: fit.size)
@@ -356,19 +389,12 @@ private final class ComparisonImageView: UIView {
         zoom.catchMotion()
     }
 
-    func displayedZoom(_ normalized: DetailZoom) -> DetailZoom {
-        DetailZoom(scale: normalized.scale, offset: CGPoint(x: normalized.offset.x * fit.width,
-                                                             y: normalized.offset.y * fit.height))
-            .bounded(frame: fit, viewport: bounds.size)
-    }
-
     func apply(_ pose: DetailZoom) {
-        let visible = displayedZoom(pose)
-        currentScale = visible.scale
+        currentScale = pose.scale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        bitmap.position = CGPoint(x: fit.midX + visible.offset.x, y: fit.midY + visible.offset.y)
-        bitmap.setAffineTransform(CGAffineTransform(scaleX: visible.scale, y: visible.scale))
+        bitmap.position = CGPoint(x: fit.midX + pose.offset.x * bounds.width, y: fit.midY + pose.offset.y * bounds.height)
+        bitmap.setAffineTransform(CGAffineTransform(scaleX: pose.scale, y: pose.scale))
         CATransaction.commit()
         updateAccessibilityValue(force: false)
     }
@@ -390,35 +416,54 @@ private final class ComparisonImageView: UIView {
     }
 
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
-        let point = pinch.location(in: self)
-        if pinch.state == .began {
+        switch pinch.state {
+        case .began:
             zoom.catchMotion()
-            lastPinch = point
-        } else if pinch.state == .changed || pinch.state == .ended {
-            zoom.magnify(pinch.scale, from: lastPinch, to: point, in: self)
+            pinching = true
+            lastPinch = fraction(pinch.location(in: self))
+            pinch.scale = 1
+        case .changed:
+            guard pinching, pinch.numberOfTouches >= 2 else { return }
+            let point = fraction(pinch.location(in: self))
+            zoom.magnify(pinch.scale, from: lastPinch, to: point)
             pinch.scale = 1
             lastPinch = point
+        case .ended, .cancelled, .failed:
+            guard pinching else { return }
+            pinching = false
+            zoom.releasePinch(at: lastPinch)
+        default: break
         }
     }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began, .changed, .ended:
-            if pan.state == .began { zoom.catchMotion() }
-            zoom.pan(pan.translation(in: self), in: self)
-            pan.setTranslation(.zero, in: self)
-            if pan.state == .ended { zoom.release(pan.velocity(in: self), in: self) }
+            if pan.state == .began {
+                zoom.catchMotion()
+                lastPanTranslation = .zero
+            }
+            let translation = pan.translation(in: self)
+            let delta = CGPoint(x: translation.x - lastPanTranslation.x, y: translation.y - lastPanTranslation.y)
+            zoom.pan(fraction(delta))
+            lastPanTranslation = translation
+            if pan.state == .ended { zoom.releasePan(fraction(pan.velocity(in: self))) }
+        case .cancelled, .failed: zoom.releasePan(.zero)
         default: break
         }
     }
 
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
-        zoom.zoom(to: zoom.isZoomed ? 1 : DetailZoom.doubleTapScale, at: tap.location(in: self), in: self)
+        zoom.doubleTap(at: fraction(tap.location(in: self)))
     }
 
     private func accessibleZoom(_ scale: CGFloat) -> Bool {
-        zoom.zoom(to: scale, at: CGPoint(x: bounds.midX, y: bounds.midY), in: self)
+        zoom.zoom(to: scale)
         return true
+    }
+
+    private func fraction(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x / max(1, bounds.width), y: point.y / max(1, bounds.height))
     }
 }
 #endif

@@ -19,6 +19,7 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     public var onSwipe: ((Bool) -> Void)?
     public var onDismissProgress: ((Double) -> Void)?
     public var onOriginalProgress: ((Double?) -> Void)?
+    var onTap: (() -> Void)?
     public private(set) var zoomScale: CGFloat = 1
     public var isZoomed: Bool { zoomScale > 1 }
     public var mediaFrame: CGRect { DetailLayout.mediaFrame(in: bounds.size, aspectRatio: photo.aspectRatio) }
@@ -27,6 +28,19 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     private let surface = CALayer()
     private let poster = CALayer()
     private let video = AVPlayerLayer()
+    private let scrims = UIView()
+    private let topScrim = CAGradientLayer()
+    private let bottomScrim = CAGradientLayer()
+    private let statusScrim = CAGradientLayer()
+    var chromeSafeRect = CGRect.zero {
+        didSet { if oldValue != chromeSafeRect { setNeedsLayout() } }
+    }
+    var chromeOrientation: StageOrientation = .portrait {
+        didSet { if oldValue != chromeOrientation { setNeedsLayout() } }
+    }
+    var chromeInteractive = true {
+        didSet { if oldValue != chromeInteractive { updateVideoControls() } }
+    }
     private let playButton = UIButton(type: .system)
     private let scrubber = UISlider()
     private let remaining = UILabel()
@@ -46,16 +60,20 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     var allowsCloudVideo: () -> Bool = { false }
 
     private var screenTask: Task<Void, Never>?
+    private var placeholderTicket: ThumbnailTicket?
+    private var screenGeneration = 0
     private var originalTask: Task<Void, Never>?
     private var originalGeneration = 0
     private var usesOriginal = false
     private var requestedPixels: CGSize = .zero
     private var zoom = DetailZoom()
+    private var lastViewport = CGSize.zero
     private var drag = CGPoint.zero
     private var panOrigin = CGPoint.zero
+    private var lastPanTranslation = CGPoint.zero
     private var pinchLocation = CGPoint.zero
     private var pinching = false
-    private var panMode: PanMode = .swipe
+    private var panMode: PanMode?
     private var caughtMotion = false
     private var scrubbing = false
     private var lastRemainingSecond: Int?
@@ -86,6 +104,7 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         video.videoGravity = .resizeAspect
         surface.addSublayer(poster)
         layer.addSublayer(surface)
+        configureScrims()
         if photo.isVideo { configureVideoControls() }
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
@@ -93,7 +112,9 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         doubleTap.numberOfTapsRequired = 2
-        for gesture in [pan, pinch, doubleTap] {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        tap.require(toFail: doubleTap)
+        for gesture in [pan, pinch, doubleTap, tap] {
             gesture.delegate = self
             addGestureRecognizer(gesture)
         }
@@ -105,12 +126,18 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         mediaElement.accessibilityTraits = .image
         mediaElement.accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: wheelString("切换缩放")) { [weak self] _ in
-                self?.toggleZoom(at: self?.displayedFrame.center ?? .zero)
+                guard let self else { return false }
+                self.toggleZoom(at: self.mediaFrame.center)
+                return true
+            },
+            UIAccessibilityCustomAction(name: wheelString("切换详情控件")) { [weak self] _ in
+                guard let onTap = self?.onTap else { return false }
+                onTap()
                 return true
             },
         ]
-        accessibilityElements = photo.isVideo ? [mediaElement, controls] : [mediaElement]
         self.mediaElement = mediaElement
+        accessibilityElements = [mediaElement]
         NotificationCenter.default.addObserver(self, selector: #selector(didEnterBackground),
                                                name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(willEnterForeground),
@@ -131,6 +158,9 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         super.didMoveToWindow()
         if window == nil {
             stopMotion()
+            screenGeneration += 1
+            placeholderTicket?.cancel()
+            placeholderTicket = nil
             screenTask?.cancel()
             screenTask = nil
             requestedPixels = .zero
@@ -146,36 +176,63 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         let frame = mediaFrame
         guard frame.width > 0, frame.height > 0 else { return }
-        zoom = zoom.bounded(frame: frame, viewport: bounds.size)
+        if lastViewport != bounds.size {
+            lastViewport = bounds.size
+            if !pinching, panMode == nil, animation == nil {
+                zoom = zoom.bounded(frame: frame, viewport: bounds.size)
+            }
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         surface.bounds = CGRect(origin: .zero, size: frame.size)
-        surface.cornerRadius = min(bounds.width, bounds.height) * DetailLayout.cornerRadius
         poster.frame = surface.bounds
         if video.superlayer === surface { video.frame = surface.bounds }
         CATransaction.commit()
         applyPose()
         mediaElement?.accessibilityFrameInContainerSpace = frame
-        if photo.isVideo {
-            let width = min(bounds.width * 0.88, max(frame.width, stageMinimumHitTarget * 4))
-            controls.frame = CGRect(x: frame.midX - width / 2, y: frame.maxY - stageMinimumHitTarget,
-                                    width: width, height: stageMinimumHitTarget)
-        }
+        layoutChrome()
         if window != nil { loadScreenImage() }
     }
 
     var displayedFrame: CGRect { surface.frame }
 
     private(set) var displayedImage: CGImage?
+    private var holdsPosterForFlight = false
+    private var pendingPoster: CGImage?
 
-    func usePoster(_ image: CGImage?) {
-        if displayedImage == nil { display(image) }
+    func beginPosterFlight(with fallback: CGImage?) -> CGImage? {
+        display(Self.higherResolution(media.thumbnails.bestFitCached(photo.id), fallback))
+        holdsPosterForFlight = true
+        return displayedImage
     }
 
-    private func display(_ image: CGImage?) {
+    func finishPosterFlight() {
+        holdsPosterForFlight = false
+        if let pendingPoster { display(pendingPoster, crossfade: true) }
+        pendingPoster = nil
+    }
+
+    private static func higherResolution(_ first: CGImage?, _ second: CGImage?) -> CGImage? {
+        guard let first, let second else { return first ?? second }
+        return max(first.width, first.height) >= max(second.width, second.height) ? first : second
+    }
+
+    private func display(_ image: CGImage?, crossfade: Bool = false) {
+        if holdsPosterForFlight {
+            pendingPoster = image
+            return
+        }
+        guard displayedImage !== image else { return }
+        let fade = crossfade && displayedImage != nil && image != nil
         displayedImage = image
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if fade {
+            let transition = CATransition()
+            transition.type = .fade
+            transition.duration = 0.16
+            poster.add(transition, forKey: "posterFade")
+        }
         poster.contents = image
         CATransaction.commit()
     }
@@ -214,6 +271,17 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
             applyPose()
             updateOriginalRequest()
         }
+    }
+
+    func resetZoomForBack() -> Bool {
+        let identity = DetailZoom()
+        if case let .settle(start, end, _, _) = animation, start.zoom != end.zoom {
+            if end.zoom == identity { return true }
+        } else if zoom == identity, !pinching { return false }
+        pinching = false
+        panMode = nil
+        reset(animated: true)
+        return true
     }
 
     public func flingOut(completion: @escaping () -> Void = {}) {
@@ -277,20 +345,27 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
             caughtMotion = false
             stopMotion()
             pinching = true
+            panMode = nil
+            // Take over the exact pose currently drawn by the dismiss drag.
+            if !UIAccessibility.isReduceMotionEnabled {
+                zoom = zoom.absorbingDismissDrag(drag, height: bounds.height)
+            }
             drag = .zero
             pinchLocation = pinch.location(in: self)
             pinch.scale = 1
+            applyPose()
         case .changed:
+            guard pinching, pinch.numberOfTouches >= 2 else { return }
             let next = pinch.location(in: self)
             zoom = zoom.magnified(to: zoom.scale * pinch.scale, from: pinchLocation, to: next, frame: mediaFrame)
-                .bounded(frame: mediaFrame, viewport: bounds.size)
             pinch.scale = 1
             pinchLocation = next
             applyPose()
             updateOriginalRequest()
         case .ended, .cancelled, .failed:
+            guard pinching else { return }
             pinching = false
-            settle(to: zoom.bounded(frame: mediaFrame, viewport: bounds.size))
+            settle(to: zoom.settled(at: pinchLocation, frame: mediaFrame, viewport: bounds.size))
         default: break
         }
     }
@@ -305,7 +380,7 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
             let velocity = pan.velocity(in: self)
             if isZoomed {
                 panMode = .zoom
-                panOrigin = zoom.offset
+                lastPanTranslation = point
             } else {
                 panMode = dismissEnabled && (velocity.y > 0 || drag.y > 0) ? .dismiss : .swipe
                 panOrigin = drag
@@ -313,17 +388,20 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         case .changed:
             switch panMode {
             case .zoom:
-                zoom.offset = CGPoint(x: panOrigin.x + point.x, y: panOrigin.y + point.y)
-                zoom = zoom.bounded(frame: mediaFrame, viewport: bounds.size)
+                panZoom(to: point)
             case .dismiss:
                 drag = CGPoint(x: panOrigin.x + point.x, y: max(0, panOrigin.y + point.y))
-            case .swipe: break
+            case .swipe, nil: break
             }
             applyPose()
         case .ended:
+            let mode = panMode
+            panMode = nil
             let velocity = pan.velocity(in: self)
-            switch panMode {
+            switch mode {
             case .zoom:
+                panZoom(to: point)
+                applyPose()
                 fling(velocity)
             case .dismiss:
                 if DetailZoom.shouldDismiss(drag: drag.y, velocity: velocity.y, height: bounds.height), let onDismiss {
@@ -333,20 +411,28 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
                 if abs(point.y) > bounds.height * 0.06 || abs(velocity.y) > 900 {
                     onSwipe?(point.y == 0 ? velocity.y < 0 : point.y < 0)
                 }
+            case nil: break
             }
         case .cancelled, .failed:
+            guard panMode != nil else { return }
+            panMode = nil
             settle(to: zoom.bounded(frame: mediaFrame, viewport: bounds.size))
         default: break
         }
     }
 
+    private func panZoom(to translation: CGPoint) {
+        let delta = CGPoint(x: translation.x - lastPanTranslation.x, y: translation.y - lastPanTranslation.y)
+        zoom = zoom.panned(by: delta, frame: mediaFrame, viewport: bounds.size)
+        lastPanTranslation = translation
+    }
+
+    @objc private func tapped(_ tap: UITapGestureRecognizer) { onTap?() }
+
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) { toggleZoom(at: tap.location(in: self)) }
 
     private func toggleZoom(at point: CGPoint) {
-        let target = zoom.scale > 1.05 ? 1 : DetailZoom.doubleTapScale
-        let result = zoom.magnified(to: target, from: point, to: point, frame: mediaFrame)
-            .bounded(frame: mediaFrame, viewport: bounds.size)
-        settle(to: result)
+        settle(to: zoom.doubleTapped(at: point, frame: mediaFrame, viewport: bounds.size))
     }
 
     private func spring() -> SpringCurve {
@@ -372,7 +458,11 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func fling(_ velocity: CGPoint) {
-        guard !UIAccessibility.isReduceMotionEnabled else { return }
+        let bounded = zoom.bounded(frame: mediaFrame, viewport: bounds.size)
+        if bounded != zoom || UIAccessibility.isReduceMotionEnabled {
+            settle(to: bounded)
+            return
+        }
         let decay = FlingDecay.default
         var target = zoom
         target.offset.x += decay.distance(velocity: velocity.x)
@@ -430,11 +520,12 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         let frame = mediaFrame
         let progress = DetailZoom.dismissProgress(drag: drag.y, height: bounds.height)
         let reduced = UIAccessibility.isReduceMotionEnabled
-        let scaling = zoom.scale * (reduced ? 1 : 1 - 0.4 * progress)
+        let scaling = zoom.scale * (reduced ? 1 : DetailZoom.dismissScale(drag: drag.y, height: bounds.height))
         let translation = reduced ? CGPoint.zero : drag
         zoomScale = zoom.scale
         let zoomPercent = Int((zoom.scale * 100).rounded())
-        if zoomPercent != lastAccessibleZoomPercent {
+        // Publish 1.00x once a return to rest can accept the next Back or pull-down.
+        if zoomPercent != lastAccessibleZoomPercent, zoomPercent != 100 || animation == nil {
             lastAccessibleZoomPercent = zoomPercent
             mediaElement?.accessibilityValue = Self.zoomAccessibilityValue(for: zoom.scale)
         }
@@ -443,7 +534,6 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         surface.position = CGPoint(x: frame.midX + zoom.offset.x + translation.x, y: frame.midY + zoom.offset.y + translation.y)
         surface.setAffineTransform(CGAffineTransform(scaleX: scaling, y: scaling))
         surface.opacity = Float(reduced ? 1 - progress : 1)
-        controls.alpha = isZoomed ? 0 : 1 - progress
         CATransaction.commit()
         onDismissProgress?(progress)
     }
@@ -453,18 +543,35 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         let size = CGSize(width: mediaFrame.width * scale, height: mediaFrame.height * scale)
         guard requestedPixels != size else { return }
         requestedPixels = size
+        screenGeneration += 1
+        let generation = screenGeneration
+        placeholderTicket?.cancel()
         screenTask?.cancel()
+        if !usesOriginal, let cached = media.thumbnails.bestFitCached(photo.id) {
+            usePlaceholder(cached)
+        }
+        placeholderTicket = media.thumbnails.requestDetailPlaceholder(photo.id, pixelSize: size) { [weak self] image in
+            guard let self, self.screenGeneration == generation, !self.usesOriginal else { return }
+            self.usePlaceholder(image)
+        }
         screenTask = Task { [weak self, media, id = photo.id] in
-            if self?.displayedImage == nil,
-               let image = await media.thumbnails.image(id, pixelSize: size, mode: .fit),
-               !Task.isCancelled, self?.usesOriginal == false {
-                self?.display(image)
-            }
-            if let result = try? await media.fullImages.screenImage(id, pixelSize: size),
-               !Task.isCancelled, self?.usesOriginal == false {
-                self?.display(result.image)
+            guard let result = try? await media.fullImages.screenImage(id, pixelSize: size),
+                  let self, !Task.isCancelled, self.screenGeneration == generation, !self.usesOriginal else { return }
+            if result.isFullQuality {
+                self.screenGeneration += 1
+                self.placeholderTicket?.cancel()
+                self.placeholderTicket = nil
+                self.display(result.image, crossfade: true)
+            } else {
+                self.usePlaceholder(result.image)
             }
         }
+    }
+
+    private func usePlaceholder(_ image: CGImage) {
+        let current = pendingPoster ?? displayedImage
+        let best = Self.higherResolution(current, image)
+        if best !== current { display(best, crossfade: true) }
     }
 
     func cloudSettingChanged(_ enabled: Bool) {
@@ -502,7 +609,8 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
             }
             guard let self, !Task.isCancelled, self.originalGeneration == generation else { return }
             if let result {
-                self.display(result.image)
+                if result.isFullQuality { self.display(result.image, crossfade: true) }
+                else { self.usePlaceholder(result.image) }
                 self.usesOriginal = result.isFullQuality
             }
             self.onOriginalProgress?(nil)
@@ -526,20 +634,65 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
         onOriginalProgress?(nil)
     }
 
+    func setChromeOpacity(_ opacity: CGFloat) {
+        scrims.alpha = opacity
+        if photo.isVideo { controls.alpha = opacity }
+    }
+
+    private func configureScrims() {
+        scrims.isUserInteractionEnabled = false
+        scrims.accessibilityElementsHidden = true
+        let dark = UIColor.black.withAlphaComponent(0.72).cgColor
+        let clear = UIColor.black.withAlphaComponent(0).cgColor
+        topScrim.colors = [dark, dark, clear]
+        bottomScrim.colors = [clear, dark, dark]
+        statusScrim.colors = [dark, clear]
+        for gradient in [topScrim, bottomScrim, statusScrim] { scrims.layer.addSublayer(gradient) }
+        addSubview(scrims)
+    }
+
+    private func layoutChrome() {
+        let chrome = DetailLayout.Chrome(safe: chromeSafeRect.isEmpty ? bounds : chromeSafeRect, isVideo: photo.isVideo)
+        let half = stageMinimumHitTarget / 2
+        let topDepth = min(bounds.height, chrome.top + half)
+        let topHeight = min(bounds.height, max(topDepth + 32, bounds.height * 0.24))
+        let bottomDepth = min(bounds.height, bounds.height - (photo.isVideo ? chrome.videoBar.minY : chrome.bottom - half))
+        let bottomHeight = min(bounds.height, max(bottomDepth + 32, bounds.height * 0.24))
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        scrims.frame = bounds
+        topScrim.frame = CGRect(x: 0, y: 0, width: bounds.width, height: topHeight)
+        topScrim.locations = [0, NSNumber(value: Double(topDepth / topHeight)), 1]
+        bottomScrim.frame = CGRect(x: 0, y: bounds.height - bottomHeight, width: bounds.width, height: bottomHeight)
+        bottomScrim.locations = [0, NSNumber(value: Double(1 - bottomDepth / bottomHeight)), 1]
+        statusScrim.isHidden = !chromeOrientation.isLandscape
+        if chromeOrientation.isLandscape {
+            let onLeft = chromeOrientation == .landscapeLeft
+            let inset = onLeft ? chrome.safe.minX : bounds.width - chrome.safe.maxX
+            let width = max(0, inset + 16)
+            statusScrim.frame = CGRect(x: onLeft ? 0 : bounds.width - width, y: 0, width: width, height: bounds.height)
+            statusScrim.startPoint = CGPoint(x: onLeft ? 0 : 1, y: 0.5)
+            statusScrim.endPoint = CGPoint(x: onLeft ? 1 : 0, y: 0.5)
+        }
+        CATransaction.commit()
+        if photo.isVideo { controls.frame = chrome.videoBar }
+    }
+
     private func configureVideoControls() {
         controls.axis = .horizontal
         controls.alignment = .center
         controls.spacing = 4
         controls.isLayoutMarginsRelativeArrangement = true
         controls.layoutMargins = UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 8)
-        controls.backgroundColor = UIColor.black.withAlphaComponent(0.60)
-        controls.layer.cornerRadius = stageMinimumHitTarget / 2
         playButton.widthAnchor.constraint(equalToConstant: stageMinimumHitTarget).isActive = true
         playButton.heightAnchor.constraint(equalToConstant: stageMinimumHitTarget).isActive = true
         playButton.addTarget(self, action: #selector(togglePlayback), for: .touchUpInside)
         playButton.tintColor = .white
         remaining.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         remaining.textColor = .white
+        remaining.shadowColor = UIColor.black.withAlphaComponent(0.6)
+        remaining.shadowOffset = CGSize(width: 0, height: 1)
         remaining.setContentHuggingPriority(.required, for: .horizontal)
         remaining.setContentCompressionResistancePriority(.required, for: .horizontal)
         scrubber.tintColor = .white
@@ -632,6 +785,11 @@ public final class ZoomableMediaView: UIView, UIGestureRecognizerDelegate {
     private func updateVideoControls() {
         guard photo.isVideo else { return }
         controls.isHidden = !showsVideoControls || player == nil
+        controls.isUserInteractionEnabled = chromeInteractive
+        controls.accessibilityElementsHidden = !chromeInteractive || controls.isHidden
+        if let mediaElement {
+            accessibilityElements = controls.accessibilityElementsHidden ? [mediaElement] : [mediaElement, controls]
+        }
         playButton.setImage(UIImage(systemName: wantsPlayback ? "pause.fill" : "play.fill"), for: .normal)
         playButton.accessibilityLabel = wantsPlayback ? wheelString("暂停") : wheelString("播放")
     }

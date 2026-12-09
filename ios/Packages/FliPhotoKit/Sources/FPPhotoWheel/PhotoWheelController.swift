@@ -102,6 +102,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         var center: CGPoint
         var size: CGSize
         var rotation: CGFloat
+        var cornerRadius: CGFloat = 0
         var badges: CGFloat = 1
         var tint: CGFloat = 0
         var keepMark: CGFloat = 0
@@ -125,6 +126,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
                 sample.rotation = rotation + turn * t
             }
             let progress = min(max(t, 0), 1)
+            sample.cornerRadius = interpolate(cornerRadius, end.cornerRadius, progress)
             sample.badges = interpolate(badges, end.badges, progress)
             sample.tint = interpolate(tint, end.tint, progress)
             sample.keepMark = interpolate(keepMark, end.keepMark, progress)
@@ -237,7 +239,14 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         wheel.frame = view.bounds
-        detail?.view.frame = view.bounds
+        if let detail {
+            let resized = detail.view.bounds.size != view.bounds.size
+            detail.view.frame = view.bounds
+            if resized, phase == .opening {
+                detail.view.layoutIfNeeded()
+                retarget(to: detailTarget(detail))
+            }
+        }
         interaction.frame = view.bounds
         let unit = wheelUnit
         let stageOriginX = (view.bounds.width - unit) / 2
@@ -300,6 +309,12 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         self.layout = layout
         self.orientation = orientation
         self.reduceMotion = reduceMotion
+        let isPhonePortrait = UIDevice.current.userInterfaceIdiom == .phone
+            && orientation == .portrait && !layout.isLandscapeWindow && layout.sizeClass == .phone
+        let focusScale = isPhonePortrait ? 1.14 : WheelGeometry.standard.focusedItemScale
+        if wheel.configuration.geometry.focusedItemScale != focusScale {
+            wheel.configuration.geometry.focusedItemScale = focusScale
+        }
         let targetUnit = wheelUnit
         if wheel.unitOverride != targetUnit { wheel.unitOverride = targetUnit }
         if changedMotion {
@@ -523,7 +538,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
             let comparisonLabel = comparable
                 ? String(localized: "对比 \(group?.ids.count ?? 2) 张相似照片", bundle: .module) : nil
             let isCover = (covers[date.key] ?? automaticCovers[date.key]) == photo.id
-            art.prepare(unit: wheel.unit, scale: scale, labelSize: labelSize, metadata: .init(
+            art.prepare(unit: wheel.unit, scale: scale, focusedScale: wheel.configuration.geometry.focusedItemScale,
+                        labelSize: labelSize, metadata: .init(
                 date: date.label, secondary: secondary, comparison: comparisonLabel, cover: isCover ? wheelString("封面") : nil,
                 star: photo.isFavorite || group?.bestID == photo.id,
                 duration: photo.isVideo && photo.duration.isFinite && photo.duration < Double(Int.max) ? StageFormat.duration(photo.duration) : nil
@@ -533,8 +549,9 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
     }
 
     private func prefetch(around index: Int, scale: CGFloat) {
-        let size = CGSize(width: wheel.unit * PhotoWheelLogic.box.width * scale * 1.08,
-                          height: wheel.unit * PhotoWheelLogic.box.height * scale * 1.08)
+        let focusScale = wheel.configuration.geometry.focusedItemScale
+        let size = CGSize(width: wheel.unit * PhotoWheelLogic.box.width * scale * focusScale,
+                          height: wheel.unit * PhotoWheelLogic.box.height * scale * focusScale)
         let changedSize = ThumbnailSize.bucket(for: prefetchSize) != ThumbnailSize.bucket(for: size)
         if let prefetchIndex, abs(index - prefetchIndex) < 3, !changedSize { return }
         let start = max(0, index - 9)
@@ -675,7 +692,9 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
     private func cardPose(at index: Int) -> CardPose {
         let source = wheel.itemPose(at: index, in: view)
         let size = PhotoWheelLogic.cardSize(aspect: items[index].aspectRatio, unit: wheel.unit)
-        return CardPose(WheelItemPose(center: source.center, rotation: source.rotation, scale: source.scale, size: size))
+        var pose = CardPose(WheelItemPose(center: source.center, rotation: source.rotation, scale: source.scale, size: size))
+        pose.cornerRadius = wheel.unit * 0.03 * source.scale
+        return pose
     }
 
     private func hitSelected(_ point: CGPoint) -> Bool {
@@ -907,6 +926,12 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
               let start = currentPose else { return }
         sensory.haptics.tapClick()
         let controller = PhotoDetailController(photo: photo, store: store, media: media, sensory: sensory)
+        if let poster = controller.mediaView.beginPosterFlight(with: prepared[photo.id]?.image) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            flyingImage.contents = poster
+            CATransaction.commit()
+        }
         detail = controller
         phase = .opening
         addChild(controller)
@@ -922,7 +947,6 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         }
         controller.didMove(toParent: self)
         controller.place(layout: layout, orientation: orientation, reduceMotion: reduceMotion, immediately: true)
-        controller.mediaView.usePoster(prepared[photo.id]?.image)
         controller.mediaView.setPlaybackEnabled(false)
         controller.mediaView.prepareVideo()
         controller.onClose = { [weak self] _ in self?.closeDetail() }
@@ -990,7 +1014,6 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         flying.bounds = CGRect(origin: .zero, size: pose.size)
-        flying.cornerRadius = wheel.unit * 0.03
         flyingImage.frame = flying.bounds
         flyingImage.contents = image ?? prepared[photo.id]?.image
         flyingBadges.frame = flying.bounds
@@ -1062,9 +1085,12 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         guard size.width > 0, size.height > 0 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        let scaleX = pose.size.width / size.width
+        let scaleY = pose.size.height / size.height
+        flying.cornerRadius = pose.cornerRadius / max(scaleX, scaleY, .leastNonzeroMagnitude)
         flying.position = pose.center
         flying.setAffineTransform(CGAffineTransform(rotationAngle: pose.rotation)
-            .scaledBy(x: pose.size.width / size.width, y: pose.size.height / size.height))
+            .scaledBy(x: scaleX, y: scaleY))
         flying.opacity = Float(pose.alpha)
         flyingBadges.opacity = Float(pose.badges)
         tint.opacity = Float(pose.tint)
@@ -1107,6 +1133,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
             detail.view.accessibilityElementsHidden = false
             detail.mediaView.reset(animated: false)
             detail.mediaView.setPlaybackEnabled(true)
+            detail.mediaView.finishPosterFlight()
             detail.revealChrome()
             if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .screenChanged, argument: nil) }
         } else {

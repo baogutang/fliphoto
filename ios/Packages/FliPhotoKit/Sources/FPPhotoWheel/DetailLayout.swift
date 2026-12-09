@@ -10,39 +10,41 @@ import FPStage
 /// with width and height swapped (``contentSize(window:orientation:)``), as `StageUpright` lays it
 /// out. ``screenPose(of:window:orientation:)`` maps a content-space rect back to the screen.
 public enum DetailLayout {
-    /// Horizontal margin of the media (× content width).
-    public static let sideInset: CGFloat = 0.06
-    /// Band above the media kept for the date line (× content height).
-    public static let topReserve: CGFloat = 0.18
-    /// Band below the media kept for the action bar (× content height).
-    public static let bottomReserve: CGFloat = 0.18
-    /// Media corner radius (× content width).
-    public static let cornerRadius: CGFloat = 0.03
-    /// Centre line of the date / size block (× content height).
-    public static let titleCenterY: CGFloat = 0.135
-    /// Centre line of the action bar (× content height).
-    public static let actionBarCenterY: CGFloat = 0.925
-
-    /// The media rect: as large as fits between the side margins and the two bands, aspect kept,
-    /// centred. [aspectRatio] is width / height as displayed (`Photo.aspectRatio`).
+    /// The media rect fills the viewport as far as its aspect ratio allows.
     public static func mediaFrame(in size: CGSize, aspectRatio: Double) -> CGRect {
-        let availW = size.width * (1 - 2 * sideInset)
-        let availH = size.height * (1 - topReserve - bottomReserve)
-        guard availW > 0, availH > 0 else { return .zero }
+        guard size.width > 0, size.height > 0 else { return .zero }
         let a = CGFloat(aspectRatio.isFinite && aspectRatio > 0 ? aspectRatio : 0.75)
-        var w = availW, h = availW / a
-        if h > availH { h = availH; w = availH * a }
-        let midY = size.height * (topReserve + (1 - topReserve - bottomReserve) / 2)
-        return CGRect(x: (size.width - w) / 2, y: midY - h / 2, width: w, height: h)
+        let width = min(size.width, size.height * a)
+        let height = width / a
+        return CGRect(x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
     }
 
-    static func topChromeCenter(height: CGFloat, hitTarget: CGFloat) -> CGFloat {
-        let half = hitTarget / 2
-        return max(half, min(height * titleCenterY, height * topReserve - half))
-    }
+    // Chrome geometry is relative to the upright safe area; the media uses the whole viewport.
+    struct Chrome {
+        let safe: CGRect
+        let isVideo: Bool
+        private let row = stageMinimumHitTarget
+        private let gap: CGFloat = 8
 
-    static func bottomChromeCenter(height: CGFloat, hitTarget: CGFloat) -> CGFloat {
-        min(height - hitTarget / 2, height * actionBarCenterY)
+        var margin: CGFloat { max(8, StageLayout(size: safe.size).u(0.025)) }
+        var top: CGFloat { safe.minY + row / 2 + gap }
+        var bottom: CGFloat { safe.maxY - row / 2 - gap }
+        var actionWidth: CGFloat { min(max(0, safe.width - 2 * margin), max(280, StageLayout(size: safe.size).unit)) }
+
+        var videoBar: CGRect {
+            let width = min(max(0, safe.width - 2 * margin), 480)
+            return CGRect(x: safe.midX - width / 2, y: bottom - row * 1.5 - gap, width: width, height: row)
+        }
+
+        var infoCard: CGRect {
+            let width = min(max(0, safe.width - 2 * margin), max(240, StageLayout(size: safe.size).unit))
+            let preferredHeight = safe.height * 0.38
+            let upper = top + row / 2 + gap
+            let lower = (isVideo ? videoBar.minY : bottom - row / 2) - gap
+            let height = max(0, min(preferredHeight, lower - upper))
+            let y = max(upper, min(safe.minY + safe.height * 0.60 - height / 2, lower - height))
+            return CGRect(x: safe.midX - width / 2, y: y, width: width, height: height)
+        }
     }
 
     /// Content-space size for a window: swapped when a phone shows landscape content.

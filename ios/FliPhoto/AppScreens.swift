@@ -178,7 +178,7 @@ struct AppScreen: View {
                                           model.media.deleteQueue.mark(photo)
                                           model.commitDeletes(in: route)
                                       }
-                                  }, commitsDeletion: true)
+                                  }, commitsDeletion: true, navigation: entry?.detailNavigation)
             } else { unavailable }
         case .settings:
             SettingsScreen(store: model.store, library: model.media.library, thumbnails: model.media.thumbnails,
