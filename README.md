@@ -91,12 +91,12 @@ Tap a day, a month, or your whole library to enter a pure-black photo wheel buil
 - **Compare similar shots.** Near-duplicate photos are grouped on-device so you can inspect them side by side and keep the sharpest one in a single tap.
 - **Focused cleanup buckets.** Jump straight into similar photos, screenshots, long videos, large files, or bursts, and review your progress on a year-by-month cleanup heatmap with total space freed.
 
-### Detail, timeline, keepsakes, and widget
+### Detail, timeline, keepsakes, and widgets
 
 - **Detail view.** Pinch to zoom, play videos inline, and inspect capture metadata.
 - **Timeline.** A fast-scrolling grid of your entire library when you just want to jump across months.
 - **Annual keepsakes (Android).** Export a year's book into a poster or video saved directly to your device gallery (`Pictures/FliPhoto` and `Movies/FliPhoto`).
-- **Home screen widget (Android, iPhone, iPad).** An **On This Day** widget that brings past years quietly onto your home screen.
+- **Home screen widgets.** Android offers four: **Photo Calendar** (4×2, can be stretched taller), **On This Day · Wide** (4×2), **On This Day** (2×2) and **Bookshelf**, whose books stand straight on your wallpaper with no background. iPhone and iPad offer the matching **Calendar Book**, **On This Day · Album Book**, **On This Day** and **Bookshelf** (this one keeps a paper-colored background, because iOS does not allow transparent widgets).
 - **Landscape-aware.** Turn your phone sideways and the book and photo wheel rotate upright automatically.
 
 ## Privacy and safe deletion
