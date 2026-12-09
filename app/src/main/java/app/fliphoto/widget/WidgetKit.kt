@@ -124,7 +124,7 @@ internal fun bakedCorner(dp: Float): Float = if (Build.VERSION.SDK_INT >= 31) 0f
 
 // ------------------------------------------------------------------------------------------ colours
 
-/** The widgets' paper in light or dark (the calendar and the shelf). */
+/** The calendar's paper in light or dark. */
 internal class WidgetInk(val dark: Boolean) {
     /** Warm paper; in the dark a deep warm grey, never black. */
     val paper = if (dark) PaperDark else PaperLight

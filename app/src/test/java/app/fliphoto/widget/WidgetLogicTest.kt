@@ -296,28 +296,33 @@ class WidgetLogicTest {
         // A taller widget makes the books larger rather than adding a second shelf.
         assertEquals(2, shelfCapacity(phone4x3.first, phone4x3.second, withNext = true))
         assertEquals(2, shelfCapacity(250f, 170f, withNext = true))
-        // A Pixel's 4×2 is taller (360 × 232 dp at 420 dpi): three books still stand side by side.
-        assertEquals(3, shelfCapacity(360f, 232f, withNext = false))
+        // A Pixel's 4×2 is taller (360 × 232 dp at 420 dpi): two large books rather than three small ones.
+        assertEquals(2, shelfCapacity(360f, 232f, withNext = false))
         assertEquals(2, shelfCapacity(360f, 232f, withNext = true))
-        // Every book stands at least 62 % and at most 86 % of the widget's height; covers 0.70 to
-        // 0.75 as wide as high, at least 8 dp apart, at least 18 % of the next book showing.
+        // Every book of a row of two or more stands at least 75 % and at most 91 % of the widget's
+        // height, leaving its shadow's room; covers 0.70 to 0.75 as wide as high, at least 8 dp
+        // apart, at least 18 % of the next book showing.
         for ((w, h) in listOf(phone4x2, phone2x2, phone4x3, 340f to 170f, 250f to 170f, 170f to 170f, 360f to 232f)) {
             for (next in listOf(false, true)) {
                 val n = shelfCapacity(w, h, next)
                 val f = shelfFit(w, h, n, next)
-                assertTrue("$w×$h $n", f.bookH >= h * 0.62f - 0.01f && f.bookH <= h * 0.86f + 0.01f)
+                assertTrue("$w×$h $n", (n == 1 || f.bookH >= h * ShelfLeast - 0.01f) && f.bookH <= h * ShelfHeight + 0.01f)
+                assertTrue(f.bookH <= h - ShelfAbove - ShelfBelow + 0.01f)
                 assertTrue(f.aspect in ShelfAspectMin - 0.001f..ShelfAspect + 0.001f)
                 assertTrue(f.gap >= ShelfGapMin - 0.01f)
                 assertTrue(f.peek >= ShelfPeekMin - 0.001f)
             }
         }
-        // On the user's phone the books stand at least 80 % of the height beside the next one
-        // (84 % for the single book of a 2×2), 86 % without it.
+        // On the user's phone the books stand 90 to 91 % of the height, all but the shared room
+        // of the shadow; at least 86 % beside the next one, where the width holds them back.
         for ((w, h) in listOf(phone4x2, phone4x3, phone2x2)) {
             val withNext = shelfFit(w, h, shelfCapacity(w, h, true), true)
-            assertTrue("$w×$h", withNext.bookH >= h * (if (w < 200f) 0.84f else 0.80f) - 0.01f)
-            assertEquals(h * 0.86f, shelfFit(w, h, shelfCapacity(w, h, false), false).bookH, 0.01f)
+            assertTrue("$w×$h", withNext.bookH >= h * 0.86f - 0.01f)
+            val without = shelfFit(w, h, shelfCapacity(w, h, false), false).bookH
+            assertTrue("$w×$h", without >= h * 0.90f && without <= h * 0.91f + 0.01f)
         }
+        // The single book of a 2×2 stands as tall beside the next one as without it.
+        assertEquals(phone2x2.second * 0.908f, shelfFit(phone2x2.first, phone2x2.second, 1, true).bookH, 0.2f)
     }
 
     @Test
@@ -345,12 +350,15 @@ class WidgetLogicTest {
             assertEquals(leftMargin, rightMargin, 0.01f)
             assertTrue(row.gap in ShelfGapMin..ShelfGapMax)
             for (i in 1 until n) assertEquals(row.gap, row.lefts[i] - (row.lefts[i - 1] + row.bookW), 0.01f)
-            // Same size whatever the number of books; even margins above and below; covers close to 3 : 4.
+            // Same size whatever the number of books; the shadow's room above and below (more below,
+            // where it falls), the rest shared evenly; covers close to 3 : 4.
             assertEquals(ShelfRow(w, h, 3, 3, false).bookH, row.bookH, 0.01f)
-            assertEquals(row.top, h - row.bottom, 0.01f)
+            assertTrue(row.top >= ShelfAbove - 0.01f && h - row.bottom >= ShelfBelow - 0.01f)
+            assertEquals(row.top - ShelfAbove, h - row.bottom - ShelfBelow, 0.01f)
             assertTrue(row.bookW / row.bookH in ShelfAspectMin - 0.001f..ShelfAspect + 0.001f)
-            // A full row stands as far from the sides as from the top and the foot.
-            if (n == 3) assertEquals(row.top, row.lefts.first(), 1f)
+            // A full row reaches out to the shadow's room at the sides.
+            if (n == 3) assertEquals(ShelfSide, row.lefts.first(), 2f)
+            assertTrue(row.lefts.first() >= ShelfSide - 0.01f)
             // No tap area for a next group: the books' columns cover the whole width.
             val zones = row.zones()
             assertEquals(n, zones.size)
@@ -369,18 +377,18 @@ class WidgetLogicTest {
         assertTrue(row.peek in ShelfPeekMin..0.35f)
         assertEquals(row.gap, next - (row.lefts.last() + row.bookW), 0.01f)
         assertTrue(row.gap in ShelfGapMin..ShelfGapMax)
-        // The row starts as far from the left edge as the books stand from the top.
-        assertEquals(row.top, row.lefts.first(), 1f)
-        assertTrue(row.bookH >= h * 0.80f - 0.01f)
+        // The row starts at the shadow's room from the left edge.
+        assertEquals(ShelfSide, row.lefts.first(), 1f)
+        assertTrue(row.bookH >= h * 0.86f - 0.01f)
         val zones = row.zones()
         assertEquals(4, zones.size)
-        // Columns touch and cover the width; each holds most of its book, the last the visible
-        // part of the next one and is at least 40 dp wide.
+        // Columns touch and cover the width; each holds most of its book (all but a sixth of the
+        // last one), the last the visible part of the next one and is at least 40 dp wide.
         assertEquals(0f, zones.first().start, 0f)
         assertEquals(w, zones.last().endInclusive, 0f)
         for (i in 1 until zones.size) assertEquals(zones[i - 1].endInclusive, zones[i].start, 0f)
         for (i in 0 until 3) {
-            assertTrue(row.lefts[i] >= zones[i].start && row.lefts[i] + row.bookW * 0.85f <= zones[i].endInclusive)
+            assertTrue(row.lefts[i] >= zones[i].start && row.lefts[i] + row.bookW * 0.84f <= zones[i].endInclusive)
         }
         assertTrue(next >= zones[3].start)
         assertTrue(zones[3].endInclusive - zones[3].start >= ShelfNextTap - 0.01f)
@@ -394,7 +402,7 @@ class WidgetLogicTest {
         assertEquals(one.peek, (w - one.nextLeft!!) / one.bookW, 0.001f)
         assertTrue(one.peek in ShelfPeekMin..0.20f)
         assertTrue(one.nextLeft!! - (one.lefts.single() + one.bookW) >= ShelfGapMin - 0.01f)
-        assertTrue(one.bookH >= h * 0.84f - 0.01f)
+        assertTrue(one.bookH >= h * 0.90f - 0.01f)
         val tap = one.zones()
         assertEquals(2, tap.size)
         assertTrue(tap[1].endInclusive - tap[1].start >= ShelfNextTap - 0.01f)

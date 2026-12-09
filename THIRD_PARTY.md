@@ -47,7 +47,7 @@ Kenney 素材地址：https://kenney.nl/assets/rpg-audio
 | 文件 | 说明 |
 |---|---|
 | `app/src/debug/assets/widget_samples/photo_01.jpg` … `photo_14.jpg` | 14 张示例照片（海边金毛犬、咖啡馆的猫、雪山湖与樱花、海边白房子、运河夜景、草莓蛋糕、雪山木屋、红叶石径、城市夜景摩天轮、海浪沙滩、笑着抱狗的年轻女子、拉面、油菜花田与小火车、雪地哈士奇），横图 1536×1024、竖图 1024×1536 的 JPEG，**只在 debug 包里**，供小组件实验页和导出预览图用，不进正式包。2026-12-09 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成：只给了文字要求（无参考图；要求原创、写实、无文字、无商标和品牌、无著名地标、无可辨认的真人，人物只能是虚构的普通人且最多两张），出图工具生成的文件被复制成原图，再由本项目重新压缩成 JPEG。运行记录里每张原图都来自内置出图工具的 `generated_images` 目录。出图要求和过程文件不在仓库里 |
-| `app/src/main/res/drawable-nodpi/widget_preview_*.webp`（以及 `drawable-night-nodpi`、`drawable-zh-nodpi`、`drawable-zh-night-nodpi` 下的同名文件） | 小组件选择器里的预览图（宽的 1020×510，方的 510×510）。由小组件自己的绘制代码画出（debug 包实验页 `-e screen widgets -e export 1` 导出），照片部分只用上面的示例照片，纸纹是上表的贴图，书名、日期、照片张数等文字来自本项目的字符串和 Playfair Display 字体；月历和书架各有英文 / 简体 × 浅色 / 深色四张，两个“那年今日”有英文 / 简体两张（照片铺满，深浅色相同），转成 WebP |
+| `app/src/main/res/drawable-nodpi/widget_preview_*.webp`（以及 `drawable-night-nodpi`、`drawable-zh-nodpi`、`drawable-zh-night-nodpi` 下的同名文件） | 小组件选择器里的预览图（宽的 1020×510，方的 510×510）。由小组件自己的绘制代码画出（debug 包实验页 `-e screen widgets -e export 1` 导出），照片部分只用上面的示例照片，纸纹是上表的贴图，书名、日期、照片张数等文字来自本项目的字符串和 Playfair Display 字体；月历有英文 / 简体 × 浅色 / 深色四张；书架和两个“那年今日”各有英文 / 简体两张（书架是透明底、没有纸，“那年今日”照片铺满，都是深浅色相同），转成 WebP（书架保留透明通道） |
 
 以上素材没有用到第三方图片，随本项目按 GPL-3.0 分发。
 

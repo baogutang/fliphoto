@@ -43,7 +43,8 @@ import java.time.YearMonth
 import java.util.Locale
 
 /**
- * Widget lab: every widget at several sizes, light and dark, drawn by the widgets' own code.
+ * Widget lab: every widget at several sizes, light and dark, drawn by the widgets' own code (the
+ * shelf once: it is transparent, the same on both).
  *
  *   -e screen widgets [-e kind calendar|spread|memories|shelf] [-e mode data|sample|single|none]
  *                     [-e theme light|dark] [-e month 2025-03] [-e days 4] [-e books 2] [-e only phone]
@@ -98,7 +99,7 @@ internal fun LabWidgets(env: LabEnv) {
                 for (spec in Specs) {
                     if (kind != null && spec.kind != kind) continue
                     if (only == "phone" && !spec.label.startsWith("phone")) continue
-                    for (dark in themes) {
+                    for (dark in if (spec.kind == "shelf") themes.take(1) else themes) {
                         val start = SystemClock.elapsedRealtime()
                         val bmp = runCatching { render(context, spec, dark, samples, mode, month, days, books) }
                             .onFailure { Log.w("FpWidgetLab", "render failed", it) }.getOrNull()
@@ -107,7 +108,8 @@ internal fun LabWidgets(env: LabEnv) {
                         if (bmp != null) {
                             add(Tile("${spec.kind} ${spec.label} · ${bmp.width}×${bmp.height}", spec.size, dark, bmp))
                             if (dir != null) {
-                                val name = "${spec.kind}_${spec.label.replace("×", "x").replace(" ", "_")}_${mode}${tag}_${if (dark) "dark" else "light"}.png"
+                                val theme = if (spec.kind == "shelf") "clear" else if (dark) "dark" else "light"
+                                val name = "${spec.kind}_${spec.label.replace("×", "x").replace(" ", "_")}_${mode}${tag}_$theme.png"
                                 File(dir, name).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                             }
                         }
@@ -189,7 +191,7 @@ private fun draw(context: Context, kind: String, plan: app.fliphoto.widget.PxPla
         "calendar" -> WidgetComposer.calendar(context, plan, dark, samples, month ?: today?.let(YearMonth::from), today, none, days)
         "spread" -> WidgetComposer.wideMemory(context, plan, samples, today, none, count)
         "memories" -> WidgetComposer.smallMemory(context, plan, samples, today, none, minOf(count, 3))
-        else -> WidgetComposer.shelf(context, plan, dark, samples, today, none, books ?: 6)
+        else -> WidgetComposer.shelf(context, plan, samples, today, none, books ?: 6)
     }
 }
 
@@ -202,9 +204,10 @@ private fun loadSamples(context: Context): WidgetComposer.Samples =
     )
 
 /**
- * The packaged picker previews, sample photos only: the calendar and the shelf in English and
- * Chinese, light and dark (the shelf's books carry years and their number of photos); the two
- * "On This Day" widgets in English and Chinese (the photo looks the same in both themes).
+ * The packaged picker previews, sample photos only: the calendar in English and Chinese, light and
+ * dark; the shelf (transparent, the same in both themes; its books carry years and their number of
+ * photos) and the two "On This Day" widgets (the photo looks the same in both themes) in English
+ * and Chinese.
  */
 private fun exportPreviews(context: Context): String {
     val samples = loadSamples(context)
@@ -223,8 +226,8 @@ private fun exportPreviews(context: Context): String {
         val c = context.createConfigurationContext(config)
         for (dark in listOf(false, true)) {
             write("calendar_${lang}_${if (dark) "night" else "day"}", draw(c, "calendar", WidgetComposer.plan(c, wide, density = density), dark, samples, "sample"))
-            write("shelf_${lang}_${if (dark) "night" else "day"}", draw(c, "shelf", WidgetComposer.plan(c, wide, density = density), dark, samples, "sample"))
         }
+        write("shelf_$lang", draw(c, "shelf", WidgetComposer.plan(c, wide, density = density), false, samples, "sample"))
         write("spread_$lang", draw(c, "spread", WidgetComposer.plan(c, wide, density = density), false, samples, "sample"))
         write("memories_$lang", draw(c, "memories", WidgetComposer.plan(c, square, density = density), false, samples, "sample"))
     }

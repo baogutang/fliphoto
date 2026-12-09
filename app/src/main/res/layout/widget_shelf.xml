@@ -1,33 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bookshelf widget: the shelf (light + dark) in a flipper, a tap area per book, the next book's. -->
+<!-- Bookshelf widget: the shelf in a flipper, a tap area per book, the next book's.
+     No background: the books stand on the wallpaper. The root keeps the background id with
+     clipToOutline only so the launcher does not clip the widget to its rounded corners (it leaves
+     a widget alone whose background view clips itself); without a drawable its outline is just
+     its bounds, so nothing of the books' shadows is cut. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_frame_paper"
     android:clipToOutline="true"
     android:forceDarkAllowed="false">
 
     <ViewFlipper android:id="@+id/sh_flip"
         android:layout_width="match_parent" android:layout_height="match_parent"
         android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
-        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start">
-        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sh_0_day" style="@style/WidgetDay"
-                android:layout_width="match_parent" android:layout_height="match_parent"
-                android:importantForAccessibility="no" android:scaleType="fitXY" />
-            <ImageView android:id="@+id/sh_0_night" style="@style/WidgetNight"
-                android:layout_width="match_parent" android:layout_height="match_parent"
-                android:importantForAccessibility="no" android:scaleType="fitXY" />
-        </FrameLayout>
-        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sh_1_day" style="@style/WidgetDay"
-                android:layout_width="match_parent" android:layout_height="match_parent"
-                android:importantForAccessibility="no" android:scaleType="fitXY" />
-            <ImageView android:id="@+id/sh_1_night" style="@style/WidgetNight"
-                android:layout_width="match_parent" android:layout_height="match_parent"
-                android:importantForAccessibility="no" android:scaleType="fitXY" />
-        </FrameLayout>
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_shelf_leave">
+        <ImageView android:id="@+id/sh_0"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/sh_1"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
     </ViewFlipper>
 
     <!-- Tap areas, placed by the code over the books as drawn: a column per book (up to four),

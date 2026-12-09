@@ -312,15 +312,23 @@ internal fun shelfPeek(slots: Int): Float = if (slots <= 1) 0.20f else 0.35f
 /** The least of the next book that peeks in. */
 internal const val ShelfPeekMin = 0.18f
 
-/** Height the books aim at, as a share of the widget's: 80 % beside the next book (84 % for a single book), 86 % without it. */
-internal fun shelfTarget(slots: Int, withNext: Boolean): Float = when {
-    !withNext -> 0.86f
-    slots <= 1 -> 0.84f
-    else -> 0.80f
-}
+/**
+ * Height the books aim at, as a share of the widget's. They stand straight on the wallpaper (no
+ * card around them), so all the room they leave is the room their shadow needs.
+ */
+internal const val ShelfHeight = 0.91f
 
-/** Room at the ends of the row (dp): as much as above and below the books, within 10 to 16 dp. */
-internal fun shelfMargin(h: Float, bookH: Float): Float = ((h - bookH) / 2f).coerceIn(10f, 16f)
+/** Room the books' shadow needs above them (dp; the light falls from above, so little)… */
+internal const val ShelfAbove = 4.5f
+
+/** …below them (dp; the shadow falls down)… */
+internal const val ShelfBelow = 10f
+
+/** …and at the ends of the row (dp). */
+internal const val ShelfSide = 8.5f
+
+/** The tallest the books stand in an [h] dp high widget: [ShelfHeight] of it, leaving at least the shadow's room. */
+internal fun shelfTarget(h: Float): Float = min(h * ShelfHeight, h - ShelfAbove - ShelfBelow).coerceAtLeast(0f)
 
 /** How the books of a row stand: their height (dp), width for height, the room between them (dp), the share of the next book that shows. */
 internal class ShelfFit(val bookH: Float, val aspect: Float, val gap: Float, val peek: Float) {
@@ -345,13 +353,13 @@ internal fun shelfFit(w: Float, h: Float, slots: Int, withNext: Boolean): ShelfF
     fun width(f: ShelfFit): Float {
         val bw = f.bookW
         return when {
-            !withNext -> k * bw + (k - 1) * f.gap + 2 * shelfMargin(h, f.bookH)
+            !withNext -> k * bw + (k - 1) * f.gap + 2 * ShelfSide
             // A single book stands in the middle, with room for the next one beside it.
             k == 1 -> bw * (1 + 2 * f.peek) + 2 * f.gap
-            else -> shelfMargin(h, f.bookH) + k * bw + k * f.gap + f.peek * bw
+            else -> ShelfSide + k * bw + k * f.gap + f.peek * bw
         }
     }
-    val target = h * shelfTarget(k, withNext)
+    val target = shelfTarget(h)
     for (i in 0..50) {
         val f = at(i / 50f, target)
         if (width(f) <= w) return f
@@ -362,14 +370,20 @@ internal fun shelfFit(w: Float, h: Float, slots: Int, withNext: Boolean): ShelfF
 }
 
 /**
- * The most books (one to four) that stand side by side at least 62 % of the widget's height and
- * 75 dp wide (room for a title on the cover).
+ * The most books (one to four) that stand side by side at least [ShelfLeast] of the widget's
+ * height and 75 dp wide (room for a title on the cover).
  */
 internal fun shelfCapacity(w: Float, h: Float, withNext: Boolean): Int =
     (4 downTo 2).firstOrNull {
         val f = shelfFit(w, h, it, withNext)
-        f.bookH >= h * 0.62f && f.bookW >= 75f
+        f.bookH >= h * ShelfLeast && f.bookW >= 75f
     } ?: 1
+
+/**
+ * Rather fewer, larger books than more books standing lower than this share of the height: with
+ * no card around them, small books would only leave a band of bare wallpaper above and below.
+ */
+internal const val ShelfLeast = 0.75f
 
 /**
  * Books on a page of a [w]×[h] dp shelf of [total] books: all of them if they fit without the next
@@ -383,8 +397,8 @@ internal fun shelfSlots(w: Float, h: Float, total: Int): Int {
 /**
  * Where the books of one page stand in a [w]×[h] dp widget, in one row: [n] books of a page of
  * [slots], all as large as a full page's (a short last page stands centred where the full page
- * stands), as much room above as below; the row centred, or, with [withNext], starting as far from
- * the left edge as the books stand from the top, the next book cut off by the right edge.
+ * stands); the books with their shadow's room ([ShelfAbove], [ShelfBelow]) in the middle of the
+ * height; the row centred, or, with [withNext], ending at the next book, which the right edge cuts off.
  */
 internal class ShelfRow(val w: Float, val h: Float, val n: Int, val slots: Int, val withNext: Boolean) {
     private val fit = shelfFit(w, h, slots, withNext)
@@ -392,7 +406,7 @@ internal class ShelfRow(val w: Float, val h: Float, val n: Int, val slots: Int, 
     val bookW: Float = fit.bookW
     /** Share of the next book that shows. */
     val peek: Float = fit.peek
-    val top: Float = (h - bookH) / 2f
+    val top: Float = ShelfAbove + ((h - bookH - ShelfAbove - ShelfBelow) / 2f).coerceAtLeast(0f)
     val bottom: Float get() = top + bookH
     /** Room between two books. */
     val gap: Float
@@ -404,13 +418,12 @@ internal class ShelfRow(val w: Float, val h: Float, val n: Int, val slots: Int, 
     init {
         val k = slots.coerceAtLeast(1)
         val count = n.coerceIn(0, k)
-        val margin = shelfMargin(h, bookH)
         // The room the full page's books take, and where they start.
         val start: Float
         val end: Float
         if (!withNext) {
             // Room to spare widens the gaps (up to the most), then the margins.
-            val spare = (w - (k * bookW + (k - 1) * fit.gap + 2 * margin)).coerceAtLeast(0f)
+            val spare = (w - (k * bookW + (k - 1) * fit.gap + 2 * ShelfSide)).coerceAtLeast(0f)
             gap = if (k > 1) min(max(fit.gap, ShelfGapMax), fit.gap + spare / (k + 1)) else fit.gap
             nextLeft = null
             start = 0f
@@ -422,7 +435,7 @@ internal class ShelfRow(val w: Float, val h: Float, val n: Int, val slots: Int, 
             end = w
         } else {
             val peekAt = w - peek * bookW
-            val spare = (peekAt - (margin + k * bookW + k * fit.gap)).coerceAtLeast(0f)
+            val spare = (peekAt - (ShelfSide + k * bookW + k * fit.gap)).coerceAtLeast(0f)
             gap = min(max(fit.gap, ShelfGapMax), fit.gap + spare / (k + 2))
             nextLeft = peekAt
             end = peekAt - gap

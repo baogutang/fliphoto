@@ -156,12 +156,11 @@ internal object WidgetComposer {
 
     // ---------------------------------------------------------------------------- shelf
 
-    /** The bookshelf, its first page. [samples]: [count] sample books instead of the library. */
-    fun shelf(context: Context, plan: PxPlan, dark: Boolean, samples: Samples? = null, today: LocalDate? = null, noAccess: Boolean = false, count: Int = 6): Bitmap {
+    /** The bookshelf, its first page (transparent around the books). [samples]: [count] sample books instead of the library. */
+    fun shelf(context: Context, plan: PxPlan, samples: Samples? = null, today: LocalDate? = null, noAccess: Boolean = false, count: Int = 6): Bitmap {
         val day = today ?: LocalDate.now()
         val zone = ZoneId.systemDefault()
         val kit = WidgetKit.get(context)
-        val ink = WidgetInk(dark)
         val w = plan.w / plan.dp
         val h = plan.h / plan.dp
         if (samples != null) {
@@ -174,7 +173,7 @@ internal object WidgetComposer {
             val ch = kotlin.math.ceil(row.bookH * plan.dp).toInt().coerceAtLeast(1)
             val all = ShelfRenderer.sampleBooks(context, day.year, count) { k -> scaleCover(pics[k % pics.size], cw, ch) }
             val next = if (withNext) all[(range.last + 1).mod(all.size)] else null
-            return ShelfRenderer.draw(context, kit, ink, plan, row, range.map { all[it] }, next, MediaAccess.Full)
+            return ShelfRenderer.draw(context, kit, plan, row, range.map { all[it] }, next, MediaAccess.Full)
         }
         val key = if (noAccess) NoAccessKey else WidgetLibrary.key(context)
         val settings = if (key.access == MediaAccess.None) WidgetSettings.Empty else WidgetSettings.read(context)
@@ -186,7 +185,7 @@ internal object WidgetComposer {
         val row = ShelfRow(w, h, range.count(), slots, withNext)
         val books = if (facts == null) emptyList() else ShelfRenderer.resolve(context, key, settings, facts, entries, range.toList(), plan, row, zone)
         val next = if (facts == null || !withNext) null else ShelfRenderer.resolve(context, key, settings, facts, entries, listOf((range.last + 1).mod(entries.size)), plan, row, zone).firstOrNull()
-        return ShelfRenderer.draw(context, kit, ink, plan, row, books, next, key.access)
+        return ShelfRenderer.draw(context, kit, plan, row, books, next, key.access)
     }
 }
 
@@ -202,8 +201,15 @@ internal object WidgetPreviews {
     private const val Day = "preview_day"
     private const val MinGapMs = 2L * 60 * 60 * 1000
 
-    /** A widget kind's preview: its light picture and its dark one (null when it looks the same). */
-    private class Kind(val provider: Class<*>, val draw: (Context) -> Pair<Bitmap, Bitmap?>)
+    /** A widget kind's preview, as views to send. */
+    private class Kind(val provider: Class<*>, val views: (Context) -> RemoteViews)
+
+    /** A preview on the photo widgets' backdrop: a light picture and a dark one (null when it looks the same). */
+    private fun framed(context: Context, day: Bitmap, night: Bitmap?) =
+        RemoteViews(context.packageName, R.layout.widget_generated_preview).apply {
+            setImageViewBitmap(R.id.gp_day, day)
+            setImageViewBitmap(R.id.gp_night, night ?: day)
+        }
 
     private val Wide = WidgetDp(340f, 170f)
     private val Square = WidgetDp(170f, 170f)
@@ -211,13 +217,15 @@ internal object WidgetPreviews {
     private val kinds = listOf(
         Kind(CalendarBookWidget::class.java) { c ->
             val p = WidgetComposer.plan(c, Wide, 420_000)
-            WidgetComposer.calendar(c, p, false) to WidgetComposer.calendar(c, p, true)
+            framed(c, WidgetComposer.calendar(c, p, false), WidgetComposer.calendar(c, p, true))
         },
-        Kind(MemoriesSpreadWidget::class.java) { c -> WidgetComposer.wideMemory(c, WidgetComposer.plan(c, Wide, 420_000)) to null },
-        Kind(MemoriesWidget::class.java) { c -> WidgetComposer.smallMemory(c, WidgetComposer.plan(c, Square, 220_000)) to null },
+        Kind(MemoriesSpreadWidget::class.java) { c -> framed(c, WidgetComposer.wideMemory(c, WidgetComposer.plan(c, Wide, 420_000)), null) },
+        Kind(MemoriesWidget::class.java) { c -> framed(c, WidgetComposer.smallMemory(c, WidgetComposer.plan(c, Square, 220_000)), null) },
+        // The shelf has no backdrop: its own transparent preview layout, one picture for both themes.
         Kind(BookshelfWidget::class.java) { c ->
-            val p = WidgetComposer.plan(c, Wide, 420_000)
-            WidgetComposer.shelf(c, p, false) to WidgetComposer.shelf(c, p, true)
+            RemoteViews(c.packageName, R.layout.widget_shelf_preview).apply {
+                setImageViewBitmap(R.id.sp_picture, WidgetComposer.shelf(c, WidgetComposer.plan(c, Wide, 420_000)))
+            }
         },
     )
 
@@ -252,11 +260,7 @@ internal object WidgetPreviews {
         if (!newDay && last != null && last != "none" && now - prefs.getLong(At, 0L) in 0 until MinGapMs) return
         var sent = 0
         for (k in kinds) {
-            val views = RemoteViews(context.packageName, R.layout.widget_generated_preview)
-            val (day, night) = k.draw(context)
-            views.setImageViewBitmap(R.id.gp_day, day)
-            views.setImageViewBitmap(R.id.gp_night, night ?: day)
-            val ok = manager.setWidgetPreview(ComponentName(context, k.provider), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views)
+            val ok = manager.setWidgetPreview(ComponentName(context, k.provider), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, k.views(context))
             if (ok) sent++ else Log.i(Tag, "preview of ${k.provider.simpleName} not taken (rate limit)")
         }
         Log.i(Tag, "sent $sent widget previews")

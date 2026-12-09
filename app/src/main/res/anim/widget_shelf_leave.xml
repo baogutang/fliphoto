@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The shelf's page leaves: it turns away about its left edge like the other widgets' pages, and
+     fades as it goes. The shelf has no paper, so the next books show through between the leaving
+     ones from the start; fading, the old books give way to them evenly instead of in slivers. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false">
+    <scale
+        android:interpolator="@android:interpolator/accelerate_quad"
+        android:duration="340"
+        android:fromXScale="1" android:toXScale="0"
+        android:fromYScale="1" android:toYScale="1"
+        android:pivotX="0%" android:pivotY="50%" />
+    <alpha
+        android:interpolator="@android:interpolator/decelerate_quad"
+        android:duration="260"
+        android:fromAlpha="1" android:toAlpha="0" />
+</set>
