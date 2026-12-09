@@ -168,6 +168,19 @@ internal class CardStage(
     /** Nothing lifted, no transition: list edits may run. */
     val isIdle: Boolean get() = lifted == null
 
+    /** Called on every keep or delete decision (swipe, button or detail), e.g. to retire a tip. */
+    var onDecision: () -> Unit = {}
+
+    /** Photos this wheel marked, oldest first: "undo last" only ever takes back this wheel's own. */
+    private var ownMarks by mutableStateOf<List<Long>>(emptyList())
+
+    /** The newest of [ownMarks] that is still pending, or null. */
+    val undoable: Long?
+        get() {
+            val pending = queue.pendingIds
+            return ownMarks.lastOrNull { it in pending }
+        }
+
     fun discardInaccessibleCard() {
         swipeJob?.cancel()
         detailJob?.cancel()
@@ -266,14 +279,39 @@ internal class CardStage(
         val delete = (x > DeleteAt * w && vx > FlingBack) || (vx > FlingDelete && x > 0.04f * w)
         val keep = !delete && ((x < -KeepAt * w && vx < -FlingBack) || (vx < -FlingDelete && x < -0.03f * w))
         when {
-            delete -> deleteLifted(vx)
+            delete -> {
+                onDecision()
+                deleteLifted(vx)
+            }
             keep -> {
+                onDecision()
                 val next = liftedIndex + 1
                 springBack(vx)
                 scope.launch { wheel.animateToIndex(next) }
             }
             else -> springBack(vx)
         }
+    }
+
+    /** The 留着 button: as a left swipe, on to the next photo. */
+    fun keepSelected() {
+        if (lifted != null || wheel.isMoving) return
+        val next = wheel.nearestIndex + 1
+        if (model.entries.getOrNull(next - 1) == null) return
+        onDecision()
+        haptics.wheelDetent(0.7f)
+        scope.launch { wheel.animateToIndex(next) }
+    }
+
+    /** The 待删 button: as a right swipe, the selected card flies off and is marked. */
+    fun deleteSelected() {
+        if (lifted != null || wheel.isMoving) return
+        val i = wheel.nearestIndex
+        val e = model.entries.getOrNull(i) ?: return
+        onDecision()
+        lift(e, i)
+        glow = 0.7f
+        deleteLifted(0f)
     }
 
     /** The gesture was cancelled (the card left, the system took the touch). */
@@ -339,6 +377,7 @@ internal class CardStage(
 
     fun markFromComparison(photo: Photo) {
         queue.mark(photo)
+        ownMarks = ownMarks + photo.id
         model.hide(photo.id)
         feedbackDelete()
     }
@@ -354,6 +393,7 @@ internal class CardStage(
      */
     private fun commitDelete(entry: WheelEntry, index: Int) {
         queue.mark(entry.photo)
+        ownMarks = ownMarks + entry.id
         model.hide(entry.id)
         val n = model.entries.size
         muteListEditDetents()
@@ -409,7 +449,10 @@ internal class CardStage(
      */
     fun undoLast() {
         if (lifted != null && (phase != DetailPhase.None || dragging)) return
-        val photo = queue.undoLast() ?: return
+        val id = undoable ?: return
+        ownMarks = ownMarks.dropLastWhile { it != id }.dropLast(1)
+        queue.unmark(id)
+        val photo = model.source.firstOrNull { it.id == id } ?: return
         // A card still flying out (or springing back) is done with.
         swipeJob?.cancel()
         swipeJob = null
@@ -556,6 +599,7 @@ internal class CardStage(
     /** Detail 留着: close, then turn to the next photo. */
     fun keepFromDetail() {
         if (phase != DetailPhase.Open) return
+        onDecision()
         closeDetail(After.Next)
     }
 
@@ -563,6 +607,7 @@ internal class CardStage(
     fun deleteFromDetail() {
         if (phase != DetailPhase.Open) return
         val e = lifted ?: return
+        onDecision()
         val i = liftedIndex
         frozen = wheel.itemPose(i)
         feedbackDelete()

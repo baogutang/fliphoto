@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.fliphoto.cleanup.isCleanupScreenshot
 import app.fliphoto.cleanup.recommendationScore
+import app.fliphoto.cleanup.recommendedOrder
 import app.fliphoto.data.Photo
 import app.fliphoto.media.SimilarGroup
 import app.fliphoto.stage.LocalizedFormats
@@ -194,6 +195,18 @@ internal class PhotoWheelModel private constructor(
         entries = buildVisible()
     }
 
+    /** Puts photos back (marks taken back elsewhere, e.g. on the review page). */
+    fun unhideAll(ids: Set<Long>) {
+        val back = ids.filterTo(HashSet()) { it in hidden }
+        if (back.isEmpty()) return
+        if (back.size <= 4) {
+            for (id in back) unhide(id)
+            return
+        }
+        hidden = hidden - back
+        entries = buildVisible()
+    }
+
     /** Puts one photo back at its place in the order. */
     fun unhide(id: Long) {
         if (id !in hidden) return
@@ -254,18 +267,26 @@ internal class PhotoWheelModel private constructor(
         val comparator = when (order) {
             PhotoWheelOrder.Date -> date
             PhotoWheelOrder.Size -> compareByDescending<Photo> { it.sizeBytes }.then(date)
-            PhotoWheelOrder.Recommended -> {
-                val scores = source.associate { p ->
+            PhotoWheelOrder.Recommended -> null
+        }
+        val all = if (comparator != null) {
+            source.sortedWith(comparator)
+        } else {
+            // Similar photos stay together, best shot first (recommendedOrder).
+            recommendedOrder(
+                source,
+                idOf = { it.id },
+                groupOf = groupById::get,
+                score = { p ->
                     val group = groupById[p.id]
-                    p.id to recommendationScore(
+                    recommendationScore(
                         group != null && group.bestId != p.id,
                         p.isCleanupScreenshot, p.isVideo, p.durationMs, p.sizeBytes,
                     )
-                }
-                compareByDescending<Photo> { scores.getValue(it.id) }.then(date)
-            }
+                },
+                newerFirst = date,
+            )
         }
-        val all = source.sortedWith(comparator)
         val r = HashMap<Long, Int>(all.size * 2)
         all.forEachIndexed { i, p -> r[p.id] = i }
         ordered = all
