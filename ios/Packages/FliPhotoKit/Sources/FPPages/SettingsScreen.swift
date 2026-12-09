@@ -75,17 +75,17 @@ public struct SettingsScreen: View {
                     section(Text("手感", bundle: .module)) {
                         toggle(Text("声音", bundle: .module), hint: Text("翻页、开合书本的声音", bundle: .module),
                                identifier: "settings.sound",
-                               isOn: Binding(get: { store.soundEnabled }, set: store.setSoundEnabled))
+                               isOn: Binding(get: { store.soundEnabled }, set: { store.setSoundEnabled($0) }))
                         toggle(Text("触感", bundle: .module), hint: Text("转动、翻页时的轻微震动", bundle: .module),
                                identifier: "settings.haptics",
-                               isOn: Binding(get: { store.hapticsEnabled }, set: store.setHapticsEnabled))
+                               isOn: Binding(get: { store.hapticsEnabled }, set: { store.setHapticsEnabled($0) }))
                     }
 
                     section(Text("原图", bundle: .module)) {
                         toggle(Text("放大时下载 iCloud 原图", bundle: .module),
                                hint: Text("下载由系统照片服务完成。关闭后，放大时仅使用本机已有的版本。", bundle: .module),
                                identifier: "settings.icloud",
-                               isOn: Binding(get: { store.iCloudOriginalsEnabled }, set: store.setICloudOriginalsEnabled))
+                               isOn: Binding(get: { store.iCloudOriginalsEnabled }, set: { store.setICloudOriginalsEnabled($0) }))
                     }
 
                     if onOpenCleanupStats != nil || onOpenRecentlyDeleted != nil {
