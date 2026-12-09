@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN" class="no-js">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FliPhoto：把相册按年装订成书</title>
+<meta name="description" content="FliPhoto 把手机相册按年份做成一本本能翻的月历书。完全离线，没有网络权限，免费开源。Android 11（API 30）及以上可下载 APK。iOS 和 iPadOS 版开发中，提供未签名 IPA。">
+<link rel="canonical" href="https://fliphoto.baogutang.top/">
+<link rel="alternate" hreflang="zh-Hans" href="https://fliphoto.baogutang.top/">
+<link rel="alternate" hreflang="en" href="https://fliphoto.baogutang.top/en/">
+<link rel="alternate" hreflang="x-default" href="https://fliphoto.baogutang.top/en/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f5f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141415" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/img/fliphoto-icon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="assets/img/fliphoto-icon-16.png">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/img/fliphoto-icon-192.png">
+<link rel="apple-touch-icon" href="assets/img/fliphoto-apple-touch-icon.png">
+<link rel="preload" href="assets/fonts/fliphoto-numerals-black.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/css/site.css">
+<link rel="stylesheet" href="assets/css/photos.css">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="FliPhoto">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="FliPhoto：把相册按年装订成书">
+<meta property="og:description" content="每年一本月历书，每天一格照片。完全离线，免费开源。">
+<meta property="og:url" content="https://fliphoto.baogutang.top/">
+<meta property="og:image" content="https://fliphoto.baogutang.top/assets/img/fliphoto-og-zh.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="FliPhoto 的图标和一本摊开的月历书">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"FliPhoto","softwareVersion":"0.9.0","operatingSystem":"Android 11+","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"applicationCategory":"PhotographyApplication","offers":{"@type":"Offer","price":"0","priceCurrency":"CNY"},"url":"https://fliphoto.baogutang.top/","downloadUrl":"https://github.com/baogutang/fliphoto/releases/latest","inLanguage":"zh-CN"}
+</script>
+<script>(function(d){d.classList.remove('no-js');if(!matchMedia('(prefers-reduced-motion: reduce)').matches)d.classList.add('motion','intro')})(document.documentElement)</script>
+<script src="assets/js/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+
+<header class="site-head">
+  <a class="brand" href="./"><img src="assets/img/fliphoto-icon-96.png" alt="" width="34" height="34">FliPhoto</a>
+  <nav class="site-nav" aria-label="主导航">
+    <a class="nav-wide" href="#wheel">怎么用</a>
+    <a class="nav-wide" href="#privacy">隐私</a>
+    <a class="nav-wide nav-github" href="https://github.com/baogutang/fliphoto" aria-label="GitHub 上的源代码"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></a>
+    <a class="nav-lang" href="en/" hreflang="en" lang="en">EN</a>
+    <a class="pill pill-primary pill-small" href="#download">下载</a>
+  </nav>
+</header>
+
+<main id="main">
+
+  <!-- 首屏：一本能翻的书 -->
+  <section class="hero" id="book" aria-labelledby="hero-title">
+    <div class="blobs" aria-hidden="true">
+      <span class="blob violet" style="left:40%;top:27.5%;width:52%"></span>
+      <span class="blob lemon" style="left:58%;top:36%;width:48%;--alpha:.8"></span>
+      <span class="blob violet" style="left:56%;top:66%;width:52%;--alpha:.55"></span>
+      <span class="blob lemon" style="left:40%;top:75%;width:52%;--alpha:.85"></span>
+      <span class="blob pink" style="left:55%;top:85.5%;width:44%"></span>
+    </div>
+    <div class="hero-copy">
+      <h1 id="hero-title">把相册按年装订成书</h1>
+      <p class="lede">每年一本月历书，每天一格照片。完全离线，免费开源。</p>
+    </div>
+
+    <div class="book-wrap">
+      <div class="book-floor" aria-hidden="true"></div>
+      <div class="book" tabindex="0" role="group" aria-roledescription="书" aria-label="演示：月历书" aria-describedby="book-hint">
+        <div class="book-press" aria-hidden="true">
+          <div class="half half-l"><div class="pg pg-l"><div class="spread cover"><span class="cover-year">2026</span></div></div></div>
+          <div class="half half-r"><div class="pg pg-r"><div class="spread cover"><span class="cover-year">2026</span><span class="cover-mark">FliPhoto</span></div></div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="book-bar">
+      <button class="round" type="button" data-act="prev" aria-label="上一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <span class="book-label" aria-hidden="true">封面<span class="num">2026</span></span>
+      <button class="round" type="button" data-act="next" aria-label="下一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      <button class="round sound" type="button" data-act="sound" aria-pressed="false" aria-label="翻页声"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor" stroke="none"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg></button>
+      <span class="sr-only book-status" aria-live="polite"></span>
+    </div>
+    <p class="book-hint" id="book-hint">按住书页左右拖，或者点左右两半翻页。书里的示例照片来自 Unsplash。</p>
+
+    <div class="hero-actions">
+      <a class="pill pill-primary" href="https://github.com/baogutang/fliphoto/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>下载 Android 版</a>
+      <a class="pill" href="https://github.com/baogutang/fliphoto"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.7 5.4-5.27 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>在 GitHub 查看源码</a>
+    </div>
+    <p class="hero-note">应用界面支持简体中文和英文。</p>
+  </section>
+
+  <!-- 一、转轮选书 -->
+  <section class="wheel-sec" id="wheel" aria-labelledby="wheel-title">
+    <div class="wheel-copy chapter-copy">
+      <h2 id="wheel-title">一年一本，转着选</h2>
+      <p>打开 App，相册里每一年的照片已经装订好，一本本沿着大圆弧排开。手指一甩能转过好几年，停下时正好落在一本书上。</p>
+      <p>排在最前面的是「那年今日」：往年今天拍的照片，单独成一本。Android、iPhone 和 iPad 都能把「那年今日」作为小组件放到桌面。</p>
+      <p class="hint hint-mouse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/></svg>滚动或按住拖动来转；点中间那本，在上面翻开它。</p>
+      <p class="hint hint-touch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></svg>上下滑动来转；点中间那本，在上面翻开它。</p>
+      <p class="hint hint-still"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V11m0-.5a1.5 1.5 0 0 1 3 0v4.5a6 6 0 0 1-6 6h-.6a6 6 0 0 1-4.9-2.6L4.6 15a1.5 1.5 0 0 1 2.4-1.8L9 15"/></svg>点一本书，把它转到中间；再点一下，在上面翻开它。</p>
+    </div>
+    <div class="wheel-track">
+      <div class="wheel-sticky">
+        <div class="wheel-stage" role="group" aria-label="书架">
+          <div class="blobs" aria-hidden="true">
+            <span class="blob peach" style="left:33%;top:53%;width:66cqw;--alpha:.85"></span>
+            <span class="blob violet" data-drift="1" style="left:36%;top:27.5%;width:48cqw;--alpha:.8"></span>
+            <span class="blob lemon" data-drift=".6" style="left:60%;top:38%;width:34cqw;--alpha:.7"></span>
+            <span class="blob pink" data-drift=".8" style="left:64%;top:63.5%;width:40cqw;--alpha:.6"></span>
+            <span class="blob lemon" data-drift="1" style="left:30%;top:75.5%;width:46cqw;--alpha:.8"></span>
+            <span class="blob pink" data-drift=".6" style="left:58%;top:88.5%;width:36cqw;--alpha:.45"></span>
+          </div>
+          <div class="wheel-tools">
+            <span id="spine-label">书脊</span>
+            <div class="swatches" role="radiogroup" aria-labelledby="spine-label"></div>
+          </div>
+          <span class="sr-only wheel-status" aria-live="polite"></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 二、翻月历 -->
+  <section class="chapter" id="flip" aria-labelledby="flip-title">
+    <div class="sec-blobs" aria-hidden="true">
+      <span class="blob violet" style="left:76%;top:30%;width:min(60vw,640px);--alpha:.55"></span>
+      <span class="blob lemon" style="left:84%;top:62%;width:min(50vw,520px);--alpha:.6"></span>
+    </div>
+    <div class="flip-sec">
+      <div class="chapter-copy">
+        <h2 id="flip-title">像翻一本真书</h2>
+        <p>打开书就到当月。书页跟着手指翻动，可以停在半空，也可以连翻几个月。翻页声和触感都可以关闭。</p>
+        <dl class="facts">
+          <div><dt>十二张跨页</dt><dd>一个月一张。哪天拍了照片，那一格就铺满那天的照片，几张就标几。</dd></div>
+          <div><dt>点一下那天</dt><dd>直接进入那天的照片。</dd></div>
+          <div><dt>横着拿</dt><dd>书和照片转盘都会自动转正。</dd></div>
+        </dl>
+      </div>
+      <figure class="shot" data-shot="book-portrait">
+        <div class="phone">
+          <img src="assets/shots/book-portrait-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+               alt="2026 年十二月的月历跨页，日期格里有照片和张数角标">
+        </div>
+        <figcaption><strong>月历书</strong></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 三、转盘清理 -->
+  <section class="night" id="clean" aria-labelledby="clean-title">
+    <div class="night-grid">
+      <div class="chapter-copy">
+        <h2 id="clean-title">删掉不要的，就在当天</h2>
+        <p>在月历上点某一天，那天的照片沿着圆弧排开，背景全黑，只看照片。</p>
+        <p>照片转盘可按日期、按大小或按推荐顺序排列。往右拖把照片加入待删除列表，确认前可以撤销，也能看到预计腾出的空间。</p>
+        <p>可以按相似照片、截图、长视频、大文件和连拍分类清理。相似照片在本机分组，可并排对比。清理记录按年、月显示热力图和累计腾出的空间。</p>
+        <p class="note">确认清理后，照片只移到系统回收站（「最近删除」），30 天内可恢复。</p>
+        <p class="hint" id="pw-help"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg>试试把中间那张往右拖。<span class="hint-keys">键盘：↑ ↓ 选择，→ 删除，← 留着，回车放大。</span></p>
+      </div>
+      <div class="pw" tabindex="0" role="group" aria-roledescription="照片转盘" aria-label="演示：照片转盘" aria-describedby="pw-help">
+        <div class="pw-glow" aria-hidden="true"></div>
+        <div class="pw-pointer" aria-hidden="true"></div>
+        <div class="pw-trash" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/></svg></div>
+        <div class="pw-keep" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+        <div class="pw-pending" hidden><span class="pw-count"></span><button class="pill" type="button" data-act="undo">撤销</button></div>
+        <div class="pw-bar">
+          <button class="pill" type="button" data-act="keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>留着</button>
+          <button class="pill pill-delete" type="button" data-act="delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/></svg>删除</button>
+        </div>
+        <div class="pw-detail">
+          <div class="pw-detail-top"><b></b><span></span></div>
+          <div class="pw-detail-bar">
+            <button class="round" type="button" data-act="close" aria-label="收起"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+            <button class="pill" type="button" data-act="keep"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>留着</button>
+            <button class="pill pill-delete" type="button" data-act="delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/></svg>删除</button>
+          </div>
+        </div>
+        <div class="pw-empty" hidden><span>这里已经清理完了</span><button class="pill" type="button" data-act="reset">重来一遍</button></div>
+      </div>
+      <p class="sr-only pw-live" aria-live="polite"></p>
+    </div>
+
+    <div class="night-more">
+      <figure class="shot" data-shot="photo-detail">
+        <div class="phone">
+          <img src="assets/shots/photo-detail-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+               alt="黑色背景上的拉面照片，顶部显示拍摄日期和文件大小">
+        </div>
+        <figcaption><strong>照片详情</strong></figcaption>
+      </figure>
+      <div class="chapter-copy">
+        <h3 class="sub-title">点一下，放大看</h3>
+        <p>在详情页可以双指缩放、查看拍摄信息，也可以直接播放视频。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 还有 -->
+  <section class="chapter" id="more" aria-labelledby="more-title">
+    <div class="more-sec">
+      <div class="chapter-copy">
+        <h2 id="more-title">还有</h2>
+      </div>
+      <div class="more-row">
+        <figure class="shot" data-shot="cover-picker">
+          <div class="phone">
+            <img src="assets/shots/cover-picker-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+                 alt="选择封面页，显示多张候选封面和八种书脊色">
+          </div>
+          <figcaption><strong>封面选择</strong>每本书都能换封面照片，书脊有 8 种颜色。</figcaption>
+        </figure>
+
+        <figure class="shot" data-shot="timeline">
+          <div class="phone">
+            <img src="assets/shots/timeline-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+                 alt="按月分组的照片网格，视频缩略图上标有时长">
+          </div>
+          <figcaption><strong>时间轴</strong>整个相册按月份排列，滑动就能跨月浏览。</figcaption>
+        </figure>
+
+        <figure class="shot" data-shot="settings">
+          <div class="phone">
+            <img src="assets/shots/settings-zh.webp" width="648" height="1440" loading="lazy" decoding="async"
+                 alt="设置页，显示声音和触感开关、已腾出的空间和清理记录入口">
+          </div>
+          <figcaption><strong>设置</strong>声音和触感可以分别关掉，还能看到清理一共腾出了多少空间。</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- 隐私 -->
+  <section class="chapter" id="privacy" aria-labelledby="privacy-title">
+    <div class="sec-blobs" aria-hidden="true">
+      <span class="blob peach" style="left:72%;top:46%;width:min(70vw,700px);--alpha:.6"></span>
+      <span class="blob violet" style="left:88%;top:20%;width:min(46vw,460px);--alpha:.45"></span>
+    </div>
+    <div class="privacy-sec">
+      <div class="chapter-copy">
+        <h2 id="privacy-title">Android 零网络权限</h2>
+        <p class="strong">没有账号、广告或统计追踪。相似照片在设备上分组，也可以只授权读取选中的照片。</p>
+        <p>iOS 和 iPadOS 版采用离线设计。放大查看 iCloud 里的照片时，系统可按需下载原图，这项功能可以在设置中关闭。</p>
+        <p class="plain">免费，没有付费功能。源代码全部公开，可以自己核对，也可以自己编译。</p>
+      </div>
+      <div class="colophon">
+        <span class="brandline">FliPhoto</span>
+        <h3>Android 不申请的网络权限</h3>
+        <ul class="perm">
+          <li class="absent"><span>访问网络</span><code>INTERNET</code></li>
+          <li class="absent"><span>查看网络状态</span><code>ACCESS_NETWORK_STATE</code></li>
+        </ul>
+        <a class="src" href="https://github.com/baogutang/fliphoto/blob/HEAD/app/src/main/AndroidManifest.xml">在 GitHub 上看 AndroidManifest.xml</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- 下载 -->
+  <section class="chapter" id="download" aria-labelledby="download-title">
+    <div class="dl-sec">
+      <div class="chapter-copy">
+        <h2 id="download-title">下载</h2>
+        <p>当前版本 <strong>0.9.0</strong></p>
+      </div>
+      <ul class="toc">
+        <li>
+          <span class="plat">Android</span><span class="lead" aria-hidden="true"></span>
+          <span class="state"><span>Android 11（API 30）及以上，正式 APK 约 17 MB</span><a class="pill pill-primary" href="https://github.com/baogutang/fliphoto/releases/latest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>下载 APK</a></span>
+        </li>
+        <li>
+          <span class="plat">iOS / iPadOS</span><span class="lead" aria-hidden="true"></span>
+          <span class="state"><span>18 及以上，开发中，需自行签名</span><a class="pill" href="https://github.com/baogutang/fliphoto/releases/latest">下载未签名 IPA</a></span>
+        </li>
+        <li>
+          <span class="plat">Mac</span><span class="lead" aria-hidden="true"></span>
+          <span class="state"><strong>计划中</strong></span>
+        </li>
+      </ul>
+
+      <div class="dl-more" id="source">
+        <div>
+          <h3>从源码构建</h3>
+          <pre class="code" id="build-cmd"><span class="prompt">$ </span>git clone https://github.com/baogutang/fliphoto.git &amp;&amp; cd fliphoto
+<span class="prompt">$ </span>./gradlew assembleDebug</pre>
+          <button class="pill pill-small copy-btn" type="button" data-copy="build-cmd" data-done="已复制">复制命令</button>
+          <p>需要 JDK 17 及以上和 Android SDK（compileSdk 35）。仓库已包含 Gradle Wrapper，调试 APK 生成在 <code>app/build/outputs/apk/debug/app-debug.apk</code>。</p>
+        </div>
+        <div>
+          <h3>开源许可与致谢</h3>
+          <p>FliPhoto 以 GPL-3.0 协议开源，源代码在 <a href="https://github.com/baogutang/fliphoto">GitHub</a>。</p>
+          <ul class="credits">
+            <li>数字字体：<a href="https://github.com/clauseggers/Playfair-Display">Playfair Display</a>，SIL Open Font License 1.1</li>
+            <li>示例照片：Unsplash 上 37 位摄影师的作品，<a href="https://unsplash.com/license">Unsplash License</a></li>
+            <li>翻页音效：Kenney 的 <a href="https://kenney.nl/assets/rpg-audio">RPG Audio</a>，CC0</li>
+          </ul>
+          <div class="links">
+            <a class="pill pill-small" href="https://github.com/baogutang/fliphoto/blob/HEAD/LICENSE">许可证 GPL-3.0</a>
+            <a class="pill pill-small" href="https://github.com/baogutang/fliphoto/blob/HEAD/site/THIRD_PARTY.md">本站用到的第三方素材</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="foot-inner">
+    <div class="foot-brand"><img src="assets/img/fliphoto-icon-96.png" alt="" width="28" height="28"><b>FliPhoto</b><span>把相册按年装订成书</span></div>
+    <p>FliPhoto 以 GPL-3.0 协议开源。本站不用 Cookie，不加载任何第三方资源。</p>
+    <nav class="foot-links" aria-label="页脚">
+      <a href="https://github.com/baogutang/fliphoto">GitHub</a>
+      <a href="https://github.com/baogutang/fliphoto/releases/latest">下载</a>
+      <a href="en/" hreflang="en" lang="en">English</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

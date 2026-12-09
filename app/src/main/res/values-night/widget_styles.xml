@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="WidgetDay">
+        <item name="android:visibility">gone</item>
+    </style>
+    <style name="WidgetNight">
+        <item name="android:visibility">visible</item>
+    </style>
+
+    <!-- Dark paper: a deep warm grey, not black. -->
+    <color name="widget_paper">#FF2A2724</color>
+</resources>

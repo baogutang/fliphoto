@@ -1,0 +1,38 @@
+# Build output
+build/
+.gradle/
+.kotlin/
+captures/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.ap_
+
+# Machine-specific
+local.properties
+
+# Dev working copies, phone screenshots and session scripts (see scripts/dev/fp)
+.work/
+.shots/
+.s/
+
+# IDE and OS files
+.idea/
+*.iml
+.vscode/
+.fleet/
+.DS_Store
+
+# Signing keys
+*.jks
+*.keystore
+keystore.properties
+
+# Internal working notes and third-party reference material (not published)
+docs/reference/
+docs/tasks/
+docs/PLAN.md
+
+# Website preview captures
+site/.preview/

@@ -1,0 +1,250 @@
+#!/bin/bash
+# FliPhoto dev helper: build a working copy, and drive the one shared phone under a lock.
+#
+#   fp build   <dir>                          build the debug APK of working copy <dir>
+#   fp session <dir> <who> <script.sh>        take the device lock, run local <script.sh>, release
+#
+# FP_VARIANT=perf (for build, install and the whole session) uses the `perf` build type instead:
+# release code (R8, not debuggable, no lab screens) signed with the local debug key. It has no
+# LabActivity, so drive it with `fp main` and taps. Default is debug, as before.
+#
+# All copies install as the same package (app.fliphoto): a new package name would make the
+# phone show an install confirmation nobody is there to answer. So a session always starts
+# with `fp install`, which puts THIS copy's APK on the phone (skipped when already there).
+#
+# Inside a session script (env FP_DIR, FP_WHO, FP_PKG, FP_OUT are set), call:
+#   fp install                                push + install the copy's APK (skipped if unchanged)
+#   fp launch <screen> [key value ...]        (re)start LabActivity on a screen, wait until drawn
+#   fp main                                   (re)start the real MainActivity
+#   fp shot <name>                            screenshot -> $FP_OUT/<name>.jpg (720px wide)
+#   fp tap <x> <y>                            coordinates are FRACTIONS of width / height (0..1)
+#   fp swipe <x1> <y1> <x2> <y2> <ms>         fractions; short ms = fling, long ms = slow drag
+#   fp down|move|up <x> <y>                   raw touch stream for hold / reverse-direction tests
+#   fp back                                   system back
+#   fp wait <seconds>
+#   fp rec <name> <seconds> <gesture.sh>      record screen while running local <gesture.sh>;
+#                                             -> $FP_OUT/<name>.mp4 and <name>_sheet_NN.jpg (10 fps contact sheets)
+#   fp gfx-reset                              clear frame stats
+#   fp gfx                                    print frame stats summary (janky %, percentiles)
+#   fp frames <name>                          per-frame stats since the last reset -> $FP_OUT/<name>.fs.txt,
+#                                             printed as a summary with the slowest frames by stage
+#   fp log [pattern]                          recent logcat of the app (crashes, exceptions)
+#   fp sh <cmd...>                            adb shell passthrough
+#
+# The phone is 1440x3168 @120Hz. Keep a session under ~3 minutes; others are waiting.
+
+# Paths come from the environment, with defaults:
+#   FP_ROOT       project root (default: two levels up from this script, symlinks resolved)
+#   JAVA_HOME     JDK 17+ (default: ~/.jdks/17 when it exists, else whatever java is on PATH)
+#   ANDROID_HOME  Android SDK (default: ANDROID_SDK_ROOT, ~/Library/Android/sdk, Homebrew's
+#                 android-commandlinetools; local.properties sdk.dir also works)
+#   GRADLE        gradle command (default: the working copy's ./gradlew, else the root's,
+#                 else gradle on PATH)
+
+set -u
+_src="${BASH_SOURCE[0]}"
+while [ -L "$_src" ]; do
+  _dir=$(cd -P "$(dirname "$_src")" && pwd)
+  _src=$(readlink "$_src")
+  case "$_src" in /*) ;; *) _src="$_dir/$_src" ;; esac
+done
+ROOT="${FP_ROOT:-$(cd -P "$(dirname "$_src")/../.." && pwd)}"
+if [ -z "${JAVA_HOME:-}" ] && [ -d "$HOME/.jdks/17" ]; then
+  export JAVA_HOME="$HOME/.jdks/17"
+fi
+if [ -z "${ANDROID_HOME:-}" ]; then
+  for _sdk in "${ANDROID_SDK_ROOT:-}" "$HOME/Library/Android/sdk" /opt/homebrew/share/android-commandlinetools; do
+    if [ -n "$_sdk" ] && [ -d "$_sdk" ]; then export ANDROID_HOME="$_sdk"; break; fi
+  done
+fi
+LOCK="$ROOT/.work/.device.lock"
+W=1440
+H=3168
+SELF="$0"
+VARIANT="${FP_VARIANT:-debug}"
+case "$VARIANT" in debug|perf) ;; *) echo "fp: unknown FP_VARIANT $VARIANT" >&2; exit 1 ;; esac
+VARIANT_CAP="$(printf '%s' "${VARIANT:0:1}" | tr a-z A-Z)${VARIANT:1}"
+apk_of() { echo "$1/app/build/outputs/apk/$VARIANT/app-$VARIANT.apk"; }
+
+# The same phone can be attached twice (USB cable + wireless debugging); adb then refuses every
+# command with "more than one device". Pin all adb calls to one transport: wireless when it is
+# there (it survives the cable being plugged or pulled), otherwise whatever is attached.
+if [ -z "${ANDROID_SERIAL:-}" ]; then
+  _devs=$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }')
+  _net=$(printf '%s\n' "$_devs" | grep ':' | head -1)
+  _usb=$(printf '%s\n' "$_devs" | grep -v ':' | grep . | head -1)
+  _pick="${_net:-$_usb}"
+  [ -n "$_pick" ] && export ANDROID_SERIAL="$_pick"
+fi
+
+die() { echo "fp: $*" >&2; exit 1; }
+
+ensure_device() {
+  if ! adb devices | grep -qE "[[:space:]]device$"; then
+    bash "$ROOT/scripts/connect-phone.sh" >/dev/null 2>&1 || true
+  fi
+  adb devices | grep -qE "[[:space:]]device$" || die "no phone connected (wireless debugging off?)"
+}
+
+px() { # fraction -> pixel
+  awk -v f="$1" -v n="$2" 'BEGIN { printf "%d", f * n }'
+}
+
+cmd="${1:-}"; shift || true
+
+case "$cmd" in
+  build)
+    dir="${1:?dir}"
+    cd "$dir" || die "no such dir $dir"
+    gradle="${GRADLE:-}"
+    if [ -z "$gradle" ]; then
+      if [ -x "./gradlew" ]; then gradle="./gradlew"
+      elif [ -x "$ROOT/gradlew" ]; then gradle="$ROOT/gradlew"
+      else gradle="gradle"
+      fi
+    fi
+    out=$("$gradle" ":app:assemble$VARIANT_CAP" -q --console=plain 2>&1)
+    code=$?
+    if [ $code -ne 0 ]; then
+      echo "$out" | grep -E "^e: |error:|FAILED|What went wrong|^> " | head -60
+      echo "BUILD FAILED ($code)"
+      exit $code
+    fi
+    echo "$out" | grep -E "^w: " | head -15
+    ls -la "$(apk_of "$dir")" | awk -v v="$VARIANT" '{print "BUILD OK", v, $5, "bytes"}'
+    ;;
+
+  session)
+    dir="${1:?dir}"; who="${2:?who}"; script="${3:?script}"
+    [ -f "$script" ] || die "no script $script"
+    mkdir -p "$ROOT/.work"
+    waited=0
+    until mkdir "$LOCK" 2>/dev/null; do
+      # stale lock: older than 6 minutes
+      if [ -d "$LOCK" ] && [ $(( $(date +%s) - $(stat -f %m "$LOCK") )) -gt 360 ]; then
+        rm -rf "$LOCK"; continue
+      fi
+      sleep 3; waited=$((waited + 3))
+      [ $waited -gt 1500 ] && die "device lock timeout (held by $(cat "$LOCK/owner" 2>/dev/null))"
+    done
+    echo "$who $$" > "$LOCK/owner"
+    trap 'rm -rf "$LOCK"' EXIT INT TERM
+    ensure_device
+    export FP_DIR="$dir" FP_WHO="$who" FP_PKG="app.fliphoto" FP_OUT="$dir/.shots"
+    mkdir -p "$FP_OUT"
+    export PATH="$(dirname "$SELF"):$PATH"
+    adb shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
+    bash "$script"
+    code=$?
+    adb shell am force-stop "$FP_PKG" >/dev/null 2>&1
+    exit $code
+    ;;
+
+  install)
+    apk="$(apk_of "$FP_DIR")"
+    [ -f "$apk" ] || die "no apk, run fp build first"
+    sum=$(shasum -a 256 "$apk" | cut -c1-16)
+    if [ "$(cat "$ROOT/.work/.installed_sha" 2>/dev/null)" = "$sum" ]; then
+      echo "install: unchanged"; exit 0
+    fi
+    adb push "$apk" "/data/local/tmp/fp.apk" >/dev/null 2>&1 || die "push failed"
+    # 100 s watchdog: if the phone shows a confirmation screen, fail instead of hanging
+    res=$(perl -e 'alarm shift; exec @ARGV' 100 adb shell pm install -r -t -g /data/local/tmp/fp.apk 2>&1)
+    echo "install: ${res:-timed out (is the phone showing an install confirmation?)}"
+    adb shell rm -f /data/local/tmp/fp.apk
+    echo "$res" | grep -q Success || { rm -f "$ROOT/.work/.installed_sha"; exit 1; }
+    echo "$sum" > "$ROOT/.work/.installed_sha"
+    ;;
+
+  launch)
+    screen="${1:?screen}"; shift
+    extras=()
+    while [ $# -ge 2 ]; do extras+=(-e "$1" "$2"); shift 2; done
+    adb shell am start -S -W -n "$FP_PKG/app.fliphoto.lab.LabActivity" -e screen "$screen" ${extras[@]+"${extras[@]}"} 2>&1 | grep -E "Status|Error|TotalTime" | tr '\n' ' '
+    echo
+    sleep 1.2
+    ;;
+
+  main)
+    adb shell am start -S -W -n "$FP_PKG/app.fliphoto.MainActivity" 2>&1 | grep -E "Status|Error|TotalTime" | tr '\n' ' '
+    echo
+    sleep 1.5
+    ;;
+
+  shot)
+    name="${1:?name}"
+    adb exec-out screencap -p > "$FP_OUT/$name.png" || die "screencap failed"
+    sips -s format jpeg -s formatOptions 85 -Z 1584 "$FP_OUT/$name.png" --out "$FP_OUT/$name.jpg" >/dev/null 2>&1
+    rm -f "$FP_OUT/$name.png"
+    echo "shot: $FP_OUT/$name.jpg"
+    ;;
+
+  tap)
+    adb shell input tap "$(px "$1" $W)" "$(px "$2" $H)"
+    ;;
+
+  swipe)
+    adb shell input swipe "$(px "$1" $W)" "$(px "$2" $H)" "$(px "$3" $W)" "$(px "$4" $H)" "${5:-200}"
+    ;;
+
+  down|move|up)
+    ev=$(echo "$cmd" | tr a-z A-Z)
+    adb shell input motionevent "$ev" "$(px "$1" $W)" "$(px "$2" $H)"
+    ;;
+
+  back)
+    adb shell input keyevent KEYCODE_BACK
+    ;;
+
+  wait)
+    sleep "${1:-1}"
+    ;;
+
+  rec)
+    name="${1:?name}"; secs="${2:?seconds}"; gest="${3:?gesture script}"
+    remote="/data/local/tmp/fp_rec.mp4"
+    adb shell "screenrecord --size 720x1584 --bit-rate 10000000 --time-limit $secs $remote" &
+    recpid=$!
+    sleep 0.8
+    bash "$gest"
+    wait $recpid
+    sleep 0.5
+    adb pull "$remote" "$FP_OUT/$name.mp4" >/dev/null 2>&1 || die "pull failed"
+    adb shell rm -f "$remote"
+    rm -f "$FP_OUT/${name}_sheet_"*.jpg
+    ffmpeg -loglevel error -y -i "$FP_OUT/$name.mp4" -vf "fps=10,scale=240:-1,tile=8x2:padding=4:color=red" -q:v 4 "$FP_OUT/${name}_sheet_%02d.jpg"
+    echo "rec: $FP_OUT/$name.mp4"
+    ls "$FP_OUT/${name}_sheet_"*.jpg 2>/dev/null | sed 's/^/sheet: /'
+    ;;
+
+  gfx-reset)
+    adb shell dumpsys gfxinfo "$FP_PKG" reset >/dev/null
+    ;;
+
+  gfx)
+    adb shell dumpsys gfxinfo "$FP_PKG" | grep -E "Total frames rendered|Janky frames:|50th percentile|90th percentile|95th percentile|99th percentile|Number Missed Vsync|Number Slow UI thread|Number Frame deadline missed:"
+    ;;
+
+  frames)
+    name="${1:?name}"
+    adb shell dumpsys gfxinfo "$FP_PKG" framestats > "$FP_OUT/$name.fs.txt"
+    python3 -I "$(dirname "$SELF")/framestats.py" "$FP_OUT/$name.fs.txt" "$name"
+    ;;
+
+  log)
+    pid=$(adb shell pidof "$FP_PKG" 2>/dev/null | tr -d '\r')
+    if [ -n "$pid" ]; then
+      adb logcat -d -t 400 --pid "$pid" | grep -E "${1:-AndroidRuntime|FATAL|Exception|E/}" | tail -40
+    else
+      adb logcat -d -t 2000 | grep -E "AndroidRuntime|FATAL EXCEPTION" -A 12 | grep -B2 -A12 "$FP_PKG" | tail -50
+    fi
+    ;;
+
+  sh)
+    adb shell "$@"
+    ;;
+
+  *)
+    sed -n 2,42p "$SELF"
+    ;;
+esac

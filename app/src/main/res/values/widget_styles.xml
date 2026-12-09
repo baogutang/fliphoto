@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      The calendar comes in a light and a dark picture, side by side in the layout. These styles
+      show the one that matches the launcher's theme; the launcher resolves them when it inflates
+      the widget, so a theme switch needs no update from the app.
+    -->
+    <style name="WidgetDay">
+        <item name="android:visibility">visible</item>
+    </style>
+    <style name="WidgetNight">
+        <item name="android:visibility">gone</item>
+    </style>
+
+    <!-- The calendar's paper; the photo widgets' backdrop before their picture arrives. -->
+    <color name="widget_paper">#FFF8F4EC</color>
+    <color name="widget_photo_backdrop">#FF2A2724</color>
+</resources>

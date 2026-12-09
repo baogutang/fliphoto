@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A page that stays put while another turns over or off it (lasts longer than the turn).
+     A transform rather than an alpha hold: it also replaces whatever matrix a fold left on the
+     page's render node, which an alpha animation would leave in place and keep the page hidden. -->
+<translate xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="500"
+    android:fromXDelta="0"
+    android:toXDelta="0" />

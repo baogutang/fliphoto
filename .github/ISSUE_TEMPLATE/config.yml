@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability / 报告安全漏洞
+    url: https://github.com/baogutang/fliphoto/security/advisories/new
+    about: Please report vulnerabilities privately through GitHub Security Advisories, not in a public issue. / 请通过 GitHub Security Advisories 私下报告漏洞，不要公开提 issue。

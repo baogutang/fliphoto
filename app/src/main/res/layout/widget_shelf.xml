@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bookshelf widget: the shelf in a flipper, a tap area per book, the next book's.
+     No background: the books stand on the wallpaper. The root keeps the background id with
+     clipToOutline only so the launcher does not clip the widget to its rounded corners (it leaves
+     a widget alone whose background view clips itself); without a drawable its outline is just
+     its bounds, so nothing of the books' shadows is cut. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToOutline="true"
+    android:forceDarkAllowed="false">
+
+    <ViewFlipper android:id="@+id/sh_flip"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_shelf_leave">
+        <ImageView android:id="@+id/sh_0"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/sh_1"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+    </ViewFlipper>
+
+    <!-- Tap areas, placed by the code over the books as drawn: a column per book (up to four),
+         then the next book peeking in at the right edge. The code places each as shares of the
+         widget's size through the weight sums of the nested layouts around it (placeTap). -->
+    <LinearLayout android:id="@+id/sh_zone_0" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_0" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_1" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_2" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_3" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/sh_zone_next" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:layoutDirection="ltr" android:visibility="gone">
+        <LinearLayout android:id="@+id/sh_cols_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="horizontal" android:gravity="right">
+            <LinearLayout android:id="@+id/sh_col_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                android:orientation="vertical">
+                <LinearLayout android:id="@+id/sh_rows_next" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="bottom">
+                    <FrameLayout android:id="@+id/sh_click_next" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+</FrameLayout>

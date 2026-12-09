@@ -1,0 +1,323 @@
+name: Release
+
+# Push a tag such as v1.0.0 (or v1.0.0-rc.1) to build and publish a GitHub Release.
+# See docs/RELEASING.md for the full procedure and the one-time repository setup.
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match versionName
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "::error::Tag '$TAG' is not of the form vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-suffix."
+            exit 1
+          fi
+          version="${TAG#v}"
+
+          gradle_version="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          if [ -z "$gradle_version" ]; then
+            echo "::error::Could not read versionName from app/build.gradle.kts."
+            exit 1
+          fi
+          if [ "$gradle_version" != "$version" ]; then
+            echo "::error::Tag '$TAG' means version '$version', but app/build.gradle.kts has versionName '$gradle_version'. Fix the version, then re-tag."
+            exit 1
+          fi
+
+          # iOS version is informational only (the iOS app is still in development).
+          pbx=ios/FliPhoto.xcodeproj/project.pbxproj
+          if [ -f "$pbx" ]; then
+            ios_version="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION = ([^;]+);.*/\1/p' "$pbx" | head -n 1)"
+            core="${version%%-*}"
+            if [ -n "$ios_version" ] && [ "$ios_version" != "$core" ]; then
+              echo "::warning::iOS MARKETING_VERSION is '$ios_version' but the release is '$core'."
+            fi
+          fi
+
+          prerelease=false
+          case "$version" in
+            *-rc*|*-beta*|*-alpha*) prerelease=true ;;
+          esac
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version (prerelease=$prerelease)"
+
+  android:
+    name: Android (APK + AAB)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.sign.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK and AAB
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleRelease bundleRelease
+
+      - name: Sign (or label unsigned) and rename
+        id: sign
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+
+          apk_in="$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          aab_in="$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' | head -n 1)"
+          if [ -z "$apk_in" ] || [ -z "$aab_in" ]; then
+            echo "::error::Release APK or AAB not found in app/build/outputs."
+            exit 1
+          fi
+
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          build_tools="$(ls -d "$sdk"/build-tools/* | sort -V | tail -n 1)"
+          echo "Using build-tools: $build_tools"
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            signed=true
+            keystore="$RUNNER_TEMP/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            export KS_PASS="$KEYSTORE_PASSWORD" KEY_PASS="$KEY_PASSWORD"
+
+            aligned="$RUNNER_TEMP/aligned.apk"
+            "$build_tools/zipalign" -p -f 4 "$apk_in" "$aligned"
+            "$build_tools/apksigner" sign \
+              --ks "$keystore" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --ks-pass env:KS_PASS \
+              --key-pass env:KEY_PASS \
+              --out "dist/FliPhoto-${VERSION}-android.apk" \
+              "$aligned"
+            "$build_tools/apksigner" verify --verbose "dist/FliPhoto-${VERSION}-android.apk"
+
+            cp "$aab_in" "dist/FliPhoto-${VERSION}-android.aab"
+            jarsigner \
+              -keystore "$keystore" \
+              -storepass:env KS_PASS \
+              -keypass:env KEY_PASS \
+              "dist/FliPhoto-${VERSION}-android.aab" \
+              "$KEY_ALIAS"
+            jarsigner -verify "dist/FliPhoto-${VERSION}-android.aab"
+
+            rm -f "$keystore"
+          else
+            signed=false
+            echo "::warning::Signing secrets are not (all) set. Publishing UNSIGNED Android artifacts."
+            "$build_tools/zipalign" -p -f 4 "$apk_in" "dist/FliPhoto-${VERSION}-android-unsigned.apk"
+            cp "$aab_in" "dist/FliPhoto-${VERSION}-android-unsigned.aab"
+          fi
+
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          ls -l dist
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-dist
+          overwrite: true
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: iOS (unsigned IPA)
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Xcode and project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          if [ ! -f ios/FliPhoto.xcodeproj/project.pbxproj ]; then
+            echo "::error::ios/FliPhoto.xcodeproj not found at this tag."
+            exit 1
+          fi
+          major="$(xcodebuild -version | sed -n 's/^Xcode \([0-9][0-9]*\).*/\1/p' | head -n 1)"
+          if [ -z "$major" ] || [ "$major" -lt 16 ]; then
+            echo "::error::FliPhoto needs Xcode 16 or newer (iOS 18 SDK, Swift 6, project format 77). This runner has Xcode '${major:-unknown}'."
+            exit 1
+          fi
+
+      - name: Build and verify unsigned IPA
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          ipa="$(bash ios/scripts/ipa.sh)"
+          mkdir -p dist
+          cp "$ipa" "dist/FliPhoto-${VERSION}-ios-unsigned.ipa"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-dist
+          overwrite: true
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify, android, ios]
+    # Android is the primary deliverable. A failed iOS job must not block it.
+    if: ${{ always() && needs.verify.result == 'success' && needs.android.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android-dist
+          path: dist
+
+      - name: Download iOS artifacts
+        if: needs.ios.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-dist
+          path: dist
+
+      - name: Checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          ls -l
+          files=(FliPhoto-*.apk FliPhoto-*.aab)
+          shopt -s nullglob
+          files+=(FliPhoto-*.ipa)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Write release notes
+        env:
+          SIGNED: ${{ needs.android.outputs.signed }}
+          IOS_RESULT: ${{ needs.ios.result }}
+        run: |
+          set -euo pipefail
+          {
+            if [ "$SIGNED" != "true" ]; then
+              echo "> **WARNING: the Android files in this release are UNSIGNED and cannot be installed directly.**"
+              echo "> **警告：本版本的 Android 安装包未签名，不能直接安装。** 请自行签名，或等待已签名的版本。"
+              echo
+            fi
+            if [ "$IOS_RESULT" != "success" ]; then
+              echo "> The iOS build did not succeed for this tag, so no IPA is attached."
+              echo "> 本版本的 iOS 构建未成功，因此没有附带 IPA。"
+              echo
+            fi
+            cat <<'NOTES'
+          ## Install / 安装
+
+          **Android (11 or newer / Android 11 及以上)**
+
+          - Download `FliPhoto-<version>-android.apk` and open it on your phone. Allow "install unknown apps" for your browser or file manager if asked. Files named `-unsigned` cannot be installed.
+          - 下载 `FliPhoto-<版本>-android.apk`，在手机上打开安装；如果系统提示，请允许浏览器或文件管理器"安装未知应用"。文件名带 `-unsigned` 的不能安装。
+          - The `.aab` file is an app bundle for stores and is not meant for direct installation. / `.aab` 是应用商店用的包，不能直接安装。
+
+          **iOS / iPadOS (18 or newer / iOS 18 及以上)**
+
+          - The IPA is **unsigned**. It cannot be installed as is: sign it with your own Apple ID using Xcode or a sideloading tool. See `docs/RELEASING.md` in the repository.
+          - IPA **没有签名**，不能直接安装：需要用你自己的 Apple ID 通过 Xcode 或侧载工具重新签名，详见仓库里的 `docs/RELEASING.md`。
+
+          **Verify downloads / 校验文件**
+
+          - Run `sha256sum -c SHA256SUMS.txt` (or `shasum -a 256 -c SHA256SUMS.txt` on macOS) next to the downloaded files.
+          - 把文件和 `SHA256SUMS.txt` 放在同一目录，运行 `sha256sum -c SHA256SUMS.txt`（macOS 用 `shasum -a 256 -c SHA256SUMS.txt`）。
+
+          FliPhoto has no network permission and never uploads your photos. / FliPhoto 没有网络权限，不会上传你的照片。
+
+          ---
+          NOTES
+          } > notes.md
+          cat notes.md
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          artifacts=(dist/*)
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null; then
+            gh release upload "$TAG" "${artifacts[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+
+            if ! existing="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"; then
+              echo "::warning::Could not list release assets for cleanup."
+              exit 0
+            fi
+            while IFS= read -r asset; do
+              case "$asset" in
+                "FliPhoto-${VERSION}-android.apk"|"FliPhoto-${VERSION}-android.aab"|\
+                "FliPhoto-${VERSION}-android-unsigned.apk"|"FliPhoto-${VERSION}-android-unsigned.aab"|\
+                "FliPhoto-${VERSION}-ios-unsigned.ipa"|SHA256SUMS.txt)
+                  for file in "${artifacts[@]}"; do
+                    if [[ "${file##*/}" == "$asset" ]]; then continue 2; fi
+                  done
+                  if ! gh release delete-asset "$TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY"; then
+                    echo "::warning::Could not delete stale release asset: $asset"
+                  fi
+                  ;;
+              esac
+            done <<< "$existing"
+            exit 0
+          fi
+
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          fi
+
+          gh release create "$TAG" "${artifacts[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "FliPhoto $TAG" \
+            --notes-file notes.md \
+            --generate-notes \
+            "${flags[@]}"

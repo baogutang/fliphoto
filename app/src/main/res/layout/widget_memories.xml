@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- On This Day (square): the picture in a flipper, tap areas (photo, stack at the right edge). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_frame_photo"
+    android:clipToOutline="true"
+    android:forceDarkAllowed="false">
+
+    <ViewFlipper android:id="@+id/mem_flip"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/mem_0"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/mem_1"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+    </ViewFlipper>
+
+    <FrameLayout android:id="@+id/mem_click_open" android:layout_width="match_parent" android:layout_height="match_parent" />
+    <!-- The stack of next memories along the right edge. -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+        <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="83" />
+        <FrameLayout android:id="@+id/mem_click_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="17" />
+    </LinearLayout>
+
+</FrameLayout>

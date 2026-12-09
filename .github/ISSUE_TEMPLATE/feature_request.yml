@@ -1,0 +1,41 @@
+name: "Feature request / 功能建议"
+description: "Suggest an idea or an improvement. / 提出想法或改进。"
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        FliPhoto is a local-only photo album: no accounts, no network, no tracking. Ideas that need a network connection are unlikely to be accepted.
+
+        FliPhoto 是纯本地的相册：没有账号、不联网、不统计。需要联网的想法大概率不会被采纳。
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What problem do you want to solve? / 想解决什么问题？"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Your idea / 你的想法"
+      description: "How should it work? / 你希望它怎么工作？"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives considered / 其他考虑过的方案"
+    validations:
+      required: false
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Platform / 平台"
+      multiple: true
+      options:
+        - Android
+        - iOS
+        - iPadOS
+    validations:
+      required: false

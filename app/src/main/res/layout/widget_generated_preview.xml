@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 15+ picker preview drawn from the user's own library (see WidgetPreviews): light and dark pictures. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_frame_photo"
+    android:clipToOutline="true"
+    android:forceDarkAllowed="false">
+    <ImageView android:id="@+id/gp_day" style="@style/WidgetDay"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="centerCrop" />
+    <ImageView android:id="@+id/gp_night" style="@style/WidgetNight"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="centerCrop" />
+</FrameLayout>
