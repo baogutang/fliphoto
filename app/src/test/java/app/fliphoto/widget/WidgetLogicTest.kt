@@ -152,6 +152,11 @@ class WidgetLogicTest {
             val dark = WidgetInk(true).month(m)
             assertTrue("month $m light", contrastRatio(light, WidgetInk.PaperLight) >= 3.0)
             assertTrue("month $m dark", contrastRatio(dark, WidgetInk.PaperDark) >= 4.5)
+            // Small type (weekend dates, the link) in a deeper shade where it needs one.
+            val type = WidgetInk(false).monthType(m)
+            assertTrue("month $m type", contrastRatio(type, WidgetInk.PaperLight) >= 4.5)
+            assertTrue("month $m type", luminance(type) <= luminance(light))
+            assertEquals(dark, WidgetInk(true).monthType(m))
         }
         // January's red already reads on the light paper and is kept as it is.
         assertEquals(0xFFD9534F.toInt(), monthInk(0xFFD9534F.toInt(), dark = false))
@@ -159,6 +164,28 @@ class WidgetLogicTest {
         val feb = monthInk(0xFFD3A24D.toInt(), dark = false)
         assertTrue(feb != 0xFFD3A24D.toInt() && luminance(feb) < luminance(0xFFD3A24D.toInt()))
         assertEquals(0xFF808080.toInt(), mixRgb(0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0.5f))
+    }
+
+    @Test
+    fun onThePhonesFourByTwoTheDatesAreLargeEnoughAndTheCoverFillsATallColumn() {
+        val dp = 3.5f
+        val figures = 0.71f // Playfair Display's lining figures, for a size of 1
+        val g = CalendarGeometry(1183, 553, dp, CalendarColumnShare)
+        // Five weeks: at least 12 dp; six weeks: at least 10.5 dp; the figures under 45 % of a week.
+        for ((rows, least) in listOf(5 to 12f, 6 to 10.5f)) {
+            val size = calendarDateSize(g.rowH(rows), g.colW, dp, figures)
+            assertTrue("$rows weeks: ${size / dp} dp", size >= least * dp)
+            assertTrue(size * figures <= g.rowH(rows) * 0.45f + 0.01f)
+        }
+        // The column: 24 %, wider (up to 28 %) where the link needs it beside the arrow's 40 dp.
+        assertEquals(CalendarColumnShare, calendarColumnShare(1183, dp, 30f * dp), 0f)
+        val wide = calendarColumnShare(1183, dp, 44f * dp)
+        assertEquals((40f + 2f + 44f + 4f) * dp / 1183f, wide, 0.0001f)
+        assertEquals(CalendarColumnShareMax, calendarColumnShare(1183, dp, 80f * dp), 0f)
+        // The cover takes the room down to the foot, up to 3 : 5; none under 0.6 of its width.
+        assertEquals(90f, calendarCoverHeight(70f, 90f)!!, 0f)
+        assertEquals(70f * 5f / 3f, calendarCoverHeight(70f, 400f)!!, 0.001f)
+        assertEquals(null, calendarCoverHeight(70f, 41f))
     }
 
     // ------------------------------------------------------------------ memories ladder
@@ -272,13 +299,24 @@ class WidgetLogicTest {
         // A Pixel's 4×2 is taller (360 × 232 dp at 420 dpi): three books still stand side by side.
         assertEquals(3, shelfCapacity(360f, 232f, withNext = false))
         assertEquals(2, shelfCapacity(360f, 232f, withNext = true))
-        // Every book stands at least 55 % and at most 84 % of the widget's height.
-        for ((w, h) in listOf(phone4x2, phone2x2, phone4x3, 340f to 170f, 250f to 170f, 170f to 170f)) {
+        // Every book stands at least 62 % and at most 86 % of the widget's height; covers 0.70 to
+        // 0.75 as wide as high, at least 8 dp apart, at least 18 % of the next book showing.
+        for ((w, h) in listOf(phone4x2, phone2x2, phone4x3, 340f to 170f, 250f to 170f, 170f to 170f, 360f to 232f)) {
             for (next in listOf(false, true)) {
                 val n = shelfCapacity(w, h, next)
-                val bh = shelfBookHeight(w, h, n, next)
-                assertTrue("$w×$h $n", bh >= h * 0.55f - 0.01f && bh <= h * 0.84f + 0.01f)
+                val f = shelfFit(w, h, n, next)
+                assertTrue("$w×$h $n", f.bookH >= h * 0.62f - 0.01f && f.bookH <= h * 0.86f + 0.01f)
+                assertTrue(f.aspect in ShelfAspectMin - 0.001f..ShelfAspect + 0.001f)
+                assertTrue(f.gap >= ShelfGapMin - 0.01f)
+                assertTrue(f.peek >= ShelfPeekMin - 0.001f)
             }
+        }
+        // On the user's phone the books stand at least 80 % of the height beside the next one
+        // (84 % for the single book of a 2×2), 86 % without it.
+        for ((w, h) in listOf(phone4x2, phone4x3, phone2x2)) {
+            val withNext = shelfFit(w, h, shelfCapacity(w, h, true), true)
+            assertTrue("$w×$h", withNext.bookH >= h * (if (w < 200f) 0.84f else 0.80f) - 0.01f)
+            assertEquals(h * 0.86f, shelfFit(w, h, shelfCapacity(w, h, false), false).bookH, 0.01f)
         }
     }
 
@@ -305,12 +343,14 @@ class WidgetLogicTest {
             val leftMargin = row.lefts.first()
             val rightMargin = w - (row.lefts.last() + row.bookW)
             assertEquals(leftMargin, rightMargin, 0.01f)
-            assertTrue(row.gap in 10f..14f)
+            assertTrue(row.gap in ShelfGapMin..ShelfGapMax)
             for (i in 1 until n) assertEquals(row.gap, row.lefts[i] - (row.lefts[i - 1] + row.bookW), 0.01f)
             // Same size whatever the number of books; even margins above and below; covers close to 3 : 4.
             assertEquals(ShelfRow(w, h, 3, 3, false).bookH, row.bookH, 0.01f)
             assertEquals(row.top, h - row.bottom, 0.01f)
-            assertEquals(0.75f, row.bookW / row.bookH, 0.001f)
+            assertTrue(row.bookW / row.bookH in ShelfAspectMin - 0.001f..ShelfAspect + 0.001f)
+            // A full row stands as far from the sides as from the top and the foot.
+            if (n == 3) assertEquals(row.top, row.lefts.first(), 1f)
             // No tap area for a next group: the books' columns cover the whole width.
             val zones = row.zones()
             assertEquals(n, zones.size)
@@ -324,11 +364,14 @@ class WidgetLogicTest {
         val (w, h) = phone4x2
         val row = ShelfRow(w, h, 3, 3, withNext = true)
         val next = row.nextLeft!!
-        // About a third of it shows, a full gap after the last book.
-        assertEquals(0.35f, (w - next) / row.bookW, 0.001f)
+        // A fifth to a third of it shows, a full gap after the last book.
+        assertEquals(row.peek, (w - next) / row.bookW, 0.001f)
+        assertTrue(row.peek in ShelfPeekMin..0.35f)
         assertEquals(row.gap, next - (row.lefts.last() + row.bookW), 0.01f)
-        assertTrue(row.lefts.first() >= ShelfGap - 0.01f)
-        assertTrue(row.gap in 10f..14f)
+        assertTrue(row.gap in ShelfGapMin..ShelfGapMax)
+        // The row starts as far from the left edge as the books stand from the top.
+        assertEquals(row.top, row.lefts.first(), 1f)
+        assertTrue(row.bookH >= h * 0.80f - 0.01f)
         val zones = row.zones()
         assertEquals(4, zones.size)
         // Columns touch and cover the width; each holds most of its book, the last the visible
@@ -348,9 +391,10 @@ class WidgetLogicTest {
         val (w, h) = phone2x2
         val one = ShelfRow(w, h, 1, 1, withNext = true)
         assertEquals((w - one.bookW) / 2f, one.lefts.single(), 0.01f)
-        assertEquals(0.20f, (w - one.nextLeft!!) / one.bookW, 0.001f)
-        assertTrue(one.nextLeft!! - (one.lefts.single() + one.bookW) >= ShelfGap - 0.01f)
-        assertTrue(one.bookH >= h * 0.55f)
+        assertEquals(one.peek, (w - one.nextLeft!!) / one.bookW, 0.001f)
+        assertTrue(one.peek in ShelfPeekMin..0.20f)
+        assertTrue(one.nextLeft!! - (one.lefts.single() + one.bookW) >= ShelfGapMin - 0.01f)
+        assertTrue(one.bookH >= h * 0.84f - 0.01f)
         val tap = one.zones()
         assertEquals(2, tap.size)
         assertTrue(tap[1].endInclusive - tap[1].start >= ShelfNextTap - 0.01f)

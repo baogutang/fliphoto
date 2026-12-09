@@ -228,14 +228,33 @@ internal object ShelfRenderer : WidgetRenderer {
 
     /**
      * The book's shadows on the paper: a soft one thrown to the lower right by a light from the
-     * upper left, and a short dark contact line where it stands.
+     * upper left, and a short dark contact line where it stands. On dark paper, where a soft shadow
+     * hardly shows, a deeper one hugs the book's right side and foot as well.
      */
     private fun drawShadow(c: Canvas, ink: WidgetInk, r: RectF, dp: Float) {
         val e = pageEdge(dp)
         val body = RectF(r.left, r.top, r.right + e, r.bottom + e)
-        c.drawSoftShadow(body, 5f * dp, 10f * dp, if (ink.dark) 0.42f else 0.22f, dx = 3f * dp, dy = 4f * dp)
-        val foot = RectF(r.left + r.width() * 0.04f, body.bottom - 1.6f * dp, body.right + r.width() * 0.03f, body.bottom + 2.2f * dp)
-        c.drawSoftShadow(foot, 2f * dp, 2.6f * dp, if (ink.dark) 0.45f else 0.20f, dy = 0.6f * dp)
+        if (ink.dark) {
+            c.drawSoftShadow(body, 5f * dp, 10f * dp, DarkShadow.soft, dx = 3f * dp, dy = 4f * dp)
+            c.drawSoftShadow(body, 4f * dp, DarkShadow.hugBlur * dp, DarkShadow.hug, dx = 1.2f * dp, dy = 1.8f * dp)
+            val foot = RectF(r.left + r.width() * 0.02f, body.bottom - 1.6f * dp, body.right + r.width() * 0.02f, body.bottom + 1.8f * dp)
+            c.drawSoftShadow(foot, 1.5f * dp, DarkShadow.contactBlur * dp, DarkShadow.contact, dy = 0.6f * dp)
+        } else {
+            c.drawSoftShadow(body, 5f * dp, 10f * dp, 0.22f, dx = 3f * dp, dy = 4f * dp)
+            val foot = RectF(r.left + r.width() * 0.04f, body.bottom - 1.6f * dp, body.right + r.width() * 0.03f, body.bottom + 2.2f * dp)
+            c.drawSoftShadow(foot, 2f * dp, 2.6f * dp, 0.20f, dy = 0.6f * dp)
+        }
+    }
+
+    /** The shadows that lift a book off dark paper: alphas, blurs in dp; and its lit top and left edge. */
+    internal object DarkShadow {
+        const val soft = 0.50f
+        const val hug = 0.62f
+        const val hugBlur = 3f
+        const val contact = 0.85f
+        const val contactBlur = 1.8f
+        /** White over the cover along its top and left edge (12 %), a hairline: 1 px, half a dp on a dense screen. */
+        const val litEdge = 0x1F
     }
 
     /**
@@ -291,6 +310,23 @@ internal object ShelfRenderer : WidgetRenderer {
             strokeWidth = 1f
             color = if (ink.dark) 0x26000000 else 0x29000000
         })
+        // In the dark, the light catches the cover's top and left edge.
+        if (ink.dark) {
+            val sw = max(1f, 0.5f * dp)
+            val i = sw / 2f
+            val lit = Path().apply {
+                moveTo(r.left + i, r.bottom - rl)
+                lineTo(r.left + i, r.top + rl)
+                quadTo(r.left + i, r.top + i, r.left + rl, r.top + i)
+                lineTo(r.right - rr, r.top + i)
+                quadTo(r.right - i, r.top + i, r.right - i, r.top + rr)
+            }
+            c.drawPath(lit, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = sw
+                color = (DarkShadow.litEdge shl 24) or 0xFFFFFF
+            })
+        }
 
         if (titled) drawTitle(c, context, kit, r, crease, b, dp)
     }

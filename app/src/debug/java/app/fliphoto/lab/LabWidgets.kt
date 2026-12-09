@@ -157,6 +157,7 @@ private val Specs = listOf(
     Spec("calendar", "4×3", WidgetDp(340f, 260f)),
     Spec("calendar", "4×4", WidgetDp(340f, 350f)),
     Spec("calendar", "phone 4×4", phone(1183, 1106), PhoneDensity),
+    Spec("calendar", "phone 4×3", phone(1183, 830), PhoneDensity),
     Spec("calendar", "phone 4×2", phone(1183, 553), PhoneDensity),
     Spec("spread", "4×2", WidgetDp(340f, 170f)),
     Spec("spread", "4×3", WidgetDp(340f, 260f)),

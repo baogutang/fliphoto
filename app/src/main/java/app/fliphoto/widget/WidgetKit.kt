@@ -137,8 +137,11 @@ internal class WidgetInk(val dark: Boolean) {
     /** Back of the page on the curled corner. */
     val paperBack = if (dark) 0xFF3A3632.toInt() else 0xFFFFFDF8.toInt()
 
-    /** The month's colour (the app's month palette), as dark or light as this paper needs; see [monthInk]. */
+    /** The month's colour (the app's month palette), as dark or light as this paper needs for large type; see [monthInk]. */
     fun month(month: Int): Int = monthInk(Stage.MonthColors[(month - 1).coerceIn(0, 11)].toArgb(), dark)
+
+    /** The month's colour for small type (the weekend dates, the link, today's dot): 4.5 : 1 on this paper. */
+    fun monthType(month: Int): Int = monthInk(Stage.MonthColors[(month - 1).coerceIn(0, 11)].toArgb(), dark, 4.5)
 
     companion object {
         const val PaperLight = 0xFFF8F4EC.toInt()
@@ -148,15 +151,14 @@ internal class WidgetInk(val dark: Boolean) {
 
 /**
  * A month colour made to read on the widgets' paper: on light paper it is darkened (mixed with
- * black) until it stands out at least 3 : 1 (large type), on dark paper lightened (mixed with
- * white) until at least 4.5 : 1, in steps of 2 % and at most 60 %. Contrast is the WCAG ratio of
- * relative luminances; the mix is per sRGB channel, rounded. Colours that already reach the
- * contrast are kept as they are.
+ * black) until it stands out at least [target] : 1 (3 : 1 for large type, 4.5 : 1 for small), on
+ * dark paper lightened (mixed with white) until at least 4.5 : 1, in steps of 2 % and at most
+ * 60 %. Contrast is the WCAG ratio of relative luminances; the mix is per sRGB channel, rounded.
+ * Colours that already reach the contrast are kept as they are.
  */
-internal fun monthInk(base: Int, dark: Boolean): Int {
+internal fun monthInk(base: Int, dark: Boolean, target: Double = if (dark) 4.5 else 3.0): Int {
     val paper = if (dark) WidgetInk.PaperDark else WidgetInk.PaperLight
     val toward = if (dark) 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
-    val target = if (dark) 4.5 else 3.0
     var step = 0
     var c = base
     while (contrastRatio(c, paper) < target && step < 30) {

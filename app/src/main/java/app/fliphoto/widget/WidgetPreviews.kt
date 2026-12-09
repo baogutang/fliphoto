@@ -68,8 +68,8 @@ internal object WidgetComposer {
         val zone = ZoneId.systemDefault()
         val day = today ?: LocalDate.now(zone)
         val ym = month ?: YearMonth.from(day)
-        val g = CalendarGeometry(plan.w, plan.h, plan.dp)
         val kit = WidgetKit.get(context)
+        val g = CalendarArt.geometry(kit, plan.w, plan.h, plan.dp, context.getString(R.string.widget_back_short))
         val formats = LocalizedFormats(context)
         val model = if (samples != null) {
             val grid = CalendarGrid(ym.year, ym.monthValue)
@@ -94,6 +94,7 @@ internal object WidgetComposer {
                 backLabel = if (ym != YearMonth.from(day)) context.getString(R.string.widget_back_short) else null,
                 daysLabel = context.resources.getQuantityString(R.plurals.widget_photo_days, photos.size),
                 emptyLabel = context.getString(R.string.widget_no_photos_month),
+                monthNames = (1..12).map { formats.month(it) },
             )
             // The cover: the first landscape sample among the month's.
             val spot = CalendarArt.spots(kit, g, sample, withCover = true).cover

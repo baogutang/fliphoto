@@ -126,7 +126,7 @@ internal object CalendarRenderer : WidgetRenderer {
         pushWidget(manager, id) { scale ->
             // Still: one page (light + dark). Turning: the old page as well.
             val plan = pxPlan(context, size, bitmaps = if (direction != 0) 4f else 2f, scale)
-            val g = CalendarGeometry(plan.w, plan.h, plan.dp)
+            val g = CalendarArt.geometry(kit, plan.w, plan.h, plan.dp, context.getString(R.string.widget_back_short))
             val model = model(context, formats, settings, key, g, target, today, zone)
             val views = RemoteViews(context.packageName, R.layout.widget_calendar)
             val pageKey = "$target|${plan.w}x${plan.h}|${key.encode()}|${model.photos.keys.sorted()}|${context.resources.configuration.locales}"
@@ -207,6 +207,7 @@ internal object CalendarRenderer : WidgetRenderer {
             backLabel = if (ym != YearMonth.from(today)) context.getString(R.string.widget_back_short) else null,
             daysLabel = context.resources.getQuantityString(R.plurals.widget_photo_days, photos.size),
             emptyLabel = context.getString(R.string.widget_no_photos_month),
+            monthNames = (1..12).map { formats.month(it) },
         )
         // The month's cover photo, if the column has room for one.
         val spot = CalendarArt.spots(WidgetKit.get(context), g, model, withCover = true).cover ?: return model

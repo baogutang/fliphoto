@@ -57,37 +57,76 @@ internal class CalendarModel(
     val daysLabel: String = "",
     /** The line for a month without photos ("No photos this month"). */
     val emptyLabel: String = "",
+    /** The names of all twelve months, so that every month's column is laid out alike. */
+    val monthNames: List<String> = emptyList(),
     /** The month's cover photo for the column (see [monthCover]), decoded at [CalendarSpots.cover]'s size. */
     val cover: Bitmap? = null,
 ) {
     fun withCover(bitmap: Bitmap?): CalendarModel = CalendarModel(
-        year, month, today, photos, monthName, yearText, numeral, weekdays, digits, note, guidance, backLabel, daysLabel, emptyLabel, bitmap,
+        year, month, today, photos, monthName, yearText, numeral, weekdays, digits, note, guidance, backLabel, daysLabel, emptyLabel, monthNames, bitmap,
     )
 }
 
-/** Share of the width taken by the left column (month, name, cover photo). */
+/** Share of the width taken by the left column (month, name, cover photo), at least. */
 internal const val CalendarColumnShare = 0.24f
 
+/** The widest the left column gets (where the "this month" link needs it). */
+internal const val CalendarColumnShareMax = 0.28f
+
+/** Width of the "previous month" tap area at the column's left edge (dp). */
+internal const val CalendarPrevTap = 40f
+
+/** Size in px of the column's small type (the link, the line about the photos): 11 to 12 dp. */
+internal fun calendarTypeSize(h: Int, dp: Float): Float = (h * 0.07f).coerceIn(11f * dp, 12f * dp)
+
+/**
+ * Share of a [w] px wide page for its left column: [CalendarColumnShare], more (up to
+ * [CalendarColumnShareMax]) where the "this month" link, [backWidth] px wide in the column's small
+ * type, needs it to stand beside the "previous month" tap area. The same on every month (the link
+ * shows only on another month), so the grid never moves as the pages turn.
+ */
+internal fun calendarColumnShare(w: Int, dp: Float, backWidth: Float): Float =
+    ((CalendarPrevTap * dp + 2f * dp + backWidth + 4f * dp) / w).coerceIn(CalendarColumnShare, CalendarColumnShareMax)
+
+/**
+ * Size of the dates in px in weeks [rowH] px high, days [colW] px wide: about half a week's height
+ * (no more than the width allows, at most 17 dp), the figures ([figures]: their height for a size
+ * of 1) at most 45 % of the week high, so a photo under a date stays mostly in view.
+ */
+internal fun calendarDateSize(rowH: Float, colW: Float, dp: Float, figures: Float): Float =
+    minOf(rowH * 0.52f, colW * 0.42f, 17f * dp, rowH * 0.45f / figures)
+
+/**
+ * Height of the month's cover photo [width] wide with [room] down to the column's foot: all of it,
+ * up to 3 : 5; none (null) under 0.6 of the width.
+ */
+internal fun calendarCoverHeight(width: Float, room: Float): Float? =
+    if (room >= width * 0.6f) min(room, width * 5f / 3f) else null
+
 /** Where the parts of the page fall in a [w]×[h] px widget, [dp] px per dp. */
-internal class CalendarGeometry(val w: Int, val h: Int, val dp: Float) {
+internal class CalendarGeometry(val w: Int, val h: Int, val dp: Float, columnShare: Float = CalendarColumnShare) {
     private val W = w.toFloat()
     private val H = h.toFloat()
     val tall = H > W * 0.62f
-    val columnRight = W * CalendarColumnShare
+    val columnRight = W * columnShare
     val padLeft = 13f * dp
     val gridLeft = columnRight + 2f * dp
     val gridRight = W - 10f * dp
-    val top = 9f * dp
-    val bottom = H - 10f * dp
-    val headerH = (H * 0.085f).coerceIn(13f * dp, 22f * dp)
+    val top = 7f * dp
+    /** Foot of the grid and of the column. */
+    val bottom = H - 8f * dp
+    val headerH = (H * 0.07f).coerceIn(11f * dp, 20f * dp)
+    /** Room between the columns of days. */
     val gap = 2f * dp
+    /** Room between the weeks (the hairline runs in it). */
+    val rowGap = 1.4f * dp
     val cellRadius = 4.5f * dp
     /** The turned-up corner at the top right (the "next month" mark). */
     val curl = (min(W, H) * 0.11f).coerceIn(22f * dp, 28f * dp)
-    private val gridTop = top + headerH + 2f * dp
+    private val gridTop = top + headerH + 1f * dp
     val colW = (gridRight - gridLeft - 6 * gap) / 7f
 
-    fun rowH(rows: Int): Float = (bottom - gridTop - (rows - 1) * gap) / rows
+    fun rowH(rows: Int): Float = (bottom - gridTop - (rows - 1) * rowGap) / rows
 
     fun header(col: Int): RectF {
         val x = gridLeft + col * (colW + gap)
@@ -97,7 +136,7 @@ internal class CalendarGeometry(val w: Int, val h: Int, val dp: Float) {
     fun cell(rows: Int, row: Int, col: Int): RectF {
         val rh = rowH(rows)
         val x = gridLeft + col * (colW + gap)
-        val y = gridTop + row * (rh + gap)
+        val y = gridTop + row * (rh + rowGap)
         return RectF(x, y, x + colW, y + rh)
     }
 
@@ -115,12 +154,19 @@ internal class CalendarGeometry(val w: Int, val h: Int, val dp: Float) {
  * Where the column's parts landed on a page, in its px: the month cover photo (null when there is
  * none or no room for one), and the tap areas: [today] over the month's number and name, [back]
  * over the "this month" link (both shown only on another month), [prev] over the "previous month"
- * arrow (at least 40 dp high), [next] over the turned-up corner.
+ * arrow (at least 40 dp high), [next] over the turned-up corner. [slot]: where a cover photo
+ * stands or would stand (null where the column has no room for one).
  */
-internal class CalendarSpots(val cover: RectF?, val today: RectF, val back: RectF?, val prev: RectF, val next: RectF)
+internal class CalendarSpots(val cover: RectF?, val today: RectF, val back: RectF?, val prev: RectF, val next: RectF, val slot: RectF? = null)
 
 internal object CalendarArt {
     private val Bounds = Rect()
+
+    /** The geometry of a [w]×[h] px page, its column as wide as [backText] (the "this month" link) needs. */
+    fun geometry(kit: WidgetKit, w: Int, h: Int, dp: Float, backText: String): CalendarGeometry {
+        val link = kit.sansPaint(calendarTypeSize(h, dp), 500, 0xFF000000.toInt()).measureText(backText)
+        return CalendarGeometry(w, h, dp, calendarColumnShare(w, dp, link))
+    }
 
     /** The whole page: paper, month column, the days with their photos, the turned-up corner. */
     fun page(kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel): Bitmap {
@@ -129,8 +175,9 @@ internal object CalendarArt {
         val dp = g.dp
         c.drawRect(0f, 0f, g.w.toFloat(), g.h.toFloat(), Paint().apply { shader = kit.paperShader(ink.paper, dp / 2.4f) })
         val theme = ink.month(m.month)
-        column(c, kit, ink, g, m, theme, withCover = m.cover != null, numeralShare(kit, g, m, m.cover != null))
-        drawGrid(c, kit, ink, g, m, theme)
+        val type = ink.monthType(m.month)
+        column(c, kit, ink, g, m, theme, type, withCover = m.cover != null, numeralShare(kit, g, m))
+        drawGrid(c, kit, ink, g, m, theme, type)
         m.guidance?.let { drawGuidance(c, kit, ink, g.grid, it, dp) }
         drawCurl(c, ink, g.w.toFloat(), g.curl, dp)
         return roundCorners(bmp, bakedCorner(dp))
@@ -141,18 +188,19 @@ internal object CalendarArt {
      * month's cover photo were there (to learn the size to read it at).
      */
     fun spots(kit: WidgetKit, g: CalendarGeometry, m: CalendarModel, withCover: Boolean = m.cover != null): CalendarSpots =
-        column(null, kit, WidgetInk(false), g, m, 0xFF000000.toInt(), withCover, numeralShare(kit, g, m, withCover))
+        column(null, kit, WidgetInk(false), g, m, 0xFF000000.toInt(), 0xFF000000.toInt(), withCover, numeralShare(kit, g, m))
 
     /**
      * Height of the month's number as a share of the page's: as large as the column allows, a
-     * little smaller where that leaves room for the month's cover photo (a long month name on two
-     * lines can take its place).
+     * little smaller where that leaves room for a cover photo under it (a long month name on two
+     * lines can take its place). Measured the same with or without photos, so that the arrow and
+     * the link stand in the same place month after month.
      */
-    private fun numeralShare(kit: WidgetKit, g: CalendarGeometry, m: CalendarModel, withCover: Boolean): Float {
+    private fun numeralShare(kit: WidgetKit, g: CalendarGeometry, m: CalendarModel): Float {
         val base = if (g.tall) 0.22f else 0.30f
-        if (!withCover || m.photos.isEmpty() || m.guidance != null) return base
+        if (m.guidance != null) return base
         return listOf(base, base * 0.9f, base * 0.8f).firstOrNull { share ->
-            column(null, kit, WidgetInk(false), g, m, 0xFF000000.toInt(), true, share).cover != null
+            column(null, kit, WidgetInk(false), g, m, 0xFF000000.toInt(), 0xFF000000.toInt(), true, share).slot != null
         } ?: base
     }
 
@@ -161,34 +209,41 @@ internal object CalendarArt {
     /**
      * The month column, drawn on [c] (or only measured, without one): the month's number as big as
      * the column allows, its name and year over a fine rule; under the rule the "previous month"
-     * arrow and the "this month" link, then the month's cover photo standing at the column's foot.
-     * Without room for the photo, or without photos, a line of small type says how many days have
-     * photos (or that none have), and the arrow stands at the foot.
+     * arrow and the "this month" link (type of [link]'s colour); below them the month's cover
+     * photo, filling the column down to its foot (no taller than 3 : 5; a line of small type over
+     * it then says how many days have photos). Without room for the photo, or without photos, that
+     * line (or the one saying there are none) stands on the column's foot instead.
+     *
+     * Every month's column is laid out alike, so the arrow stays where it was as the pages turn:
+     * the number stands on the same line (a wide one, too wide for the full height, is shorter),
+     * the names all on one line or all on two, all in the same size.
      */
-    private fun column(c: Canvas?, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel, theme: Int, withCover: Boolean, numeralShare: Float): CalendarSpots {
+    private fun column(c: Canvas?, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel, theme: Int, link: Int, withCover: Boolean, numeralShare: Float): CalendarSpots {
         val dp = g.dp
         val x = g.padLeft
         val innerW = g.columnRight - x - 5f * dp
         val h = g.h.toFloat()
-        val foot = h - 10f * dp
+        val foot = g.bottom
 
-        // The month's number, as big as the column allows.
+        // The month's number, as big as the column allows, standing on the same line every month.
         val num = kit.liningPaint(100f, theme)
-        num.textSize = numeralSize(num, m.numeral, h * numeralShare, innerW)
+        val box = min(h * numeralShare, innerW)
+        num.textSize = numeralSize(num, m.numeral, box, innerW)
         num.getTextBounds(m.numeral, 0, m.numeral.length, Bounds)
         var y = g.top + 1f * dp
-        c?.drawText(m.numeral, x - Bounds.left, y - Bounds.top, num)
-        y += Bounds.height() + 7f * dp
+        c?.drawText(m.numeral, x - Bounds.left, y + box - Bounds.bottom, num)
+        y += box + 7f * dp
 
-        // Month name and year on one line, or two if it would get too small.
-        val nameSize = min(h * 0.062f, 13.5f * dp)
+        // Month name and year on one line, or two if any month's would get too small on one.
+        val names = m.monthNames.ifEmpty { listOf(m.monthName) }
+        val nameSize = (h * 0.075f).coerceIn(11.5f * dp, 14f * dp)
         val name = kit.sansPaint(nameSize, 800, ink.ink)
         val year = kit.liningPaint(nameSize * 1.04f, ink.ink)
         val gapW = nameSize * 0.35f
-        val oneLine = name.measureText(m.monthName) + gapW + year.measureText(m.yearText)
+        val yearW = year.measureText(m.yearText)
+        val s = min(1f, names.minOf { innerW / (name.measureText(it) + gapW + yearW) })
         val textW: Float
-        val s = min(1f, innerW / oneLine)
-        if (nameSize * s >= 9f * dp) {
+        if (nameSize * s >= 10f * dp) {
             name.textSize *= s
             year.textSize *= s
             val fm = name.fontMetrics
@@ -198,7 +253,8 @@ internal object CalendarArt {
             textW = name.measureText(m.monthName) + gapW * s + year.measureText(m.yearText)
             y += fm.descent
         } else {
-            name.fitText(m.monthName, innerW, 8f * dp)
+            // (A little under the exact fit: widths do not scale quite evenly with the size.)
+            name.textSize = max(9f * dp, names.minOf { min(nameSize, nameSize * innerW * 0.97f / name.measureText(it)) })
             val fm = name.fontMetrics
             y += -fm.ascent
             c?.drawText(name.ellipsize(m.monthName, innerW), x, y, name)
@@ -214,103 +270,87 @@ internal object CalendarArt {
         y += 8f * dp
         val ruleEnd = x + textW
 
-        // Small type under the rule: the link back to this month, the line about the photos.
-        val typeSize = min(9.5f * dp, nameSize * 0.8f)
+        // Under the rule: the arrow at the left, the link at the right, each with a tap area at
+        // least 40 dp a side, side by side.
+        val typeSize = calendarTypeSize(g.h, dp)
         val small = TextPaint(kit.sansPaint(typeSize, 500, ink.inkSoft))
-        val link = kit.sansPaint(typeSize, 600, theme)
-        val lfm = link.fontMetrics
+        val linkPaint = kit.sansPaint(typeSize, 500, link)
+        val lfm = linkPaint.fontMetrics
         val rowH = lfm.descent - lfm.ascent
-        val arrowColor = ink.inkSoft
+        val cy = y + rowH / 2f
+        val areaTop = y + rowH + 8f * dp
+
+        // The room under them for the month's cover photo: the column's width, down to its foot,
+        // if that is at least 0.6 as high as wide; no higher than 3 : 5, standing on the foot.
+        val coverW = g.columnRight - x - 6f * dp
+        val room = foot - areaTop
+        val slot = calendarCoverHeight(coverW, room)?.let { RectF(x, foot - it, x + coverW, foot) }
         val hasPhotos = m.guidance == null && m.photos.isNotEmpty()
+        val cover = if (hasPhotos && withCover) slot else null
 
-        // The cover photo, if the month has photos and the column room for one at least 0.6 as
-        // high as it is wide (up to 3 : 4), standing on the column's foot.
-        val cover: RectF? = if (hasPhotos && withCover) {
-            val coverW = g.columnRight - x - 6f * dp
-            val room = foot - (y + rowH + 8f * dp)
-            val ch = min(room, coverW * 4f / 3f)
-            if (ch >= coverW * 0.6f) RectF(x, foot - ch, x + coverW, foot) else null
-        } else null
+        drawChevron(c, x + 2.5f * dp, cy, 4.6f * dp, right = false, color = ink.inkSoft, stroke = 1.6f * dp)
+        val split = CalendarPrevTap * dp
+        val prevBottom = min(cy + 21f * dp, (cover?.top ?: (foot + 8f * dp)) - 1f * dp)
+        val prev = RectF(0f, prevBottom - 42f * dp, split, prevBottom)
+        val back = m.backLabel?.let { label ->
+            val roomW = g.columnRight - 4f * dp - (split + 2f * dp)
+            linkPaint.fitText(label, roomW, 9f * dp)
+            val text = linkPaint.ellipsize(label, roomW)
+            val tw = linkPaint.measureText(text)
+            // Its end under the end of the rule where that leaves it room, else at the column's edge.
+            val end = min(g.columnRight - 4f * dp, max(ruleEnd, split + 2f * dp + tw))
+            val f = linkPaint.fontMetrics
+            c?.drawText(text, end - tw, cy - (f.ascent + f.descent) / 2f, linkPaint)
+            RectF(split, prev.top, g.columnRight + 2f * dp, prev.bottom)
+        }
 
-        val back: RectF?
-        val prev: RectF
-        val noteTop: Float
-        val noteBottom: Float
-        if (cover != null) {
-            // Under the rule: the arrow at the left, the link at the right (each with a tap area
-            // at least 40 dp a side, side by side); the photo below.
-            val cy = y + rowH / 2f
-            drawChevron(c, x + 2.5f * dp, cy, 4.2f * dp, right = false, color = arrowColor, stroke = 1.5f * dp)
-            val split = 40f * dp
-            val bottom = min(cy + 21f * dp, cover.top - 1f * dp)
-            prev = RectF(0f, bottom - 42f * dp, split, bottom)
-            back = m.backLabel?.let { label ->
-                val room = g.columnRight - 4f * dp - (split + 2f * dp)
-                link.fitText(label, room, 7.5f * dp)
-                val text = link.ellipsize(label, room)
-                val tw = link.measureText(text)
-                // Its end under the end of the rule where that leaves it room, else at the column's edge.
-                val end = min(g.columnRight - 4f * dp, max(ruleEnd, split + 2f * dp + tw))
-                val f = link.fontMetrics
-                c?.drawText(text, end - tw, cy - (f.ascent + f.descent) / 2f, link)
-                RectF(split, prev.top, g.columnRight + 2f * dp, prev.bottom)
-            }
-            m.cover?.let { c?.drawPhoto(it, cover, 6f * dp) }
-            noteTop = y + rowH + 8f * dp
-            noteBottom = cover.top - 8f * dp
-        } else {
-            // The line about the photos, the link under it, the arrow at the foot.
-            val line = when {
-                m.guidance != null -> null
-                hasPhotos -> "${m.digits(m.photos.size)} ${m.daysLabel}"
-                else -> m.emptyLabel
-            }
-            if (!line.isNullOrBlank()) {
-                val layout = StaticLayout.Builder.obtain(line, 0, line.length, small, innerW.toInt().coerceAtLeast(1))
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setLineSpacing(0f, 1.1f)
-                    .setEllipsize(TextUtils.TruncateAt.END)
-                    .setMaxLines(3)
-                    .build()
-                if (c != null) {
-                    c.save()
-                    c.translate(x, y)
-                    layout.draw(c)
-                    c.restore()
+        // Below: the photo and the line about the photos; the month's note in the room left.
+        var freeBottom = foot
+        if (m.guidance == null) {
+            val line = if (hasPhotos) "${m.digits(m.photos.size)} ${m.daysLabel}" else m.emptyLabel
+            val layout = if (line.isBlank()) null else smallLayout(line, small, innerW, if (cover != null) 2 else 3)
+            if (cover != null) {
+                m.cover?.let { c?.drawPhoto(it, cover, 6f * dp) }
+                freeBottom = cover.top - 8f * dp
+                // The line standing on the photo, where the photo leaves room above it.
+                if (layout != null && cover.top - 6f * dp - layout.height >= areaTop) {
+                    val top = cover.top - 6f * dp - layout.height
+                    c?.drawLayout(layout, x, top)
+                    freeBottom = top - 8f * dp
                 }
-                y += layout.height + 5f * dp
+            } else if (layout != null) {
+                // Where the photo would stand: on the column's foot.
+                val top = max(areaTop, foot - layout.height)
+                c?.drawLayout(layout, x, top)
+                freeBottom = top - 8f * dp
             }
-            back = m.backLabel?.let { label ->
-                val text = link.ellipsize(label, innerW)
-                c?.drawText(text, x, y - lfm.ascent, link)
-                val r = RectF(0f, y - 14f * dp, g.columnRight, y + rowH + 14f * dp)
-                y += rowH + 5f * dp
-                r
-            }
-            val cy = foot - 4.5f * dp
-            drawChevron(c, x + 2.5f * dp, cy, 4.2f * dp, right = false, color = arrowColor, stroke = 1.5f * dp)
-            prev = RectF(0f, min(cy - 22f * dp, h - 44f * dp), x + 34f * dp, h)
-            noteTop = y + 2f * dp
-            noteBottom = prev.top
         }
 
         // The month's note, where there is room for it.
-        if (c != null && m.note.isNotBlank() && m.guidance == null && noteBottom - noteTop > typeSize * 2.6f) {
-            val lines = ((noteBottom - noteTop) / (typeSize * 1.3f)).toInt().coerceIn(1, 10)
-            val layout = StaticLayout.Builder.obtain(m.note, 0, m.note.length, small, innerW.toInt().coerceAtLeast(1))
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1.15f)
-                .setEllipsize(TextUtils.TruncateAt.END)
-                .setMaxLines(lines)
-                .build()
-            c.save()
-            c.translate(x, noteTop)
-            layout.draw(c)
-            c.restore()
+        if (c != null && m.note.isNotBlank() && m.guidance == null && freeBottom - areaTop > typeSize * 2.6f) {
+            val lines = ((freeBottom - areaTop) / (typeSize * 1.3f)).toInt().coerceIn(1, 10)
+            c.drawLayout(smallLayout(m.note, small, innerW, lines), x, areaTop)
         }
         // The month's number and name, down to the rule or the arrow's tap area.
         val today = RectF(0f, 0f, g.columnRight, min(ruleY + 3f * dp, prev.top))
-        return CalendarSpots(cover, today, back, prev, g.nextSpot)
+        return CalendarSpots(cover, today, back, prev, g.nextSpot, slot)
+    }
+
+    /** Small type in lines of even length, at most [maxLines]. */
+    private fun smallLayout(text: String, paint: TextPaint, width: Float, maxLines: Int): StaticLayout =
+        StaticLayout.Builder.obtain(text, 0, text.length, paint, width.toInt().coerceAtLeast(1))
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1.12f)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED)
+            .setEllipsize(TextUtils.TruncateAt.END)
+            .setMaxLines(maxLines)
+            .build()
+
+    private fun Canvas.drawLayout(layout: StaticLayout, x: Float, y: Float) {
+        save()
+        translate(x, y)
+        layout.draw(this)
+        restore()
     }
 
     private fun drawChevron(c: Canvas?, cx: Float, cy: Float, a: Float, right: Boolean, color: Int, stroke: Float) {
@@ -338,13 +378,13 @@ internal object CalendarArt {
      * columns. Weekend dates in the month's colour; today on a dot of it (or, on a photo, inside a
      * ring of it). A hairline of deeper paper between the weeks.
      */
-    private fun drawGrid(c: Canvas, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel, theme: Int) {
+    private fun drawGrid(c: Canvas, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel, theme: Int, type: Int) {
         val dp = g.dp
         val grid = CalendarGrid(m.year, m.month)
         val rowH = g.rowH(grid.rows)
 
         // Weekday heads: small, quiet.
-        val head = kit.sansPaint(min(min(g.headerH * 0.46f, g.colW * 0.28f), 10.5f * dp), 500, ink.inkSoft)
+        val head = kit.sansPaint(min(min(g.headerH * 0.6f, g.colW * 0.28f), 10.5f * dp), 500, ink.inkSoft)
         // The last head stands between its column's left edge and the turned-up corner (and the
         // shadow it casts); all heads get smaller if it does not fit there.
         val lastRoom = (g.w - g.curl * 1.25f) - g.header(6).left - 1f * dp
@@ -363,11 +403,11 @@ internal object CalendarArt {
         // Hairlines between the weeks.
         val hair = Paint().apply { color = ink.hairline }
         for (row in 1 until grid.rows) {
-            val yLine = g.cell(grid.rows, row, 0).top - g.gap / 2f
+            val yLine = g.cell(grid.rows, row, 0).top - g.rowGap / 2f
             c.drawRect(g.gridLeft, yLine - 0.5f, g.gridRight, yLine + max(0.5f, 0.35f * dp), hair)
         }
 
-        val numSize = min(min(rowH * 0.43f, g.colW * 0.32f), 16f * dp)
+        val numSize = dateSize(kit, rowH, g.colW, dp)
         val num = kit.liningPaint(numSize, ink.ink, weight = 700)
         val onPhoto = kit.liningPaint(numSize, 0xFFFFFFFF.toInt()).onPhoto(dp, 1.2f)
         val isThisMonth = m.today.year == m.year && m.today.monthValue == m.month
@@ -381,7 +421,7 @@ internal object CalendarArt {
             if (photo != null) {
                 c.drawPhoto(photo, cell, r)
                 // A soft shade under the number.
-                val rad = numSize * 2.1f
+                val rad = min(numSize * 2.1f, min(cell.width(), cell.height()) * 0.95f)
                 c.save()
                 c.clipRect(cell)
                 c.drawCircle(cell.left, cell.top, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -402,7 +442,7 @@ internal object CalendarArt {
             val paint = when {
                 photo != null -> onPhoto
                 isToday -> num.apply { color = 0xFFFFFFFF.toInt() }
-                col >= 5 -> num.apply { color = theme }
+                col >= 5 -> num.apply { color = type }
                 else -> num.apply { color = ink.ink }
             }
             paint.getTextBounds(label, 0, label.length, Bounds)
@@ -413,10 +453,17 @@ internal object CalendarArt {
                 val cx = tx + Bounds.left + Bounds.width() / 2f
                 val cy = ty + Bounds.top + Bounds.height() / 2f
                 val rad = max(Bounds.width(), Bounds.height()) / 2f + 3.6f * dp
-                c.drawCircle(cx, cy, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme })
+                c.drawCircle(cx, cy, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = type })
             }
             c.drawText(label, tx, ty, paint)
         }
+    }
+
+    /** Size of the dates in px (see [calendarDateSize]), for the Playfair figures' height. */
+    fun dateSize(kit: WidgetKit, rowH: Float, colW: Float, dp: Float): Float {
+        val p = kit.liningPaint(100f, 0xFF000000.toInt())
+        p.getTextBounds("28", 0, 2, Bounds)
+        return calendarDateSize(rowH, colW, dp, Bounds.height() / 100f)
     }
 
     // ------------------------------------------------------------------------------ curl
