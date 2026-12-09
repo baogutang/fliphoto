@@ -89,7 +89,7 @@ struct CalendarPageLayout {
         curl = min(28, max(24, min(w, h) * 0.11))
         var headFont = WidgetFace.sans(min(g.headerHeight * 0.6, g.columnWidth * 0.28, 10.5), weight: 500)
         let last = g.header(column: 6)
-        let lastRoom = (w - curl * 1.12) - last.x - 1
+        let lastRoom: CGFloat = (w - curl * 1.12) - CGFloat(last.x) - 1
         let lastWidth = WidgetFace.width(texts.weekdays[6], headFont)
         if lastWidth > lastRoom && lastRoom > 0 {
             headFont = WidgetFace.resized(headFont, CTFontGetSize(headFont) * lastRoom / lastWidth)
@@ -99,9 +99,10 @@ struct CalendarPageLayout {
             let r = g.header(column: column)
             let label = texts.weekdays[column]
             let tw = WidgetFace.width(label, headFont)
-            var left = r.x + r.width / 2 - tw / 2
-            if column == 6 { left = max(r.x, min(left, r.x + 1 + (lastRoom - tw) / 2)) }
-            return Line(text: label, font: headFont, origin: CGPoint(x: left, y: r.y + r.height / 2 + (a - d) / 2))
+            let midY: CGFloat = CGFloat(r.y) + CGFloat(r.height) / 2 + (a - d) / 2
+            var left: CGFloat = CGFloat(r.x) + CGFloat(r.width) / 2 - tw / 2
+            if column == 6 { left = max(CGFloat(r.x), min(left, CGFloat(r.x) + 1 + (lastRoom - tw) / 2)) }
+            return Line(text: label, font: headFont, origin: CGPoint(x: left, y: midY))
         }
 
         let figures = WidgetFace.ink("28", WidgetFace.lining(100)).height / 100
@@ -184,7 +185,10 @@ private struct Column {
         let yearText = String(month.year)
         let monthName = texts.monthNames[month.month - 1]
         let yearW = WidgetFace.width(yearText, yearFont)
-        let s = min(1, texts.monthNames.map { innerW / (WidgetFace.width($0, nameFont) + gap + yearW) }.min() ?? 1)
+        let ratios: [CGFloat] = texts.monthNames.map { (monthText: String) -> CGFloat in
+            CGFloat(innerW) / (WidgetFace.width(monthText, nameFont) + CGFloat(gap) + yearW)
+        }
+        let s: CGFloat = min(1, ratios.min() ?? 1)
         let textW: CGFloat
         if nameSize * s >= 10 {
             nameFont = WidgetFace.resized(nameFont, nameSize * s)
@@ -197,7 +201,11 @@ private struct Column {
             y += WidgetFace.descent(nameFont)
         } else {
             // (A little under the exact fit: widths do not scale quite evenly with the size.)
-            let fitted = texts.monthNames.map { min(nameSize, nameSize * innerW * 0.97 / WidgetFace.width($0, nameFont)) }.min() ?? nameSize
+            let fits: [CGFloat] = texts.monthNames.map { (monthText: String) -> CGFloat in
+                let fit: CGFloat = CGFloat(nameSize) * CGFloat(innerW) * 0.97 / WidgetFace.width(monthText, nameFont)
+                return min(CGFloat(nameSize), fit)
+            }
+            let fitted: CGFloat = fits.min() ?? CGFloat(nameSize)
             nameFont = WidgetFace.resized(nameFont, max(9, fitted))
             y += WidgetFace.ascent(nameFont)
             name = .init(text: WidgetFace.ellipsized(monthName, nameFont, maxWidth: innerW), font: nameFont, origin: CGPoint(x: x, y: y))
@@ -230,7 +238,8 @@ private struct Column {
         chevron = CGPoint(x: x + 2.5, y: cy)
         let split = WidgetCalendarLayout.prevTap
         // (Bounded by where a cover would stand, photos or not, so that the tap area stays put as the pages turn.)
-        let prevBottom = min(cy + 21, (slot?.minY ?? foot + 8) - 1)
+        let slotTop: CGFloat = slot?.minY ?? CGFloat(foot + 8)
+        let prevBottom: CGFloat = min(CGFloat(cy + 21), slotTop - 1)
         prev = CGRect(x: 0, y: prevBottom - 42, width: split, height: 42)
         if showBack {
             let roomW = g.columnRight - 4 - (split + 2)
