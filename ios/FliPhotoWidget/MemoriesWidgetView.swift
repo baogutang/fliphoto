@@ -1,520 +1,173 @@
-import CoreGraphics
 import FPCore
-import FPMedia
 import FPStage
 import SwiftUI
 import WidgetKit
 
-struct MemoriesWidgetView: View {
-    let entry: MemoriesWidgetEntry
+/// A memory filling the whole widget: the photo edge to edge, the year set large in white in the top-leading
+/// corner over a soft shade. With more than one memory the next two or three show as the rounded edges of a
+/// stack of prints along the trailing side; tapping the stack turns to the next one (across years).
+/// The album book ("相册书") adds the year book's cloth spine along the leading edge.
+struct MemoryWidgetView: View {
+    let scene: WidgetMemoryScene
+    let entry: BookWidgetEntry
+    let kind: WidgetBookKind
     @Environment(\.widgetFamily) private var family
 
-    private let seam: CGFloat = 3
-
-    init(entry: MemoriesWidgetEntry) {
-        _ = StageType.registerFonts()
-        self.entry = entry
-    }
-
     var body: some View {
-        Group {
-            if entry.access == .noAccess || entry.photos.isEmpty {
-                EmptyMemoryCard(
-                    displayDate: entry.displayDate,
-                    needsPermission: entry.access == .noAccess,
-                    family: family
-                )
-            } else {
-                photoLayout
+        GeometryReader { proxy in
+            let size = proxy.size
+            let m = Metrics(size: size, family: family)
+            let behind = family == .systemSmall ? [] : Array(scene.photos.dropFirst().prefix(3))
+            let stackWidth = behind.isEmpty ? 0 : m.stackWidth(count: behind.count)
+            let heroWidth = size.width - stackWidth
+            ZStack(alignment: .topLeading) {
+                if !behind.isEmpty {
+                    stack(behind, heroWidth: heroWidth, m: m)
+                }
+                if let hero = scene.photos.first {
+                    WidgetTurningLeaf(identity: hero.id, backward: entry.backward) {
+                        heroCard(hero, width: heroWidth, stacked: !behind.isEmpty, m: m)
+                    }
+                    .frame(width: heroWidth, height: size.height)
+                }
             }
         }
-        .widgetURL(entry.photos.first?.item.deepLinkURL ?? WidgetDeepLink.url(for: .home))
-        .containerBackground(for: .widget) {
-            if entry.access == .noAccess || entry.photos.isEmpty {
-                WidgetPaperBackdrop()
-            } else {
-                Stage.night.bg.color
-            }
-        }
+        .widgetURL(family == .systemSmall ? scene.photos.first.map(dayURL) : nil)
+        .containerBackground(for: .widget) { WidgetPalette.night }
     }
+
+    private func dayURL(_ photo: WidgetMemoryPhoto) -> URL {
+        let date = MemoryCalendarDate(year: photo.item.year, month: photo.item.month, day: photo.item.day)
+        return WidgetDeepLink.url(for: .day(date: date, assetID: photo.item.assetID))
+    }
+
+    // MARK: Hero
 
     @ViewBuilder
-    private var photoLayout: some View {
-        let items = entry.photos
-        switch family {
-        case .systemSmall:
-            if let first = items.first {
-                MemoryPhotoCard(
-                    photo: first,
-                    kind: entry.kind,
-                    sizeTier: .small,
-                    maxDecodePixels: 520,
-                    wrapsInLink: false
-                )
-            }
-
-        case .systemMedium:
-            if items.count >= 2 {
-                HStack(spacing: seam) {
-                    MemoryPhotoCard(
-                        photo: items[0],
-                        kind: entry.kind,
-                        sizeTier: .compact,
-                        maxDecodePixels: 460,
-                        wrapsInLink: true
-                    )
-                    MemoryPhotoCard(
-                        photo: items[1],
-                        kind: entry.kind,
-                        sizeTier: .compact,
-                        maxDecodePixels: 460,
-                        wrapsInLink: true
-                    )
-                }
-            } else if let first = items.first {
-                MemoryPhotoCard(
-                    photo: first,
-                    kind: entry.kind,
-                    sizeTier: .hero,
-                    maxDecodePixels: 680,
-                    wrapsInLink: true
-                )
-            }
-
-        case .systemLarge:
-            if items.count >= 3 {
-                GeometryReader { proxy in
-                    let topHeight = max(1, (proxy.size.height - seam) * 0.58)
-                    let bottomHeight = max(1, proxy.size.height - seam - topHeight)
-                    VStack(spacing: seam) {
-                        MemoryPhotoCard(
-                            photo: items[0],
-                            kind: entry.kind,
-                            sizeTier: .hero,
-                            maxDecodePixels: 720,
-                            wrapsInLink: true
-                        )
-                        .frame(height: topHeight)
-
-                        HStack(spacing: seam) {
-                            MemoryPhotoCard(
-                                photo: items[1],
-                                kind: entry.kind,
-                                sizeTier: .compact,
-                                maxDecodePixels: 440,
-                                wrapsInLink: true
-                            )
-                            MemoryPhotoCard(
-                                photo: items[2],
-                                kind: entry.kind,
-                                sizeTier: .compact,
-                                maxDecodePixels: 440,
-                                wrapsInLink: true
-                            )
-                        }
-                        .frame(height: bottomHeight)
-                    }
-                }
-            } else if items.count == 2 {
-                VStack(spacing: seam) {
-                    MemoryPhotoCard(
-                        photo: items[0],
-                        kind: entry.kind,
-                        sizeTier: .hero,
-                        maxDecodePixels: 680,
-                        wrapsInLink: true
-                    )
-                    MemoryPhotoCard(
-                        photo: items[1],
-                        kind: entry.kind,
-                        sizeTier: .hero,
-                        maxDecodePixels: 680,
-                        wrapsInLink: true
-                    )
-                }
-            } else if let first = items.first {
-                MemoryPhotoCard(
-                    photo: first,
-                    kind: entry.kind,
-                    sizeTier: .largeHero,
-                    maxDecodePixels: 820,
-                    wrapsInLink: true
-                )
-            }
-
-        case .systemExtraLarge:
-            if items.count >= 4 {
-                GeometryReader { proxy in
-                    let leftWidth = max(1, (proxy.size.width - seam) * 0.46)
-                    let rightWidth = max(1, proxy.size.width - seam - leftWidth)
-                    let rightTopHeight = max(1, (proxy.size.height - seam) * 0.52)
-                    let rightBottomHeight = max(1, proxy.size.height - seam - rightTopHeight)
-                    HStack(spacing: seam) {
-                        MemoryPhotoCard(
-                            photo: items[0],
-                            kind: entry.kind,
-                            sizeTier: .largeHero,
-                            maxDecodePixels: 720,
-                            wrapsInLink: true
-                        )
-                        .frame(width: leftWidth)
-
-                        VStack(spacing: seam) {
-                            MemoryPhotoCard(
-                                photo: items[1],
-                                kind: entry.kind,
-                                sizeTier: .hero,
-                                maxDecodePixels: 560,
-                                wrapsInLink: true
-                            )
-                            .frame(height: rightTopHeight)
-
-                            HStack(spacing: seam) {
-                                MemoryPhotoCard(
-                                    photo: items[2],
-                                    kind: entry.kind,
-                                    sizeTier: .compact,
-                                    maxDecodePixels: 380,
-                                    wrapsInLink: true
-                                )
-                                MemoryPhotoCard(
-                                    photo: items[3],
-                                    kind: entry.kind,
-                                    sizeTier: .compact,
-                                    maxDecodePixels: 380,
-                                    wrapsInLink: true
-                                )
-                            }
-                            .frame(height: rightBottomHeight)
-                        }
-                        .frame(width: rightWidth)
-                    }
-                }
-            } else if items.count == 3 {
-                GeometryReader { proxy in
-                    let leftWidth = max(1, (proxy.size.width - seam) * 0.56)
-                    let rightWidth = max(1, proxy.size.width - seam - leftWidth)
-                    HStack(spacing: seam) {
-                        MemoryPhotoCard(
-                            photo: items[0],
-                            kind: entry.kind,
-                            sizeTier: .largeHero,
-                            maxDecodePixels: 720,
-                            wrapsInLink: true
-                        )
-                        .frame(width: leftWidth)
-
-                        VStack(spacing: seam) {
-                            MemoryPhotoCard(
-                                photo: items[1],
-                                kind: entry.kind,
-                                sizeTier: .compact,
-                                maxDecodePixels: 480,
-                                wrapsInLink: true
-                            )
-                            MemoryPhotoCard(
-                                photo: items[2],
-                                kind: entry.kind,
-                                sizeTier: .compact,
-                                maxDecodePixels: 480,
-                                wrapsInLink: true
-                            )
-                        }
-                        .frame(width: rightWidth)
-                    }
-                }
-            } else if items.count == 2 {
-                HStack(spacing: seam) {
-                    MemoryPhotoCard(
-                        photo: items[0],
-                        kind: entry.kind,
-                        sizeTier: .largeHero,
-                        maxDecodePixels: 720,
-                        wrapsInLink: true
-                    )
-                    MemoryPhotoCard(
-                        photo: items[1],
-                        kind: entry.kind,
-                        sizeTier: .largeHero,
-                        maxDecodePixels: 720,
-                        wrapsInLink: true
-                    )
-                }
-            } else if let first = items.first {
-                MemoryPhotoCard(
-                    photo: first,
-                    kind: entry.kind,
-                    sizeTier: .largeHero,
-                    maxDecodePixels: 860,
-                    wrapsInLink: true
-                )
-            }
-
-        default:
-            if let first = items.first {
-                MemoryPhotoCard(
-                    photo: first,
-                    kind: entry.kind,
-                    sizeTier: .small,
-                    maxDecodePixels: 520,
-                    wrapsInLink: false
-                )
+    private func heroCard(_ hero: WidgetMemoryPhoto, width: CGFloat, stacked: Bool, m: Metrics) -> some View {
+        let radius = stacked ? m.cardRadius : 0
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0,
+                                           bottomTrailingRadius: radius, topTrailingRadius: radius, style: .continuous)
+        let spine = kind == .album ? m.spineWidth : 0
+        let face = ZStack(alignment: .topLeading) {
+            WidgetPhotoFill(artwork: hero.artwork)
+            WidgetPhotoScrim()
+            WidgetYearHeading(year: hero.item.year,
+                              caption: hero.caption(for: scene.kind, short: family == .systemSmall),
+                              size: m.yearSize)
+                .padding(.leading, m.inset + spine)
+                .padding(.top, m.inset * 0.85)
+            if kind == .album {
+                ClothSpine(color: hero.spine)
+                    .frame(width: spine)
+                    .frame(maxHeight: .infinity)
             }
         }
-    }
-}
+        .frame(width: width, height: m.size.height)
+        .clipShape(shape)
+        .shadow(color: .black.opacity(stacked ? 0.45 : 0), radius: 6, x: 2)
 
-// MARK: - Photo Card
-
-private struct MemoryPhotoCard: View {
-    enum SizeTier {
-        case compact
-        case small
-        case hero
-        case largeHero
-
-        var yearFontSize: CGFloat {
-            switch self {
-            case .compact: 22
-            case .small: 26
-            case .hero: 32
-            case .largeHero: 38
-            }
-        }
-
-        var captionFontSize: CGFloat {
-            switch self {
-            case .compact: 11
-            case .small: 12
-            case .hero: 13
-            case .largeHero: 14
-            }
-        }
-
-        var inset: CGFloat {
-            switch self {
-            case .compact: 11
-            case .small: 13
-            case .hero: 15
-            case .largeHero: 18
-            }
-        }
-
-        var showsHeaderTag: Bool {
-            self == .hero || self == .largeHero
-        }
-    }
-
-    let photo: WidgetRenderPhoto
-    let kind: MemorySelectionKind
-    let sizeTier: SizeTier
-    let maxDecodePixels: Int
-    let wrapsInLink: Bool
-
-    var body: some View {
-        if wrapsInLink {
-            Link(destination: photo.item.deepLinkURL) {
-                cardContent
-            }
+        if family == .systemSmall {
+            face
         } else {
-            cardContent
+            Link(destination: dayURL(hero)) { face }
+                .accessibilityLabel(hero.openLabel)
         }
     }
 
-    private var cardContent: some View {
-        let decoded = resolvedImage
-        let dateText = CalendarText.memoryDate(
-            year: photo.item.year,
-            month: photo.item.month,
-            day: photo.item.day
-        )
-        let prefixText: String = switch kind {
-        case .onThisDay:
-            String(localized: "\(photo.item.yearsAgo) 年前")
-        case .monthFallback, .empty:
-            String(localized: "本月回忆")
-        }
-        let captionText = "\(prefixText) · \(dateText)"
+    // MARK: Stack
 
-        return GeometryReader { proxy in
-            ZStack(alignment: .bottomLeading) {
-                if let decoded {
-                    Image(decorative: decoded, scale: 1)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .clipped()
-                } else {
-                    Stage.night.bg.color
-                }
-
-                // Bottom scrim for legibility over bright scenes (no gray card fill).
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: Color.black.opacity(0.08), location: 0.36),
-                        .init(color: Color.black.opacity(0.46), location: 0.72),
-                        .init(color: Color.black.opacity(0.80), location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: proxy.size.height * 0.62)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-
-                if sizeTier.showsHeaderTag {
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.38), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 52)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(Stage.monthColor(photo.item.month).color)
-                            .frame(width: 6, height: 6)
-                        Text(kind == .monthFallback ? "本月回忆" : "那年今日")
-                            .font(StageType.font(StageType.title(size: 11)))
-                            .foregroundStyle(Color.white.opacity(0.92))
+    /// Prints behind the hero, each reaching a little further right and sitting a little lower and higher.
+    private func stack(_ photos: [WidgetMemoryPhoto], heroWidth: CGFloat, m: Metrics) -> some View {
+        let step = (m.size.width - heroWidth) / CGFloat(photos.count)
+        let cards = ZStack(alignment: .topLeading) {
+            ForEach(Array(photos.enumerated()).reversed(), id: \.element.id) { index, photo in
+                let depth = CGFloat(index + 1)
+                let hidden = m.cardRadius + 6
+                let width = step * depth + hidden
+                let inset = depth * m.stackInset
+                WidgetPhotoFill(artwork: photo.artwork)
+                    .frame(width: width, height: m.size.height - inset * 2)
+                    .clipShape(RoundedRectangle(cornerRadius: m.cardRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: m.cardRadius, style: .continuous)
+                            .strokeBorder(StageColor(rgb: 0xFBF7EE).color, lineWidth: m.printBorder)
                     }
-                    .shadow(color: Color.black.opacity(0.28), radius: 3, x: 0, y: 1)
-                    .padding(.top, sizeTier.inset)
-                    .padding(.leading, sizeTier.inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: String(photo.item.year))
-                        .font(StageType.font(StageType.numeral(size: sizeTier.yearFontSize)))
-                        .tracking(-0.01 * sizeTier.yearFontSize)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-
-                    HStack(spacing: 5) {
-                        if kind == .monthFallback && !sizeTier.showsHeaderTag {
-                            Circle()
-                                .fill(Stage.monthColor(photo.item.month).color)
-                                .frame(width: 5, height: 5)
-                        }
-                        Text(verbatim: captionText)
-                            .font(StageType.font(StageType.body(size: sizeTier.captionFontSize)))
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
-                    }
-                }
-                .shadow(color: Color.black.opacity(0.30), radius: 4, x: 0, y: 1)
-                .padding(sizeTier.inset)
+                    .shadow(color: .black.opacity(0.35), radius: 3, x: 1.5)
+                    .offset(x: heroWidth - hidden, y: inset)
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-            .clipped()
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "\(photo.item.year) \(captionText)"))
+        .frame(width: m.size.width, height: m.size.height, alignment: .topLeading)
+
+        let channel: WidgetPageChannel = kind == .album ? .album : .memories
+        return WidgetTurnButton(intent: WidgetPageIntent(channel, anchor: scene.nextID ?? "", scope: entry.today.isoString),
+                                title: "下一段回忆", enabled: entry.canTurn && scene.nextID != nil) {
+            cards.contentShape(Rectangle())
+        }
     }
 
-    private var resolvedImage: CGImage? {
-        if let image = photo.image { return image }
-        if let url = photo.fileURL {
-            return WidgetImageEncoder.downsampleImage(at: url, maxPixelSize: maxDecodePixels)
+    // MARK: Metrics
+
+    private struct Metrics {
+        let size: CGSize
+        let family: WidgetFamily
+
+        var yearSize: CGFloat {
+            switch family {
+            case .systemSmall: min(40, size.width * 0.24)
+            case .systemLarge: 64
+            case .systemExtraLarge: 76
+            default: min(56, size.height * 0.34)
+            }
         }
-        return nil
+        var inset: CGFloat { family == .systemSmall ? 14 : family == .systemMedium ? 16 : 20 }
+        var cardRadius: CGFloat { family == .systemMedium ? 14 : 18 }
+        var stackInset: CGFloat { family == .systemMedium ? 4 : 6 }
+        var printBorder: CGFloat { family == .systemMedium ? 2 : 2.5 }
+        var spineWidth: CGFloat { family == .systemMedium ? 15 : 19 }
+
+        func stackWidth(count: Int) -> CGFloat {
+            (family == .systemMedium ? 11 : 13) * CGFloat(count) + 2
+        }
     }
 }
 
-// MARK: - Empty & No-Permission Card (Paper Stage)
-
-private struct EmptyMemoryCard: View {
-    let displayDate: MemoryCalendarDate
-    let needsPermission: Bool
-    let family: WidgetFamily
+/// A strip of book cloth: a deep gem colour with a lit ridge, woven grain and a hinge groove on its trailing side.
+struct ClothSpine: View {
+    let color: BookSpineColor
 
     var body: some View {
-        let isCompact = family == .systemSmall
-        let inset: CGFloat = isCompact ? 15 : 20
-        let accent = Stage.monthColor(displayDate.month).color
-
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(verbatim: StageFormat.monthDot(month: displayDate.month, day: displayDate.day))
-                    .font(StageType.font(StageType.numeral(size: isCompact ? 30 : 38)))
-                    .tracking(-0.01 * (isCompact ? 30 : 38))
-                    .foregroundStyle(accent)
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Image(systemName: needsPermission ? "photo.on.rectangle.angled" : "book.closed")
-                    .font(.system(size: isCompact ? 15 : 18, weight: .semibold))
-                    .foregroundStyle(Stage.paper.inkSoft.color)
-                    .accessibilityHidden(true)
-            }
-
-            Spacer(minLength: 8)
-
-            Text("那年今日")
-                .font(StageType.font(StageType.title(size: isCompact ? 16 : 19)))
-                .foregroundStyle(Stage.paper.ink.color)
-                .lineLimit(1)
-
-            Text(needsPermission ? "打开 FliPhoto 允许访问照片" : "往年今天和本月还没有照片")
-                .font(StageType.font(StageType.body(size: isCompact ? 12 : 14)))
-                .foregroundStyle(Stage.paper.inkSoft.color)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
+        let base = Stage.spine(color).mixed(with: Stage.spineDeep(color), 0.45)
+        let deep = Stage.spineDeep(color).mixed(with: .black, 0.28)
+        let lit = Stage.spine(color).mixed(with: .white, 0.12)
+        LinearGradient(stops: [
+            .init(color: deep.color, location: 0),
+            .init(color: lit.color, location: 0.24),
+            .init(color: base.color, location: 0.52),
+            .init(color: deep.color, location: 0.9),
+            .init(color: deep.mixed(with: .black, 0.3).color, location: 1)
+        ], startPoint: .leading, endPoint: .trailing)
+        .stageGrain(.cloth, alpha: 0.7)
+        .overlay(alignment: .trailing) {
+            LinearGradient(colors: [.black.opacity(0.42), .clear], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 5)
+                .offset(x: 5)
         }
-        .padding(inset)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityHidden(true)
     }
 }
 
-/// Pure SwiftUI Paper stage backdrop (WidgetKit cannot host `UIViewRepresentable`).
-private struct WidgetPaperBackdrop: View {
-    var body: some View {
-        Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Stage.paper.bg.color))
-            for blob in StageBlob.defaultBook {
-                let frame = blob.frame(in: size)
-                let gradient = Gradient(stops: blob.stops.map {
-                    Gradient.Stop(color: $0.color.color, location: $0.location)
-                })
-                ctx.fill(
-                    Path(ellipseIn: frame),
-                    with: .radialGradient(
-                        gradient,
-                        center: CGPoint(x: frame.midX, y: frame.midY),
-                        startRadius: 0,
-                        endRadius: frame.width / 2
-                    )
-                )
-            }
+extension WidgetMemoryPhoto {
+    var dateLabel: String { CalendarText.memoryDate(year: item.year, month: item.month, day: item.day) }
+    var openLabel: Text { Text("打开照片 \(dateLabel)") }
+
+    func caption(for kind: MemorySelectionKind, short: Bool) -> Text {
+        switch kind {
+        case .onThisDay: short ? Text("\(item.yearsAgo) 年前") : Text("\(item.yearsAgo) 年前的今天")
+        case .weekFallback: Text("往年这周")
+        case .monthFallback: Text("往年本月")
+        case .currentMonth: Text("本月精选")
+        case .recent, .empty: Text("最近的照片")
         }
     }
-}
-
-// MARK: - Previews
-
-#Preview("Small · On This Day", as: .systemSmall) {
-    MemoriesWidget()
-} timeline: {
-    WidgetPreviewSample.entry(family: .systemSmall, kind: .onThisDay)
-    WidgetPreviewSample.entry(family: .systemSmall, kind: .monthFallback)
-}
-
-#Preview("Medium · Multi-Year", as: .systemMedium) {
-    MemoriesWidget()
-} timeline: {
-    WidgetPreviewSample.entry(family: .systemMedium, kind: .onThisDay)
-    WidgetPreviewSample.entry(family: .systemMedium, kind: .monthFallback)
-}
-
-#Preview("Large · Multi-Year", as: .systemLarge) {
-    MemoriesWidget()
-} timeline: {
-    WidgetPreviewSample.entry(family: .systemLarge, kind: .onThisDay)
-    WidgetPreviewSample.entry(family: .systemLarge, kind: .empty, access: .noAccess)
 }

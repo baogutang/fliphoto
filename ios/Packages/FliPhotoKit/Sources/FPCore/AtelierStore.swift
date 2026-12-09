@@ -197,12 +197,7 @@ public final class AtelierStore {
     /// The photo the calendar cell of [day] shows: the user's pick if it is still among that
     /// day's photos, else the first non-screenshot, else the first photo; nil if the day is empty.
     public func dayCover(in month: MonthSpread, day: Int) -> Photo? {
-        let list = month.photos(on: day)
-        if let id = dayCoverPhotoID(year: month.year, month: month.month, day: day),
-           let picked = list.first(where: { $0.id == id }) {
-            return picked
-        }
-        return month.automaticCover(on: day)
+        month.cover(on: day, preferredID: dayCoverPhotoID(year: month.year, month: month.month, day: day))
     }
 
     // MARK: Persistence

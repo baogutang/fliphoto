@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import FPMedia
 
-@Suite("WidgetSnapshot: JPEG compression and 14-day snapshot writer")
+@Suite("WidgetSnapshot: JPEG compression and book snapshots")
 struct WidgetSnapshotTests {
     private let utc = PhotoCalendar(timeZone: TimeZone(identifier: "UTC")!)
 
@@ -41,6 +41,15 @@ struct WidgetSnapshotTests {
         let demo = DemoSource(count: 180, now: now, calendar: utc)
         let photos = await demo.loadAll()
         let publication = WidgetSnapshotPublication()
+        let day = try #require(photos.first { utc.year($0.date) == 2026 && utc.month($0.date) == 12 })
+        let key = AtelierStore.dayKey(year: 2026, month: 12, day: utc.day(day.date))
+        let yearID = BookID.year(2026)
+        let settings = WidgetBookSettings(
+            customBooks: [CustomBookRecord(id: "custom:test", title: "Outdoors", photoIDs: [day.id])],
+            coverConfigs: [yearID: BookCoverConfig(spineColor: .iris, customPhotoID: day.id)],
+            dayCovers: [key: day.id],
+            monthNotes: ["2026-12": "A December note"]
+        )
 
         let changedFirst = await WidgetSnapshotGenerator.writeSnapshot(
             photos: photos,
@@ -50,7 +59,8 @@ struct WidgetSnapshotTests {
             store: store,
             now: now,
             calendar: utc,
-            generation: publication.next()
+            generation: publication.next(),
+            books: settings
         )
         #expect(changedFirst == true)
 
@@ -63,7 +73,31 @@ struct WidgetSnapshotTests {
         #expect(manifest.days.first?.kind == .onThisDay)
         #expect(!(manifest.days.first?.items.isEmpty ?? true))
 
-        // Every referenced image exists on disk, stays within 300 KB, and downsamples cleanly.
+        #expect(manifest.months.map(\.month.id) == ["2026-10", "2026-11", "2026-12", "2027-1", "2027-2"])
+        let december = try #require(manifest.months.first { $0.id == "2026-12" })
+        #expect(december.spine == .iris)
+        #expect(december.note == "A December note")
+        let dayCover = try #require(december.dayCovers[utc.day(day.date)])
+        #expect(dayCover.assetID == day.id)
+        #expect(manifest.shelf.first?.id == "custom:test")
+        let yearBook = try #require(manifest.shelf.first { $0.id == yearID })
+        let yearCover = try #require(yearBook.cover)
+        #expect(yearCover.assetID == day.id)
+        #expect(yearBook.spine == .iris)
+        #expect(yearBook.photoCount == photos.filter { utc.year($0.date) == 2026 }.count)
+        #expect(dayCover.imageFileName != yearCover.imageFileName)
+        for (thumbnail, edge, bytes) in [
+            (dayCover, WidgetMemoryConfig.calendarThumbnailPixels, WidgetMemoryConfig.calendarJPEGBytes),
+            (yearCover, WidgetMemoryConfig.shelfThumbnailPixels, WidgetMemoryConfig.shelfJPEGBytes)
+        ] {
+            let url = store.imageURL(for: thumbnail.imageFileName)
+            let data = try Data(contentsOf: url)
+            #expect(!data.isEmpty && data.count <= bytes)
+            let image = try #require(WidgetImageEncoder.downsampleImage(at: url, maxPixelSize: 2000))
+            #expect(max(image.width, image.height) <= edge)
+        }
+
+        // Every memory image exists on disk, stays within the byte limit, and downsamples cleanly.
         for day in manifest.days {
             for item in day.items {
                 let url = store.imageURL(for: item.imageFileName)
@@ -77,7 +111,7 @@ struct WidgetSnapshotTests {
         try store.writeImage(Data(), fileName: "orphan.jpg")
         store.pruneUnusedImages(keeping: [])
         #expect(!store.imageExists("orphan.jpg"))
-        #expect(manifest.days.flatMap(\.items).allSatisfy { store.imageExists($0.imageFileName) })
+        #expect(manifest.imageFileNames.allSatisfy { store.imageExists($0) })
 
         // Second sync with identical inputs produces no redundant reload.
         let changedSecond = await WidgetSnapshotGenerator.writeSnapshot(
@@ -88,7 +122,8 @@ struct WidgetSnapshotTests {
             store: store,
             now: now,
             calendar: utc,
-            generation: publication.next()
+            generation: publication.next(),
+            books: settings
         )
         #expect(changedSecond == false)
 
@@ -107,6 +142,10 @@ struct WidgetSnapshotTests {
         #expect(Set(limitedManifest.days.flatMap(\.items).map(\.assetID)) == [kept.assetID])
         #expect(store.imageExists(kept.imageFileName))
         #expect(revokedItems.allSatisfy { !store.imageExists($0.imageFileName) })
+        #expect(limitedManifest.months.flatMap { $0.dayCovers.values }.allSatisfy { $0.assetID == kept.assetID })
+        #expect(limitedManifest.shelf.allSatisfy { $0.photoCount == nil })
+        #expect(limitedManifest.shelf.compactMap(\.cover).allSatisfy { $0.assetID == kept.assetID })
+        #expect(!store.imageExists(yearCover.imageFileName))
 
         // Revoking access writes `.noAccess` manifest and cleans up cached JPEGs.
         let stale = publication.next()
@@ -124,6 +163,8 @@ struct WidgetSnapshotTests {
         let revokedManifest = try #require(store.loadManifest())
         #expect(revokedManifest.access == .noAccess)
         #expect(revokedManifest.days.isEmpty)
+        #expect(revokedManifest.months.isEmpty)
+        #expect(revokedManifest.shelf.isEmpty)
         let leftover = (try? FileManager.default.contentsOfDirectory(atPath: store.imagesDirectoryURL.path)) ?? []
         #expect(leftover.isEmpty)
 

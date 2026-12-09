@@ -20,6 +20,26 @@
 #        e.g. ios/scripts/sim.sh uitest testHomeWheelAndOpenBook
 #        e.g. ios/scripts/sim.sh ipad uitest
 #   ios/scripts/sim.sh devices                       simulators that can be used
+#   ios/scripts/sim.sh widgets <step> [arg]          drive the Home Screen with WidgetGalleryUITests
+#        (skipped by `uitest`; screenshots → ios/.shots/widgets/<FP_WIDGET_TAG_>name.png)
+#        widgets gallery            every FliPhoto page of the widget gallery (gallery_00 … 09 / 11 on iPad)
+#        widgets add 0,2,7          add these gallery pages, in order, to Home Screen page 1 (each lands on top)
+#        widgets home [pages]       capture the first Home Screen pages (default 3): home_p1 …
+#        widgets remove [pages]     remove every widget from the first Home Screen pages (default 3)
+#        widgets tap <page> '<label>|<label>#1'
+#                                   tap widget controls by accessibility label on Home Screen page <page>
+#                                   (#n = n-th match, 0-based); tap_0_before, then tap_<n> after each tap
+#             e.g. widgets tap 2 '下个月|上个月|回到本月'   (album: 下一段回忆, shelf: 下一组书)
+#        widgets look <name>        switch the Home Screen look (Edit → Customize): 着色, 透明, 默认 …
+#        Gallery page order, iPhone: 0 月历 M, 1 月历 L, 2 相册书 M, 3 相册书 L, 4 那年今日 S, 5 M, 6 L,
+#        7 书架 S, 8 书架 M, 9 书架 L. iPad adds 月历 XL after 1 and 那年今日 XL after 那年今日 L.
+#             e.g. ios/scripts/sim.sh ipad widgets add 9,5,10,3,11,1,8,2   (one of each family, XL on top)
+#        Without photo access the gallery previews show the bundled sample photos and placed widgets a blank page.
+#        Launch the app once first (e.g. `run -demo 1`) so the App Group snapshot exists.
+#        After reinstalling, a widget extension process from the old build can keep serving old code:
+#        `pkill -f "CoreSimulator/Devices/<UDID>/.*FliPhotoWidget.appex"` (only that device's process).
+#        Widget taps land a few seconds after the page appears; the step waits FP_WIDGET_WAIT (default 3) s
+#        after each tap.
 #
 # Language override (pass as app launch arguments):
 #   ios/scripts/sim.sh launch -AppleLanguages '(zh-Hans)' -demo 1 -screen book -page 8
@@ -239,6 +259,53 @@ walk(data.get("testNodes", []))
   return "$rc"
 }
 
+widgets() {
+  local step="${1:-}" arg="${2:-}" test
+  case "$step" in
+    gallery) test=testCaptureGallery ;;
+    add) test=testAddWidgets; export TEST_RUNNER_FP_WIDGET_ADD="${arg:-0}" ;;
+    home) test=testCaptureHome; export TEST_RUNNER_FP_WIDGET_PAGES="${arg:-3}" ;;
+    remove) test=testRemoveWidgets; export TEST_RUNNER_FP_WIDGET_PAGES="${arg:-3}" ;;
+    tap) test=testTapWidget; export TEST_RUNNER_FP_WIDGET_PAGE="${arg:-1}" TEST_RUNNER_FP_WIDGET_TAP="${3:-}" ;;
+    look) test=testHomeLook; export TEST_RUNNER_FP_WIDGET_LOOK="${arg:-默认}" ;;
+    *) die "widgets: unknown step '$step' (gallery | add <pages> | home [n] | remove [n] | tap <page> <labels> | look <name>)" ;;
+  esac
+  export TEST_RUNNER_FP_WIDGET_GALLERY=1
+  [[ -n "${FP_WIDGET_WAIT:-}" ]] && export TEST_RUNNER_FP_WIDGET_WAIT="$FP_WIDGET_WAIT"
+  [[ -n "${FP_WIDGET_TAG:-}" ]] && export TEST_RUNNER_FP_WIDGET_TAG="$FP_WIDGET_TAG"
+  local id; id="$(device)"
+  boot "$id"
+  local result="$IOS/build/uitest/widgets-$(date +%Y%m%d-%H%M%S).xcresult"
+  local out="$SHOTS/widgets" raw
+  mkdir -p "$IOS/build/uitest" "$out"
+  local rc=0
+  xcodebuild -project "$PROJECT" -scheme FliPhoto -destination "platform=iOS Simulator,id=$id" \
+    -configuration "$CONFIG" -derivedDataPath "$DERIVED" -resultBundlePath "$result" \
+    "-only-testing:FliPhotoUITests/WidgetGalleryUITests/$test" test \
+    | grep -E "error:|Test Case .*(passed|failed|skipped)|BUILD FAILED" || true
+  [[ -d "$result" ]] || die "widgets: no result bundle (build failed?)"
+  raw="$(mktemp -d)"
+  xcrun xcresulttool export attachments --path "$result" --output-path "$raw" >/dev/null 2>&1 || true
+  python3 - "$raw" "$out" <<'PY'
+import json, os, re, shutil, sys
+raw, out = sys.argv[1], sys.argv[2]
+manifest = os.path.join(raw, "manifest.json")
+for test in (json.load(open(manifest)) if os.path.exists(manifest) else []):
+    for item in test.get("attachments", []):
+        src = os.path.join(raw, item["exportedFileName"])
+        name = item.get("suggestedHumanReadableName", item["exportedFileName"])
+        base = re.sub(r"_\d+_[0-9A-Fa-f-]{36}$", "", os.path.splitext(name)[0])
+        dst = os.path.join(out, base + os.path.splitext(item["exportedFileName"])[1])
+        if os.path.exists(src):
+            shutil.move(src, dst)
+            print(dst)
+PY
+  rm -rf "$raw"
+  xcrun xcresulttool get test-results tests --path "$result" 2>/dev/null \
+    | grep -q '"result" : "Failed"' && rc=1
+  return "$rc"
+}
+
 cmd="${1:-help}"
 shift || true
 if [[ "$cmd" == "ipad" ]]; then
@@ -265,6 +332,7 @@ case "$cmd" in
     ;;
   test) (cd "$IOS/Packages/FliPhotoKit" && swift test) ;;
   uitest) uitest "$@" ;;
+  widgets) widgets "$@" ;;
   devices) xcrun simctl list devices available ;;
-  *) sed -n '2,39p' "$0" ;;
+  *) awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0" ;;
 esac

@@ -9,7 +9,7 @@ public enum WidgetImageEncoder {
     private static let jpegUTI = "public.jpeg"
 
     /// Scales `image` so its longest edge is at most `maxLongEdge` pixels, then compresses to JPEG
-    /// fitting within `maxBytes` (default 300 KB).
+    /// fitting within `maxBytes`.
     public static func encodeJPEG(
         _ image: CGImage,
         maxLongEdge: Int = WidgetMemoryConfig.maxLongEdgePixels,
@@ -17,22 +17,19 @@ public enum WidgetImageEncoder {
     ) -> Data? {
         let base = downscaleIfNeeded(image, maxLongEdge: maxLongEdge)
         let qualities: [CGFloat] = [0.82, 0.72, 0.62, 0.50, 0.38]
-        var smallest: Data?
         for q in qualities {
             guard let data = jpegData(base, quality: q) else { continue }
-            smallest = data
             if data.count <= maxBytes { return data }
         }
 
         // Still over budget (rare high-frequency detail): shrink dimensions once more and retry.
-        let reducedEdge = max(320, Int(Double(maxLongEdge) * 0.72))
+        let reducedEdge = max(64, Int(Double(maxLongEdge) * 0.72))
         let smaller = downscaleIfNeeded(base, maxLongEdge: reducedEdge)
         for q in [CGFloat(0.55), 0.42, 0.30] {
             guard let data = jpegData(smaller, quality: q) else { continue }
-            smallest = data
             if data.count <= maxBytes { return data }
         }
-        return smallest
+        return nil
     }
 
     /// Memory-efficient ImageIO thumbnail decode from disk for the widget extension (~30 MB limit).
@@ -43,8 +40,7 @@ public enum WidgetImageEncoder {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: max(64, maxPixelSize),
-            kCGImageSourceShouldCacheImmediately: false,
-            kCGImageSourceShouldCache: false,
+            kCGImageSourceShouldCacheImmediately: true,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
@@ -129,7 +125,7 @@ public struct WidgetSnapshotStore: Sendable {
     }
 
     public func pruneUnusedImages(keeping activeFileNames: Set<String>) {
-        let referenced = loadManifest()?.days.flatMap { $0.items.map(\.imageFileName) } ?? []
+        let referenced = loadManifest()?.imageFileNames ?? []
         let keep = activeFileNames.union(referenced)
         guard let contents = try? FileManager.default.contentsOfDirectory(
             at: imagesDirectoryURL,
@@ -143,8 +139,12 @@ public struct WidgetSnapshotStore: Sendable {
 
     /// Stable, filesystem-safe filename for a photo version (`id` + `modified` timestamp).
     public static func imageFileName(for photo: Photo) -> String {
+        imageFileName(for: photo, variant: .memory)
+    }
+
+    static func imageFileName(for photo: Photo, variant: WidgetImageVariant) -> String {
         let modifiedMillis = Int64(((photo.modified ?? photo.date).timeIntervalSince1970 * 1000).rounded())
-        let key = "\(photo.id)#\(modifiedMillis)"
+        let key = "\(photo.id)#\(modifiedMillis)#\(variant.rawValue)#\(variant.pixels)"
         let (h1, h2) = fnv1a128(key)
         return String(format: "%016llx%016llx.jpg", h1, h2)
     }
@@ -211,7 +211,8 @@ public enum WidgetSnapshotGenerator {
         now: Date = Date(),
         calendar: PhotoCalendar = .current,
         generation: WidgetSnapshotPublication.Generation? = nil,
-        clearOnly: Bool = false
+        clearOnly: Bool = false,
+        books: WidgetBookSettings = WidgetBookSettings()
     ) async -> Bool {
         let accessState: WidgetLibraryAccessState = switch access {
         case .full: .authorized
@@ -228,120 +229,106 @@ public enum WidgetSnapshotGenerator {
         }
         guard !Task.isCancelled, generation?.isCurrent != false else { return false }
         var previous = await io.perform { store.loadManifest() }
+        let visibleIDs = access == .limited
+            ? limitedIDs(photos: photos, previous: previous, isDemo: isDemo, clearOnly: clearOnly)
+            : nil
         var cleared = false
-        if clearOnly || access != .full {
-            let days: [WidgetMemoryDay]
-            if access == .limited, let previous, previous.isDemo == isDemo {
-                let ids = Set(previous.days.flatMap { $0.items.map(\.assetID) })
-                let visible = limitedIDs(ids, photos: photos, isDemo: isDemo)
-                days = previous.days.map { day in
-                    let items = day.items.filter { visible.contains($0.assetID) }
-                    return WidgetMemoryDay(date: day.date, kind: items.isEmpty ? .empty : day.kind, items: items)
-                }
+
+        let needsRestriction = if let visibleIDs, let previous {
+            previous.access == .authorized || !assetIDs(in: previous).isSubset(of: visibleIDs)
+        } else {
+            false
+        }
+        if clearOnly || !access.canRead || needsRestriction {
+            let restricted: WidgetMemoryManifest
+            if access == .limited, let previous, previous.isDemo == isDemo, let visibleIDs {
+                restricted = restrict(previous, to: visibleIDs, now: now)
             } else {
-                days = []
+                restricted = WidgetMemoryManifest(generatedAt: now, access: accessState, isDemo: isDemo, days: [])
             }
-            let manifest = WidgetMemoryManifest(
-                generatedAt: now,
-                access: accessState,
-                isDemo: isDemo,
-                days: days
-            )
             do {
                 cleared = try await publish {
-                    let changed = store.loadManifest()?.hasSameContent(as: manifest) != true
-                    if changed { try store.writeManifest(manifest) }
+                    let changed = store.loadManifest()?.hasSameContent(as: restricted) != true
+                    if changed { try store.writeManifest(restricted) }
                     store.pruneUnusedImages(keeping: [])
                     return changed
                 }
                 if clearOnly || !access.canRead { return cleared }
-                previous = manifest
+                previous = restricted
             } catch {
                 log.error("failed to restrict widget manifest: \(String(describing: error), privacy: .public)")
                 return false
             }
         }
 
+        guard !Task.isCancelled, generation?.isCurrent != false else { return cleared }
+        let visiblePhotos = visibleIDs.map { ids in photos.filter { ids.contains($0.id) } } ?? photos
         let selections = MemoryWidgetSelector.schedule(
-            photos: photos,
+            photos: visiblePhotos,
             startingOn: now,
-            days: WidgetMemoryConfig.scheduleDays,
             calendar: calendar,
-            limit: WidgetMemoryConfig.maxPhotosPerDay
+            limit: WidgetMemoryConfig.albumPhotoLimit
         )
-
-        // Collect unique photos referenced across the 14-day window.
-        var uniquePhotos: [String: Photo] = [:]
-        for day in selections {
-            for candidate in day.items where uniquePhotos[candidate.photo.id] == nil {
-                uniquePhotos[candidate.photo.id] = candidate.photo
-            }
+        let bookSnapshot = WidgetBookSnapshot(photos: visiblePhotos, settings: books, now: now, calendar: calendar)
+        let memoryRequests = selections.flatMap { selection in
+            selection.items.map { WidgetThumbnailRequest(photo: $0.photo, variant: .memory) }
         }
-        if access == .limited {
-            let visible = limitedIDs(Set(uniquePhotos.keys), photos: photos, isDemo: isDemo)
-            uniquePhotos = uniquePhotos.filter { visible.contains($0.key) }
-        }
-
-        var availableFiles: [String: String] = [:]
-        let targetSize = CGSize(
-            width: WidgetMemoryConfig.maxLongEdgePixels,
-            height: WidgetMemoryConfig.maxLongEdgePixels
-        )
-
-        for (id, photo) in uniquePhotos {
+        var availableFiles = Set<String>()
+        var wroteImage = false
+        let requests = Set(memoryRequests).union(bookSnapshot.requests)
+        for request in requests {
             if Task.isCancelled || generation?.isCurrent == false { return cleared }
-            let fileName = WidgetSnapshotStore.imageFileName(for: photo)
+            let fileName = request.reference.imageFileName
             if await io.perform({ store.imageExists(fileName) }) {
-                availableFiles[id] = fileName
+                availableFiles.insert(fileName)
                 continue
             }
-            guard let cgImage = await fetchImageOffMain(id: id, targetPixels: targetSize, source: source),
-                  let jpeg = WidgetImageEncoder.encodeJPEG(cgImage) else {
-                continue
-            }
+            let edge = CGFloat(request.variant.pixels)
+            guard let image = await fetchImageOffMain(id: request.photo.id, targetPixels: CGSize(width: edge, height: edge),
+                                                      source: source),
+                  let jpeg = WidgetImageEncoder.encodeJPEG(image, maxLongEdge: request.variant.pixels,
+                                                           maxBytes: request.variant.byteLimit) else { continue }
             do {
                 guard try await publish({
                     try store.writeImage(jpeg, fileName: fileName)
                     return true
                 }) else { return cleared }
-                availableFiles[id] = fileName
+                availableFiles.insert(fileName)
+                wroteImage = true
             } catch {
-                log.error("failed to write widget JPEG \(fileName, privacy: .public): \(String(describing: error), privacy: .public)")
+                log.error("failed to write widget JPEG: \(String(describing: error), privacy: .private)")
             }
         }
 
-        if Task.isCancelled { return false }
-
-        var activeFiles = Set<String>()
-        let manifestDays: [WidgetMemoryDay] = selections.map { selection in
+        let days = selections.map { selection in
             let items: [WidgetMemoryItem] = selection.items.compactMap { candidate in
-                guard let fileName = availableFiles[candidate.photo.id] else { return nil }
-                activeFiles.insert(fileName)
+                let fileName = WidgetSnapshotStore.imageFileName(for: candidate.photo)
+                guard availableFiles.contains(fileName) else { return nil }
                 return WidgetMemoryItem(
-                    assetID: candidate.photo.id,
-                    takenDate: candidate.takenDate.isoString,
-                    year: candidate.takenDate.year,
-                    month: candidate.takenDate.month,
-                    day: candidate.takenDate.day,
-                    yearsAgo: candidate.yearsAgo,
-                    imageFileName: fileName
+                    assetID: candidate.photo.id, takenDate: candidate.takenDate.isoString,
+                    year: candidate.takenDate.year, month: candidate.takenDate.month, day: candidate.takenDate.day,
+                    yearsAgo: candidate.yearsAgo, imageFileName: fileName
                 )
             }
-            let effectiveKind: MemorySelectionKind = items.isEmpty ? .empty : selection.kind
-            return WidgetMemoryDay(date: selection.targetDate.isoString, kind: effectiveKind, items: items)
+            return WidgetMemoryDay(date: selection.targetDate.isoString,
+                                   kind: items.isEmpty ? .empty : selection.kind, items: items)
         }
+        let months = bookSnapshot.months.map { page in
+            WidgetCalendarPage(month: page.month, spine: page.spine, note: page.note,
+                               dayCovers: page.dayCovers.filter { availableFiles.contains($0.value.imageFileName) })
+        }
+        let shelf = bookSnapshot.shelf.map { book in
+            let cover = book.cover.flatMap { availableFiles.contains($0.imageFileName) ? $0 : nil }
+            return WidgetShelfBook(id: book.id, title: book.title, kind: book.kind, year: book.year, spine: book.spine,
+                                  photoCount: book.photoCount, cover: cover)
+        }
+        let manifest = WidgetMemoryManifest(generatedAt: now, access: accessState, isDemo: isDemo,
+                                            days: days, months: months, shelf: shelf)
 
-        let manifest = WidgetMemoryManifest(
-            generatedAt: now,
-            access: accessState,
-            isDemo: isDemo,
-            days: manifestDays
-        )
-
-        let referencedFiles = activeFiles
-        if let previous, previous.hasSameContent(as: manifest),
-           await io.perform({ referencedFiles.allSatisfy { store.imageExists($0) } }) {
-            return cleared
+        let referencedFiles = manifest.imageFileNames
+        if let previous, previous.hasSameContent(as: manifest) {
+            // If a previous file vanished, its regenerated bytes also need a timeline refresh.
+            return cleared || wroteImage
         }
 
         do {
@@ -357,11 +344,42 @@ public enum WidgetSnapshotGenerator {
         }
     }
 
-    private static func limitedIDs(_ ids: Set<String>, photos: [Photo], isDemo: Bool) -> Set<String> {
+    private static func limitedIDs(photos: [Photo], previous: WidgetMemoryManifest?, isDemo: Bool,
+                                   clearOnly: Bool) -> Set<String> {
+        let ids: [String]
+        if clearOnly, let previous {
+            ids = Array(assetIDs(in: previous))
+        } else {
+            ids = photos.map(\.id)
+        }
         #if canImport(UIKit) && canImport(Photos)
-        if !isDemo { return WidgetPhotoKitFallback.accessibleIDs(Array(ids)) }
+        if !isDemo { return WidgetPhotoKitFallback.accessibleIDs(ids) }
         #endif
-        return ids.intersection(photos.map(\.id))
+        return Set(ids).intersection(photos.map(\.id))
+    }
+
+    private static func assetIDs(in manifest: WidgetMemoryManifest) -> Set<String> {
+        Set(manifest.days.flatMap { $0.items.map(\.assetID) })
+            .union(manifest.months.flatMap { $0.dayCovers.values.map(\.assetID) })
+            .union(manifest.shelf.compactMap { $0.cover?.assetID })
+    }
+
+    private static func restrict(_ previous: WidgetMemoryManifest, to visible: Set<String>,
+                                 now: Date) -> WidgetMemoryManifest {
+        let days = previous.days.map { day in
+            let items = day.items.filter { visible.contains($0.assetID) }
+            return WidgetMemoryDay(date: day.date, kind: items.isEmpty ? .empty : day.kind, items: items)
+        }
+        let months = previous.months.map { page in
+            WidgetCalendarPage(month: page.month, spine: page.spine, note: page.note,
+                               dayCovers: page.dayCovers.filter { visible.contains($0.value.assetID) })
+        }
+        let shelf = previous.shelf.map { book in
+            WidgetShelfBook(id: book.id, title: book.title, kind: book.kind, year: book.year, spine: book.spine,
+                            photoCount: nil, cover: book.cover.flatMap { visible.contains($0.assetID) ? $0 : nil })
+        }
+        return WidgetMemoryManifest(generatedAt: now, access: .limited, isDemo: previous.isDemo,
+                                    days: days, months: months, shelf: shelf)
     }
 
     private static func fetchImageOffMain(
