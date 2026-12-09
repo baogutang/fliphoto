@@ -61,6 +61,16 @@ public final class BookState {
     public func presentFlight(transform: CGAffineTransform = .identity, offset: CGVector = .zero) {
         (engine as? BookEngineView)?.presentFlight(transform: transform, offset: offset)
     }
+
+    /// Hardware keyboard: one real page turn back (-1) or forward (+1); nothing past either end.
+    public func turnPage(by delta: Int) {
+        (engine as? BookEngineView)?.step(by: delta)
+    }
+
+    /// Space / Return on the cover opens it. False when there is nothing to open.
+    public func activate() -> Bool {
+        (engine as? BookEngineView)?.activate() ?? false
+    }
     #endif
 
     func clamp(_ page: Int) -> Int {

@@ -12,9 +12,15 @@ import os
 @MainActor
 public final class PhotoWheelNavigation {
     fileprivate var back: (() -> Void)?
+    fileprivate var onStep: ((Int) -> Void)?
+    fileprivate var onActivate: (() -> Bool)?
 
     public init() {}
     public func goBack() { back?() }
+    /// Hardware keyboard: one photo back (-1) or forward (+1) on the wheel.
+    public func step(by delta: Int) { onStep?(delta) }
+    /// Space / Return: open the selected photo. False when nothing opened.
+    public func openSelected() -> Bool { onActivate?() ?? false }
 }
 
 public struct PhotoWheelScreen: View {
@@ -122,8 +128,20 @@ public struct PhotoWheelScreen: View {
                 guard controls.engine?.handleDetailBack() != true else { return }
                 Self.leave(controls, queue: media.deleteQueue, onBack: onBack, onCommitDeletes: onCommitDeletes)
             }
+            navigation?.onStep = { [weak controls] delta in
+                guard !sortExpanded, let controls, controls.comparison == nil else { return }
+                controls.engine?.stepSelection(by: delta)
+            }
+            navigation?.onActivate = { [weak controls] in
+                guard !sortExpanded, let controls, controls.comparison == nil else { return false }
+                return controls.engine?.openSelected() ?? false
+            }
         }
-        .onDisappear { navigation?.back = nil }
+        .onDisappear {
+            navigation?.back = nil
+            navigation?.onStep = nil
+            navigation?.onActivate = nil
+        }
         .onChange(of: queue.count) { old, count in
             if count == 0 { pendingExpanded = false }
             if count > old, !reduceMotion { controls.pulse() }

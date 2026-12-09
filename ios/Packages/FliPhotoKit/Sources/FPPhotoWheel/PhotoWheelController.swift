@@ -36,6 +36,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
     private let reducedPan = UIPanGestureRecognizer()
     private let reducedTap = UITapGestureRecognizer()
     private let touchObserver = CardTouchObserver()
+    private var swipeFilter = ScrollSequenceFilter()
+    private var reducedFilter = ScrollSequenceFilter()
     private var caughtReturn = false
     private var reducedIndex = 0
     private var layout = StageLayout(size: .zero)
@@ -195,6 +197,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
 
         swipe.addTarget(self, action: #selector(swiped(_:)))
         swipe.maximumNumberOfTouches = 1
+        // Trackpad: a two-finger sideways swipe over the selected card lifts it like a finger.
+        swipe.allowedScrollTypesMask = .continuous
         swipe.delegate = self
         view.addGestureRecognizer(swipe)
         touchObserver.cancelsTouchesInView = false
@@ -212,8 +216,10 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         wheel.panRecognizer.require(toFail: swipe)
         wheel.tapRecognizer.require(toFail: swipe)
         wheel.longPressRecognizer.require(toFail: swipe)
+        wheel.onStep = { [weak self] step in self?.stepSelection(by: step) }
         reducedPan.addTarget(self, action: #selector(reducedPanned(_:)))
         reducedPan.maximumNumberOfTouches = 1
+        reducedPan.allowedScrollTypesMask = .continuous
         reducedPan.delegate = self
         reducedPan.isEnabled = false
         reducedPan.require(toFail: swipe)
@@ -675,6 +681,20 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
 
     fileprivate func accessibilityStep(_ offset: Int) { advance(to: wheel.nearestIndex + offset) }
 
+    /// Space / Return: open the selected photo, as a tap on it does.
+    func openSelected() -> Bool { accessibilityOpen() }
+
+    /// Keyboard arrows and mouse wheel notches: one photo per step, adding up while the wheel moves.
+    func stepSelection(by delta: Int) {
+        guard phase == .idle, !items.isEmpty, delta != 0 else { return }
+        if reduceMotion || UIAccessibility.isVoiceOverRunning {
+            let offset: Int = delta > 0 ? 1 : -1
+            advance(to: wheel.restingIndex + offset)
+        } else {
+            wheel.step(by: delta)
+        }
+    }
+
     private func advance(to index: Int) {
         guard !items.isEmpty else { return }
         let destination = min(max(index, 0), items.count - 1)
@@ -731,7 +751,13 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         touch.view !== interaction && phase != .open && phase != .opening && phase != .closing
     }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool {
+        // Scroll events have no touch to filter; the open detail owns the trackpad.
+        event.type != .scroll || (phase != .open && phase != .opening && phase != .closing)
+    }
+
     @objc private func reducedPanned(_ pan: UIPanGestureRecognizer) {
+        guard pan.admit(&reducedFilter, axis: .vertical) else { return }
         if pan.state == .began {
             reducedIndex = wheel.nearestIndex
         } else if pan.state == .ended {
@@ -766,6 +792,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
     }
 
     @objc private func swiped(_ pan: UIPanGestureRecognizer) {
+        guard pan.admit(&swipeFilter, axis: .horizontal) else { return }
         switch pan.state {
         case .began:
             if phase == .returning {
@@ -1171,6 +1198,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         wheel.longPressRecognizer.isEnabled = phase == .idle && !reduceMotion
         reducedPan.isEnabled = allowsWheel && reduceMotion
         reducedTap.isEnabled = phase == .idle && reduceMotion
+        wheel.stepRecognizer.isEnabled = allowsWheel
         interaction.isHidden = phase != .opening && phase != .closing
         wheel.accessibilityElementsHidden = !allowsWheel
     }

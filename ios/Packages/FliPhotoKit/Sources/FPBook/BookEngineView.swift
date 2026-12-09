@@ -79,6 +79,10 @@ final class BookEngineView: UIView, BookEngine {
     private var published = false
     private var announcePage = false
     private var visiblePages: Set<Int> = []
+    private var scrollDrag = ScrollDrag(axis: .horizontal)
+    private var scrollDragging = false
+    private var wheelStepper = ScrollStepper()
+    private var lastWheelTranslation = CGPoint.zero
     private static let log = Logger(subsystem: "app.fliphoto", category: "book")
 
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.step(frame) ?? false }
@@ -100,6 +104,9 @@ final class BookEngineView: UIView, BookEngine {
         title.isUserInteractionEnabled = false
         addSubview(title)
         addGestureRecognizer(BookGesture(book: self))
+        // Trackpad and mouse wheel (iPad): scroll events never reach the touch-driven BookGesture.
+        addGestureRecognizer(UIPanGestureRecognizer.scrollOnly(.continuous, target: self, action: #selector(scrolled(_:))))
+        addGestureRecognizer(UIPanGestureRecognizer.scrollOnly(.discrete, target: self, action: #selector(wheeled(_:))))
 
         cache.canUpload = { [weak self] in
             guard let self else { return false }
@@ -596,7 +603,12 @@ final class BookEngineView: UIView, BookEngine {
 }
 
 extension BookEngineView {
-    func beginTouch(at point: CGPoint) {
+    func beginTouch(at point: CGPoint, fromScroll: Bool = false) {
+        if !fromScroll, scrollDrag.isActive {
+            // A finger takes the book from the trackpad.
+            scrollDrag.abandon()
+            endTouch(velocity: .zero, cancelled: true)
+        }
         guard let config, config.layout.geometry.unit > 0 else { return }
         callbacks?.interacted()
         let playing = autoplay != nil
@@ -665,7 +677,7 @@ extension BookEngineView {
                 let u = abs(g.unprojU(x: gesture.point.x, alpha: alpha))
                 gesture.radius = u.isFinite ? min(max(u, 0.55 * g.h), g.h) : 0.8 * g.h
                 if !turn.leaves[leaf].wasFlying { gesture.radius = g.h }
-                gesture.anchorValue = g.leafX(u: gesture.radius, angle: angle)
+                gesture.anchorValue = BookTurn.dragAnchor(g, radius: gesture.radius, position: turn.positions[leaf])
             } else {
                 gesture.anchorValue = g.liftDistance(forAngle: turn.boundary?.angle ?? 0)
             }
@@ -677,8 +689,7 @@ extension BookEngineView {
 
         let distance = bookPoint.x - gesture.anchorX
         if let leaf = gesture.leaf {
-            let angle = g.solveLeafAngle(x: gesture.anchorValue + distance, u: gesture.radius)
-            turn.drag(leaf, to: g.position(ofAngle: angle))
+            turn.drag(leaf, to: BookTurn.dragPosition(g, anchor: gesture.anchorValue, radius: gesture.radius, distance: distance))
         } else if let side = gesture.side {
             turn.dragBoundary(to: g.liftAngle(forDistance: gesture.anchorValue + (side == 1 ? distance : -distance)))
         }
@@ -697,11 +708,21 @@ extension BookEngineView {
             } else {
                 let pose = gesture.pose
                 let g = pose.geometry
-                let vx = (velocity.x * cos(pose.angle) + velocity.y * sin(pose.angle)) / pose.scale
-                let slope = g.leafXSlope(u: gesture.radius, angle: g.angle(ofPosition: turn.positions[leaf]))
-                let vp = abs(slope) > 0.001 ? vx / slope / g.sweep : 0
-                let fling = 0.30 * g.unit
-                let side = cancelled ? turn.leaves[leaf].origin : vx < -fling ? 1 : vx > fling ? 0 : nil
+                let along: Double = Double(velocity.x) * cos(pose.angle) + Double(velocity.y) * sin(pose.angle)
+                let vx: Double = along / pose.scale
+                let slope: Double = g.leafXSlope(u: gesture.radius, angle: g.angle(ofPosition: turn.positions[leaf]))
+                let vp: Double = abs(slope) > 0.001 ? vx / slope / g.sweep : 0
+                let fling: Double = 0.30 * g.unit
+                let side: Int?
+                if cancelled {
+                    side = turn.leaves[leaf].origin
+                } else if vx < -fling {
+                    side = 1
+                } else if vx > fling {
+                    side = 0
+                } else {
+                    side = nil
+                }
                 turn.release(leaf, velocity: cancelled ? 0 : vp, forcedSide: side)
             }
             didCommit(from: before)
@@ -774,6 +795,96 @@ extension BookEngineView {
         let flat = CalendarGrid(geometry: config.layout.geometry).cell(day: day, in: month)
         let local = config.layout.pose(angle: displayedAngle).flatBounds(flat)
         callbacks?.openDay(month, day, convert(local, to: window))
+        return true
+    }
+}
+
+// MARK: Trackpad, mouse wheel and keyboard
+
+extension BookEngineView {
+    /// Two-finger trackpad swipe: replayed as a finger, so the leaf follows and the release obeys
+    /// the same fling, landing and spring-back rules. Momentum sequences are ignored.
+    @objc fileprivate func scrolled(_ pan: UIPanGestureRecognizer) {
+        let translation = pan.translation(in: self).stageVector
+        let time = CACurrentMediaTime()
+        let events: [ScrollDrag.Event]
+        switch pan.state {
+        case .began:
+            let fingerDown = touch != nil
+            events = scrollDrag.began(location: pan.location(in: self), translation: translation, time: time)
+            if fingerDown {
+                // A finger already holds the book; the trackpad waits for the next sequence.
+                scrollDrag.abandon()
+                return
+            }
+        case .changed:
+            events = scrollDrag.changed(translation: translation)
+        case .ended:
+            events = scrollDrag.ended(translation: translation, velocity: pan.velocity(in: self).stageVector, time: time)
+        case .cancelled, .failed:
+            events = scrollDrag.cancelled(translation: translation, time: time)
+        default:
+            return
+        }
+        for event in events { replay(event) }
+    }
+
+    private func replay(_ event: ScrollDrag.Event) {
+        switch event {
+        case let .begin(point):
+            scrollDragging = false
+            beginTouch(at: point, fromScroll: true)
+            if touch == nil { scrollDrag.abandon() }
+        case let .move(point):
+            guard touch != nil else {
+                scrollDrag.abandon()
+                return
+            }
+            switch moveTouch(to: point) {
+            case .waiting: break
+            case .dragging: scrollDragging = true
+            case .rejected:
+                endTouch(velocity: .zero, cancelled: true)
+                scrollDrag.abandon()
+            }
+        case let .end(velocity, cancelled):
+            guard touch != nil else { return }
+            // A sequence that never became a page drag is not a tap.
+            let released = scrollDragging && !cancelled
+            endTouch(velocity: released ? CGPoint(x: velocity.dx, y: velocity.dy) : .zero, cancelled: !released)
+            scrollDragging = false
+        }
+    }
+
+    /// Mouse wheel: one notch turns one page (either axis; down / right is forward).
+    @objc fileprivate func wheeled(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began, .changed:
+            let translation = pan.translation(in: self)
+            let delta = CGVector(dx: translation.x - lastWheelTranslation.x, dy: translation.y - lastWheelTranslation.y)
+            lastWheelTranslation = translation
+            let step = wheelStepper.step(delta: ScrollStepper.dominant(delta), at: CACurrentMediaTime())
+            if step != 0 { self.step(by: step) }
+        default:
+            lastWheelTranslation = .zero
+        }
+    }
+
+    /// One real page turn from the committed page; repeated steps riffle like quick flicks.
+    func step(by delta: Int) {
+        guard touch == nil, delta != 0, let config, config.layout.geometry.unit > 0, window != nil else { return }
+        let offset: Int = delta > 0 ? 1 : -1
+        let target: Int = turn.page + offset
+        guard (0...turn.lastPage).contains(target) else { return }
+        callbacks?.interacted()
+        stopAutoplay()
+        request(target)
+    }
+
+    /// Opens the cover (like tapping it). Month spreads have no single selected item.
+    func activate() -> Bool {
+        guard touch == nil, turn.page == 0, turn.lastPage > 0, !turn.isBusy else { return false }
+        step(by: 1)
         return true
     }
 }

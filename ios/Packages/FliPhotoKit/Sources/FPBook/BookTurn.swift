@@ -57,6 +57,18 @@ struct BookTurn {
     }
 
     var lastPage: Int { leaves.count }
+
+    /// Where a held leaf's edge is (book x) when it is picked up [radius] from the spine.
+    static func dragAnchor(_ g: BookGeometry, radius: Double, position: Double) -> Double {
+        g.leafX(u: radius, angle: g.angle(ofPosition: position))
+    }
+
+    /// The leaf position for a horizontal drag of [distance] book points from where it was picked
+    /// up: the point [radius] from the spine stays under the finger (or the trackpad's synthetic one).
+    static func dragPosition(_ g: BookGeometry, anchor: Double, radius: Double, distance: Double) -> Double {
+        let angle: Double = g.solveLeafAngle(x: anchor + distance, u: radius)
+        return g.position(ofAngle: angle)
+    }
     var isTurning: Bool { activeRange != nil || boundary != nil }
     var isBusy: Bool { isTurning || leftPress.isActive || rightPress.isActive }
     var needsFrames: Bool {
