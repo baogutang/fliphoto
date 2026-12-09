@@ -1,14 +1,12 @@
 package app.fliphoto.detail
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -16,27 +14,31 @@ import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,20 +49,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.fliphoto.data.Photo
-import app.fliphoto.data.decodeOrientedBitmap
 import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.animateStageRotation
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -73,8 +72,11 @@ object DetailDebug {
 @Composable
 fun rememberZoomableState(): ZoomableState = remember { ZoomableState() }
 
-/** Longest edge, in pixels, of the full-size image decode. Fits a 4096 GL texture. */
-private const val FullDecodeMaxEdge = 4096
+/** Cross-fade from the placeholder to the sharp picture (and from that to the full-size one), ms. */
+private const val SharpFadeMs = 150
+
+/** A placeholder at least this long (px) is not worth replacing with the 680 px system thumbnail. */
+private const val PreviewEnoughPx = 600
 
 /** Second tap of a double tap must come down within this long after the first went up. */
 private const val DoubleTapWindowMs = 320L
@@ -87,7 +89,9 @@ private enum class GestureMode { Undecided, Transform, Dismiss, SwipeUp, SwipeDo
  * Fills the space it is given (the whole detail screen); the media sits in the frame inside it and can
  * grow past the frame when zoomed.
  *
- * Images: thumbnail first, then a full-size decode (EXIF applied, capped to [FullDecodeMaxEdge]).
+ * Images: the biggest picture already in memory on the first frame ([preview], or a cached grid
+ * thumbnail), then [DetailPicture]'s decodes cross-faded in as they arrive: one at the size shown
+ * at rest, then the full-size one (EXIF applied, capped to [FullDecodeMaxEdge]).
  * Pinch 1x..5x works from 1x (the pinch is recognised at any scale, there is no "zoomed only" gate)
  * and zooms about the fingers, double tap toggles 1x / 2.5x around the tap point, a zoomed picture
  * pans with edge bounds and momentum. At 1x a one-finger vertical drag dismisses (down, if
@@ -100,6 +104,9 @@ private enum class GestureMode { Undecided, Transform, Dismiss, SwipeUp, SwipeDo
  *
  * [rotation] is the content rotation in degrees (see `animateStageRotation`); [quarterTurn] must be
  * true while the content is turned by 90 degrees, so the frame is computed for the swapped aspect.
+ *
+ * [preview] is a picture of the photo the caller already has in memory, for the first frame.
+ * [overPicture] is drawn over the picture and under the video bar (the detail's scrims).
  *
  * [onDismiss] is called at release when the drag passed the threshold or was thrown downwards. The
  * content stays where the finger left it; the caller continues the exit ([ZoomableState.flingOut])
@@ -117,6 +124,8 @@ fun ZoomableMedia(
     onDismiss: () -> Unit = {},
     onSwipe: ((up: Boolean) -> Unit)? = null,
     onTap: (() -> Unit)? = null,
+    preview: ImageBitmap? = null,
+    overPicture: @Composable () -> Unit = {},
 ) {
     SideEffect { DetailDebug.zoomableComposes++ }
     val density = LocalDensity.current
@@ -316,10 +325,14 @@ fun ZoomableMedia(
                 if (photo.isVideo) {
                     VideoSurface(photo = photo, controller = video)
                 } else {
-                    PhotoSurface(photo)
+                    PhotoSurface(photo, quarterTurn, preview)
                 }
             }
         }
+
+        // Over the picture, under the video bar: the caller's scrims, so they darken the picture
+        // behind the bar and not the bar itself.
+        overPicture()
 
         if (video != null) {
             // Leaves composition once faded out, so a hidden bar takes no touches.
@@ -368,41 +381,78 @@ fun ZoomableMediaOriented(
     )
 }
 
+/**
+ * A still photo: a placeholder from memory under the sharp decodes of [DetailPicture], each new
+ * one faded in over the one before ([SharpFadeMs]) instead of cut in.
+ */
 @Composable
-private fun PhotoSurface(photo: Photo) {
+private fun PhotoSurface(photo: Photo, quarterTurn: Boolean, preview: ImageBitmap?) {
     val context = LocalContext.current
-    val thumb = remember(photo.id) {
-        ImageRequest.Builder(context).data(photo.uri).size(680).build()
-    }
-    AsyncImage(
-        model = thumb,
-        contentDescription = null,
-        contentScale = ContentScale.FillBounds,
-        modifier = Modifier.fillMaxSize(),
+    val scope = rememberCoroutineScope()
+
+    // First frame: the biggest picture of it already in memory. A small one (a grid cell) gets the
+    // 680 px system thumbnail over it as soon as that is there.
+    val placeholder = remember(photo.id) { cachedPreview(context, photo, preview) }
+    Spacer(
+        Modifier
+            .fillMaxSize()
+            .drawBehind { placeholder?.let { drawImage(it, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())) } },
     )
-    val full by produceState<Bitmap?>(null, photo.id) {
-        value = withContext(Dispatchers.IO) { decodeFull(context, photo.uri, FullDecodeMaxEdge) }
-    }
-    val bmp = full
-    if (bmp != null) {
-        val image = remember(bmp) { bmp.asImageBitmap() }
-        Image(
-            bitmap = image,
+    if (placeholder == null || max(placeholder.width, placeholder.height) < PreviewEnoughPx) {
+        val thumb = remember(photo.id) { ImageRequest.Builder(context).data(photo.uri).size(680).build() }
+        AsyncImage(
+            model = thumb,
             contentDescription = null,
             contentScale = ContentScale.FillBounds,
             modifier = Modifier.fillMaxSize(),
         )
     }
-}
 
-/** Full-size decode with EXIF orientation applied; longest edge is at most [maxEdge]. */
-internal fun decodeFull(context: Context, uri: Uri, maxEdge: Int): Bitmap? {
-    val r = runCatching {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-            val longest = max(info.size.width, info.size.height)
-            if (longest > maxEdge) decoder.setTargetSampleSize(ceil(longest.toFloat() / maxEdge).toInt())
+    // The sharp picture(s), faded in over whatever is showing as they arrive.
+    val fade = remember(photo.id) { SharpFade() }
+    DisposableEffect(photo.id) {
+        val load = DetailPicture.acquire(context, photo, detailRestLongEdge(screenSize(context), photo.aspectRatio, quarterTurn))
+        val job = scope.launch { snapshotFlow { load.bitmap }.collect { b -> if (b != null) fade.show(b) } }
+        onDispose {
+            job.cancel()
+            DetailPicture.release(load)
         }
     }
-    r.getOrNull()?.let { return it }
-    return decodeOrientedBitmap(context, uri, maxEdge)
+    Spacer(
+        Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val dst = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                fade.under?.let { drawImage(it, dstSize = dst) }
+                fade.top?.let { drawImage(it, dstSize = dst, alpha = fade.alpha.value) }
+            },
+    )
+}
+
+/**
+ * About the size of the detail's container (the whole screen), px, known before the first layout.
+ * Only picks a decode sample size, so the system bars it may leave out do not matter.
+ */
+private fun screenSize(context: Context): Size {
+    val m = context.resources.displayMetrics
+    return Size(m.widthPixels.toFloat(), m.heightPixels.toFloat())
+}
+
+/** The sharp picture on top and the one it is fading in over. Read only while drawing. */
+@Stable
+private class SharpFade {
+    var top: ImageBitmap? by mutableStateOf(null)
+        private set
+    var under: ImageBitmap? by mutableStateOf(null)
+        private set
+    val alpha = Animatable(1f)
+
+    suspend fun show(next: ImageBitmap) {
+        if (next === top) return
+        under = top
+        top = next
+        alpha.snapTo(0f)
+        alpha.animateTo(1f, tween(SharpFadeMs, easing = LinearEasing))
+        under = null
+    }
 }

@@ -56,8 +56,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import app.fliphoto.R
 import app.fliphoto.data.Photo
+import app.fliphoto.detail.DetailBackStep
 import app.fliphoto.detail.ZoomMath
 import app.fliphoto.detail.ZoomableState
+import app.fliphoto.detail.detailBackStep
 import app.fliphoto.picker.UprightPage
 import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.Stage
@@ -167,6 +169,21 @@ private class CompareTransform {
         y = ty
     }
 
+    /** Both photos back to their resting size together (back while zoomed in), as a double tap would. */
+    suspend fun zoomOut() {
+        val s0 = zoom
+        val x0 = x
+        val y0 = y
+        animate(0f, 1f, animationSpec = spring(0.88f, 360f)) { f, _ ->
+            zoom = lerp(s0, 1f, f)
+            x = lerp(x0, 0f, f)
+            y = lerp(y0, 0f, f)
+        }
+        zoom = 1f
+        x = 0f
+        y = 0f
+    }
+
     /** Fingers lifted: back in range, keeping momentum; an over- / under-zoom springs back about the last focus. */
     suspend fun settle(vxPx: Float, vyPx: Float, focusX: Float = 0f, focusY: Float = 0f) {
         val s = zoom
@@ -226,7 +243,6 @@ internal fun PhotoCompareScreen(
     onMark: (Photo, Photo) -> Unit,
     onUndo: (Long) -> Unit,
 ) {
-    BackHandler(enabled = active, onBack = onBack)
     fun keep(photo: Photo) {
         val other = if (photo.id == pair.first.id) pair.second else pair.first
         onMark(other, photo)
@@ -234,6 +250,14 @@ internal fun PhotoCompareScreen(
     val orientation = LocalStageOrientation.current
     val scope = rememberCoroutineScope()
     val transform = remember(pair.first.id, pair.second.id) { CompareTransform() }
+    // Back (key, gesture or the button on the page): zoomed in, both photos ease back first.
+    val back: () -> Unit = {
+        when (detailBackStep(infoShown = false, zoomed = transform.isZoomed)) {
+            DetailBackStep.ZoomOut -> transform.launchAnimation(scope) { transform.zoomOut() }
+            else -> onBack()
+        }
+    }
+    BackHandler(enabled = active, onBack = back)
     val aSharp = pair.sharpness[pair.first.id]
     val bSharp = pair.sharpness[pair.second.id]
     val sharper = when {
@@ -254,7 +278,7 @@ internal fun PhotoCompareScreen(
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), onBack, atmosphere = Stage.Night)
+                StageIconButton(Icons.Rounded.ChevronLeft, stringResource(R.string.cleanup_back), back, atmosphere = Stage.Night)
                 Text(stringResource(R.string.cleanup_compare), style = Stage.title(20.sp, Stage.Night.ink))
             }
             // Always composed so the banner never changes the height of the panes below it: while

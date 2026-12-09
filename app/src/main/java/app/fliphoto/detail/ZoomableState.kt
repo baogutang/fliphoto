@@ -193,6 +193,26 @@ class ZoomableState {
         offsetY = ty
     }
 
+    /**
+     * Back to the resting size, with the double tap's motion: scale and pan ease together, which
+     * is a plain zoom about the one screen point that is already where it ends up, so nothing
+     * drifts sideways on the way. Back uses this while zoomed in ([detailBackStep]).
+     */
+    internal suspend fun zoomOut() {
+        val s0 = scale
+        val x0 = offsetX
+        val y0 = offsetY
+        // At rest the frame is centred in the container: pan 0 (exactly the state it opened in).
+        animate(0f, 1f, animationSpec = spring(0.88f, 360f)) { f, _ ->
+            scale = lerp(s0, 1f, f)
+            offsetX = lerp(x0, 0f, f)
+            offsetY = lerp(y0, 0f, f)
+        }
+        scale = 1f
+        offsetX = 0f
+        offsetY = 0f
+    }
+
     /** Springs the dismiss drag back to rest. */
     internal suspend fun springDragHome() {
         val x0 = dragX

@@ -87,8 +87,13 @@ fun PhotoDetailScreen(
         }
     }
 
+    // Back key / gesture: the details card first, then the zoom, then the page.
     BackHandler {
-        if (showInfo) showInfo = false else close()
+        when (detailBackStep(showInfo, zoom.isZoomed)) {
+            DetailBackStep.HideInfo -> showInfo = false
+            DetailBackStep.ZoomOut -> zoom.launchAnimation(scope) { zoom.zoomOut() }
+            DetailBackStep.Close -> close()
+        }
     }
 
     val infoAlpha = animateFloatAsState(
@@ -114,10 +119,9 @@ fun PhotoDetailScreen(
             onDismiss = { close() },
             onSwipe = { up -> if (up) showInfo = true else showInfo = false },
             onTap = { if (showInfo) showInfo = false else chromeShown = !chromeShown },
+            // Keeps the date line and the bars readable where they float over the picture.
+            overPicture = { DetailScrims(alpha = { chromeVis.value * chromeFadeAlpha(zoom) }) },
         )
-
-        // Keeps the date line and the bars readable where they float over the picture.
-        DetailScrims(alpha = { chromeVis.value * chromeFadeAlpha(zoom) })
 
         // Top: date, cover pill, size; bottom: favourite, share, keep, delete. Out of composition
         // (so out of the way of touches) while hidden.
@@ -174,7 +178,7 @@ fun PhotoDetailScreen(
                 photo = photo,
                 rotation = rotation,
                 modifier = Modifier
-                    .centeredAt(0.80f, widthFraction = 1f - 2f * DetailLayout.SideInset)
+                    .infoCardPlacement(photo, quarterTurn = orientation.isLandscape)
                     .graphicsLayer {
                         alpha = infoAlpha.value * (1f - zoom.dismissProgress)
                         translationY = (1f - infoAlpha.value) * 40f

@@ -33,7 +33,10 @@ private class ThumbHolder(initial: ImageBitmap?) {
     var bitmap: ImageBitmap? by mutableStateOf(initial)
 }
 
-private fun thumbKey(photo: Photo, sizePx: Int) = "thumb:${photo.id}:$sizePx"
+private fun thumbKey(photo: Photo, sizePx: Int) = gridThumbKeyPrefix(photo) + sizePx
+
+/** Start of the image-loader cache keys of [photo]'s grid thumbnails (any size). */
+internal fun gridThumbKeyPrefix(photo: Photo) = "thumb:${photo.id}:"
 
 /**
  * A square-cropped thumbnail asked from the image loader at exactly [sizePx] (the fast system

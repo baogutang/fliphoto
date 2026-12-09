@@ -301,8 +301,8 @@ internal fun VideoControlsPlacement(
     rotation: () -> Float,
 ) {
     val density = LocalDensity.current
-    val barH = with(density) { 48.dp.toPx() }
-    val gap = with(density) { 6.dp.toPx() }
+    val barH = with(density) { DetailLayout.VideoBarHeight.toPx() }
+    val gap = with(density) { DetailLayout.VideoBarGap.toPx() }
     Box(
         modifier = Modifier
             .layoutOffsetFromRotation(rotation, frameW, frameH, frameCx, frameCy, containerW, containerH, barH, gap)
@@ -350,8 +350,7 @@ private fun Modifier.layoutOffsetFromRotation(
             val dy = kotlin.math.cos(rad).toFloat()
             // Outside (below) the frame in portrait, but no lower than the action bar allows;
             // tucked inside its lower edge in landscape, where the side of the screen has no room.
-            val below = (viewH / 2f + gap + barH / 2f)
-                .coerceAtMost(containerH * DetailLayout.VideoBarMaxCenterY - frameCy)
+            val below = videoBarBelow(viewH, frameCy, containerH, barH, gap)
             val inside = viewH / 2f - gap - barH / 2f
             val dist = below * (1f - s) + inside * s
             val cx = frameCx + dx * dist
@@ -410,13 +409,13 @@ private fun VideoControlBar(controller: VideoController, modifier: Modifier = Mo
                     val h = 3.dp.toPx()
                     val y = (size.height - h) / 2f
                     val r = CornerRadius(h / 2f)
-                    drawRoundRect(Color(0x33FFFFFF), Offset(0f, y), Size(size.width, h), r)
+                    drawRoundRect(Color(0x47FFFFFF), Offset(0f, y), Size(size.width, h), r)
                     drawRoundRect(Stage.Night.ink, Offset(0f, y), Size(size.width * controller.fraction, h), r)
                 },
         )
         Text(
             text = stringResource(R.string.video_remaining, countdown),
-            style = Stage.body(12.sp, Stage.Night.inkSoft),
+            style = Stage.body(12.sp, OverlaySoftInk).copy(shadow = overlayTextShadow()),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.width(52.dp).padding(start = 8.dp),

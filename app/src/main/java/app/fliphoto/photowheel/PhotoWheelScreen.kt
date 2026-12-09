@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -77,13 +78,18 @@ import app.fliphoto.compare.Comparison
 import app.fliphoto.compare.PhotoCompareScreen
 import app.fliphoto.data.AtelierStore
 import app.fliphoto.detail.DetailActionBar
+import app.fliphoto.detail.DetailBackStep
 import app.fliphoto.detail.DetailInfoCard
 import app.fliphoto.detail.DetailLayout
+import app.fliphoto.detail.DetailPicture
 import app.fliphoto.detail.DetailScrims
 import app.fliphoto.detail.DetailTopInfo
 import app.fliphoto.detail.ZoomableMedia
 import app.fliphoto.detail.ZoomableState
 import app.fliphoto.detail.chromeFadeAlpha
+import app.fliphoto.detail.detailBackStep
+import app.fliphoto.detail.detailRestLongEdge
+import app.fliphoto.detail.infoCardPlacement
 import app.fliphoto.detail.rememberZoomableState
 import app.fliphoto.detail.sharePhoto
 import app.fliphoto.media.DeleteQueue
@@ -307,11 +313,24 @@ fun PhotoWheelScreen(
     val pillRect = remember { arrayOf(Rect.Zero) }
     val rootOrigin = remember { arrayOf(Offset.Zero) }
 
+    // Back from the open detail, peeled from the top: the details card, then the zoom, then the
+    // detail itself. Shared by the back key / gesture and the back pill. False: no detail is open.
+    fun detailBack(): Boolean {
+        if (stage.phase == DetailPhase.None) return false
+        if (stage.phase == DetailPhase.Closing) return true
+        val zoomed = stage.phase == DetailPhase.Open && stage.zoom.isZoomed
+        when (detailBackStep(stage.infoShown, zoomed)) {
+            DetailBackStep.HideInfo -> stage.infoShown = false
+            DetailBackStep.ZoomOut -> stage.zoom.launchAnimation(scope) { stage.zoom.zoomOut() }
+            DetailBackStep.Close -> stage.closeDetail()
+        }
+        return true
+    }
+
     BackHandler(enabled = comparison == null) {
         when {
+            detailBack() -> Unit
             stage.infoShown -> stage.infoShown = false
-            stage.phase == DetailPhase.Opening || stage.phase == DetailPhase.Open -> stage.closeDetail()
-            stage.phase == DetailPhase.Closing -> Unit
             pillExpanded -> pillExpanded = false
             else -> leave()
         }
@@ -377,9 +396,7 @@ fun PhotoWheelScreen(
             StagePill(
                 text = request.scopeTitle,
                 icon = Icons.Rounded.ChevronLeft,
-                onClick = {
-                    if (stage.phase != DetailPhase.None) stage.closeDetail() else leave()
-                },
+                onClick = { if (!detailBack()) leave() },
                 atmosphere = Stage.Night,
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -857,6 +874,14 @@ private fun DetailLayer(
     val context = LocalContext.current
     val phase = stage.phase
     val photo = entry.photo
+    if (!photo.isVideo) {
+        // The sharp picture starts decoding as the card is tapped, so it is (nearly) ready when the
+        // card lands; the detail picks up the same decode.
+        DisposableEffect(photo.id) {
+            val load = DetailPicture.acquire(context, photo, detailRestLongEdge(stage.container, photo.aspectRatio, quarter))
+            onDispose { DetailPicture.release(load) }
+        }
+    }
     if (phase == DetailPhase.Opening) {
         // Nothing underneath reacts while the card is on its way up (back reverses it).
         Box(
@@ -865,6 +890,13 @@ private fun DetailLayer(
                 .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } },
         )
     }
+    val chromeVis = animateFloatAsState(
+        targetValue = if (stage.chromeHidden) 0f else 1f,
+        animationSpec = tween(if (stage.chromeHidden) DetailLayout.ChromeFadeOutMs else DetailLayout.ChromeFadeInMs),
+        label = "wheelDetailChrome",
+    )
+    // Keeps the date line and the bars readable where they float over the picture.
+    val scrims: @Composable () -> Unit = { DetailScrims(alpha = { stage.chrome * chromeVis.value * chromeFadeAlpha(zoom) }) }
     if (phase == DetailPhase.Open) {
         ZoomableMedia(
             photo = photo,
@@ -876,7 +908,13 @@ private fun DetailLayer(
             onDismiss = { stage.closeDetail() },
             onSwipe = { up -> stage.infoShown = up },
             onTap = { if (stage.infoShown) stage.infoShown = false else stage.chromeHidden = !stage.chromeHidden },
+            // The card's own thumbnail: what the card showed on its way up.
+            preview = PhotoThumbs.peek(photo.uri),
+            overPicture = scrims,
         )
+    } else {
+        // Opening / closing: the picture is the flying card underneath.
+        scrims()
     }
     val isCover = store.isDayCover(entry)
     val chromeAlpha = Modifier.graphicsLayer {
@@ -884,13 +922,6 @@ private fun DetailLayer(
         val zoomFade = ((z.scale - 1f) / 0.25f).coerceIn(0f, 1f)
         alpha = stage.chrome * (1f - z.dismissProgress) * (1f - zoomFade)
     }
-    val chromeVis = animateFloatAsState(
-        targetValue = if (stage.chromeHidden) 0f else 1f,
-        animationSpec = tween(if (stage.chromeHidden) DetailLayout.ChromeFadeOutMs else DetailLayout.ChromeFadeInMs),
-        label = "wheelDetailChrome",
-    )
-    // Keeps the date line and the bars readable where they float over the picture.
-    DetailScrims(alpha = { stage.chrome * chromeVis.value * chromeFadeAlpha(zoom) })
     // Out of composition (so out of the way of touches) while a tap has hidden it.
     AnimatedVisibility(
         visible = !stage.chromeHidden,
@@ -951,7 +982,7 @@ private fun DetailLayer(
             photo = photo,
             rotation = rotation,
             modifier = Modifier
-                .centeredAt(0.80f, 1f - 2f * DetailLayout.SideInset)
+                .infoCardPlacement(photo, quarterTurn = quarter)
                 .graphicsLayer {
                     alpha = infoAlpha * (1f - zoom.dismissProgress)
                     translationY = (1f - infoAlpha) * 40f

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -43,13 +44,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.R
@@ -60,6 +65,7 @@ import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.rememberLocalizedFormats
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -87,12 +93,13 @@ fun DetailTopInfo(
     val sizeText = if (photo.isVideo && photo.durationMs > 0L) {
         stringResource(R.string.detail_file_info, formats.duration(photo.durationMs / 1000L, showHours = false), size)
     } else size
+    val shadow = overlayTextShadow()
     Column(
         modifier = modifier.graphicsLayer { rotationZ = rotation() },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(date, modifier = Modifier.weight(1f, fill = false), style = Stage.title(24.sp, Night.ink).copy(fontWeight = FontWeight.Black), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(date, modifier = Modifier.weight(1f, fill = false), style = Stage.title(24.sp, Night.ink).copy(fontWeight = FontWeight.Black, shadow = shadow), maxLines = 1, overflow = TextOverflow.Ellipsis)
             StagePill(
                 text = stringResource(R.string.cover_badge),
                 onClick = onToggleCover,
@@ -115,9 +122,24 @@ fun DetailTopInfo(
                 .padding(horizontal = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(sizeText, style = Stage.body(13.sp, Night.inkSoft), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sizeText, style = Stage.body(13.sp, OverlaySoftInk).copy(shadow = shadow), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+/**
+ * Secondary text that floats over the picture (file size, video time). The stage's grey
+ * ([Stage.Atmosphere.inkSoft]) is made for black and sinks into a bright picture; this stays
+ * light and lets the shadow and the scrim do the separating.
+ */
+internal val OverlaySoftInk = Color(0xD9FFFFFF)
+
+/** Soft dark halo under text that floats over the picture: keeps its edges on light areas. */
+@Composable
+@ReadOnlyComposable
+internal fun overlayTextShadow(): Shadow {
+    val density = LocalDensity.current
+    return with(density) { Shadow(color = Color.Black.copy(alpha = 0.6f), offset = Offset(0f, 0.5.dp.toPx()), blurRadius = 4.dp.toPx()) }
 }
 
 /**
@@ -216,6 +238,27 @@ private fun BarPill(
     }
 }
 
+/**
+ * Places the shooting-details card: as wide as the chrome, centred at
+ * [DetailLayout.InfoCardCenterY], and for a portrait video raised clear of the video bar (a tall
+ * video puts its bar right where the card would be).
+ */
+internal fun Modifier.infoCardPlacement(photo: Photo, quarterTurn: Boolean): Modifier = layout { m, c ->
+    val w = (c.maxWidth * (1f - 2f * DetailLayout.SideInset)).roundToInt()
+    val p = m.measure(Constraints(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = c.maxHeight))
+    val container = Size(c.maxWidth.toFloat(), c.maxHeight.toFloat())
+    val barH = DetailLayout.VideoBarHeight.toPx()
+    val barTop = if (photo.isVideo && !quarterTurn) {
+        videoBarTop(container, photo.aspectRatio, barH, DetailLayout.VideoBarGap.toPx())
+    } else {
+        null
+    }
+    val cy = infoCardCenterY(container.height, p.height.toFloat(), barTop, barH, DetailLayout.InfoCardBarGap.toPx())
+    layout(c.maxWidth, c.maxHeight) {
+        p.place((c.maxWidth - p.width) / 2, (cy - p.height / 2f).roundToInt())
+    }
+}
+
 /** Shooting details, a few quiet lines. Loaded off the main thread. */
 @Composable
 fun DetailInfoCard(photo: Photo, modifier: Modifier = Modifier, rotation: () -> Float = { 0f }) {
@@ -250,6 +293,10 @@ fun DetailInfoCard(photo: Photo, modifier: Modifier = Modifier, rotation: () -> 
  * Dark gradients along the top and the bottom of the detail screen, behind the date line and the
  * video / action bars, so they stay readable over a full-bleed picture (over the black stage they
  * do not show). [alpha] is read only while drawing.
+ *
+ * Behind the text itself they are at least about 55% black: white text over a pure white picture
+ * then still has a contrast of about 4.5:1 (the text shadow, [overlayTextShadow], adds to that);
+ * beyond the text they ease out, so there is no visible band edge.
  */
 @Composable
 fun DetailScrims(alpha: () -> Float, modifier: Modifier = Modifier) {
@@ -260,17 +307,23 @@ fun DetailScrims(alpha: () -> Float, modifier: Modifier = Modifier) {
                 val h = size.height
                 val topH = h * DetailLayout.TopScrim
                 val bottomH = h * DetailLayout.BottomScrim
+                // Top: dark down to the end of the date block (0.18 H = 0.67 of 0.27 H), then out.
                 val top = Brush.verticalGradient(
-                    0f to ScrimDark.copy(alpha = 0.62f),
-                    0.55f to ScrimDark.copy(alpha = 0.40f),
+                    0f to ScrimDark.copy(alpha = 0.66f),
+                    0.40f to ScrimDark.copy(alpha = 0.62f),
+                    0.67f to ScrimDark.copy(alpha = 0.54f),
+                    0.84f to ScrimDark.copy(alpha = 0.22f),
                     1f to Color.Transparent,
                     startY = 0f,
                     endY = topH,
                 )
+                // Bottom: in from 0.73 H; at least 0.5 from 0.82 H, where the video bar's top can be.
                 val bottom = Brush.verticalGradient(
                     0f to Color.Transparent,
-                    0.45f to ScrimDark.copy(alpha = 0.40f),
-                    1f to ScrimDark.copy(alpha = 0.66f),
+                    0.16f to ScrimDark.copy(alpha = 0.20f),
+                    0.33f to ScrimDark.copy(alpha = 0.50f),
+                    0.60f to ScrimDark.copy(alpha = 0.60f),
+                    1f to ScrimDark.copy(alpha = 0.68f),
                     startY = h - bottomH,
                     endY = h,
                 )
