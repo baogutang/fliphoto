@@ -25,8 +25,12 @@ import java.io.File
  */
 class AtelierStore(context: Context) {
 
+    private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences("fliphoto_atelier_v3", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences(AtelierPrefs.NAME, Context.MODE_PRIVATE)
+
+    /** Home-screen widgets show covers, spines, day covers, notes, custom books and favourites. */
+    private fun widgetsChanged() = app.fliphoto.widget.WidgetHub.onAppDataChanged(appContext)
 
     var soundEnabled by mutableStateOf(prefs.getBoolean("sound_enabled", true))
         private set
@@ -101,25 +105,7 @@ class AtelierStore(context: Context) {
 
     fun coverConfigFor(bookId: String, indexHint: Int = 0): BookCoverConfig {
         coverConfigs[bookId]?.let { return it }
-        // Each book gets its own spine colour, in shelf order, until the user picks one.
-        val paletteOrder = listOf(
-            BookSpineColor.MEADOW,
-            BookSpineColor.VERMILION,
-            BookSpineColor.SAFFRON,
-            BookSpineColor.COBALT,
-            BookSpineColor.IRIS,
-            BookSpineColor.TANGERINE,
-            BookSpineColor.ROSE,
-        )
-        val spine = when {
-            bookId == "special:onthisday" -> BookSpineColor.SAFFRON
-            bookId == "special:favorites" -> BookSpineColor.ROSE
-            bookId == "special:anthology" -> BookSpineColor.COBALT
-            bookId.startsWith("custom:") -> {
-                customBooks.firstOrNull { it.id == bookId }?.spineColor ?: BookSpineColor.IRIS
-            }
-            else -> paletteOrder[indexHint.mod(paletteOrder.size)]
-        }
+        val spine = defaultSpineColor(bookId, indexHint) { id -> customBooks.firstOrNull { it.id == id }?.spineColor }
         return BookCoverConfig(
             spineColor = spine,
             layout = BookCoverLayout.DEPTH_MAGAZINE,
@@ -173,36 +159,17 @@ class AtelierStore(context: Context) {
     }
 
     private fun loadFavorites() {
-        val raw = prefs.getString("favorites_json", null) ?: return
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) favoriteIds[arr.getLong(i)] = true
-        }
+        for (id in AtelierPrefs.longSet(prefs.getString("favorites_json", null))) favoriteIds[id] = true
     }
     private fun persistFavorites() {
         val arr = JSONArray()
         favoriteIds.keys.forEach { arr.put(it) }
         prefs.edit().putString("favorites_json", arr.toString()).apply()
+        widgetsChanged()
     }
 
     private fun loadCoverConfigs() {
-        val raw = prefs.getString("covers_json", null) ?: return
-        runCatching {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                val item = obj.getJSONObject(k)
-                coverConfigs[k] = BookCoverConfig(
-                    spineColor = runCatching { BookSpineColor.valueOf(item.optString("spine")) }
-                        .getOrDefault(BookSpineColor.SAFFRON),
-                    layout = runCatching { BookCoverLayout.valueOf(item.optString("layout")) }
-                        .getOrDefault(BookCoverLayout.DEPTH_MAGAZINE),
-                    customPhotoId = if (item.has("photoId") && !item.isNull("photoId")) item.getLong("photoId") else null,
-                    customTitle = item.optString("title", ""),
-                )
-            }
-        }
+        coverConfigs.putAll(AtelierPrefs.coverConfigs(prefs.getString("covers_json", null)))
     }
     private fun persistCoverConfigs() {
         val obj = JSONObject()
@@ -218,30 +185,11 @@ class AtelierStore(context: Context) {
             )
         }
         prefs.edit().putString("covers_json", obj.toString()).apply()
+        widgetsChanged()
     }
 
     private fun loadCustomBooks() {
-        val raw = prefs.getString("custom_books_json", null) ?: return
-        runCatching {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val idsArr = o.getJSONArray("ids")
-                val ids = buildList {
-                    for (j in 0 until idsArr.length()) add(idsArr.getLong(j))
-                }
-                if (ids.isNotEmpty()) {
-                    customBooks += CustomBookRecord(
-                        id = o.getString("id"),
-                        title = o.getString("title"),
-                        photoIds = ids,
-                        spineColor = runCatching { BookSpineColor.valueOf(o.optString("spine")) }
-                            .getOrDefault(BookSpineColor.IRIS),
-                        createdAt = o.optLong("ts", 0L),
-                    )
-                }
-            }
-        }
+        customBooks += AtelierPrefs.customBooks(prefs.getString("custom_books_json", null))
     }
     private fun persistCustomBooks() {
         val arr = JSONArray()
@@ -257,40 +205,27 @@ class AtelierStore(context: Context) {
             )
         }
         prefs.edit().putString("custom_books_json", arr.toString()).apply()
+        widgetsChanged()
     }
 
     private fun loadDayCovers() {
-        val raw = prefs.getString("day_covers_json", null) ?: return
-        runCatching {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                dayCovers[k] = obj.getLong(k)
-            }
-        }
+        dayCovers.putAll(AtelierPrefs.longMap(prefs.getString("day_covers_json", null)))
     }
     private fun persistDayCovers() {
         val obj = JSONObject()
         for ((k, v) in dayCovers) obj.put(k, v)
         prefs.edit().putString("day_covers_json", obj.toString()).apply()
+        widgetsChanged()
     }
 
     private fun loadMonthNotes() {
-        val raw = prefs.getString("month_notes_json", null) ?: return
-        runCatching {
-            val obj = JSONObject(raw)
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                monthNotes[k] = obj.getString(k)
-            }
-        }
+        monthNotes.putAll(AtelierPrefs.stringMap(prefs.getString("month_notes_json", null)))
     }
     private fun persistMonthNotes() {
         val obj = JSONObject()
         for ((k, v) in monthNotes) obj.put(k, v)
         prefs.edit().putString("month_notes_json", obj.toString()).apply()
+        widgetsChanged()
     }
 
     private fun loadCleanedMonths() {
@@ -299,5 +234,122 @@ class AtelierStore(context: Context) {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) cleanedMonths[arr.getString(i)] = true
         }
+    }
+}
+
+/**
+ * Default spine colour of a book the user has not dressed: special books have their own, custom
+ * books keep the colour picked when they were made, year books take the palette in shelf order.
+ */
+internal fun defaultSpineColor(bookId: String, indexHint: Int, customSpine: (String) -> BookSpineColor?): BookSpineColor {
+    val paletteOrder = listOf(
+        BookSpineColor.MEADOW,
+        BookSpineColor.VERMILION,
+        BookSpineColor.SAFFRON,
+        BookSpineColor.COBALT,
+        BookSpineColor.IRIS,
+        BookSpineColor.TANGERINE,
+        BookSpineColor.ROSE,
+    )
+    return when {
+        bookId == "special:onthisday" -> BookSpineColor.SAFFRON
+        bookId == "special:favorites" -> BookSpineColor.ROSE
+        bookId == "special:anthology" -> BookSpineColor.COBALT
+        bookId.startsWith("custom:") -> customSpine(bookId) ?: BookSpineColor.IRIS
+        else -> paletteOrder[indexHint.mod(paletteOrder.size)]
+    }
+}
+
+/**
+ * Parsers for the store's preferences, shared with readers that must not build the Compose-state
+ * store (the home-screen widgets read them from a broadcast).
+ */
+internal object AtelierPrefs {
+    const val NAME = "fliphoto_atelier_v3"
+
+    fun coverConfigs(raw: String?): Map<String, BookCoverConfig> {
+        if (raw == null) return emptyMap()
+        val out = HashMap<String, BookCoverConfig>()
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val item = obj.getJSONObject(k)
+                out[k] = BookCoverConfig(
+                    spineColor = runCatching { BookSpineColor.valueOf(item.optString("spine")) }
+                        .getOrDefault(BookSpineColor.SAFFRON),
+                    layout = runCatching { BookCoverLayout.valueOf(item.optString("layout")) }
+                        .getOrDefault(BookCoverLayout.DEPTH_MAGAZINE),
+                    customPhotoId = if (item.has("photoId") && !item.isNull("photoId")) item.getLong("photoId") else null,
+                    customTitle = item.optString("title", ""),
+                )
+            }
+        }
+        return out
+    }
+
+    fun customBooks(raw: String?): List<CustomBookRecord> {
+        if (raw == null) return emptyList()
+        val out = ArrayList<CustomBookRecord>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val idsArr = o.getJSONArray("ids")
+                val ids = buildList {
+                    for (j in 0 until idsArr.length()) add(idsArr.getLong(j))
+                }
+                if (ids.isNotEmpty()) {
+                    out += CustomBookRecord(
+                        id = o.getString("id"),
+                        title = o.getString("title"),
+                        photoIds = ids,
+                        spineColor = runCatching { BookSpineColor.valueOf(o.optString("spine")) }
+                            .getOrDefault(BookSpineColor.IRIS),
+                        createdAt = o.optLong("ts", 0L),
+                    )
+                }
+            }
+        }
+        return out
+    }
+
+    fun longMap(raw: String?): Map<String, Long> {
+        if (raw == null) return emptyMap()
+        val out = HashMap<String, Long>()
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                out[k] = obj.getLong(k)
+            }
+        }
+        return out
+    }
+
+    fun stringMap(raw: String?): Map<String, String> {
+        if (raw == null) return emptyMap()
+        val out = HashMap<String, String>()
+        runCatching {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                out[k] = obj.getString(k)
+            }
+        }
+        return out
+    }
+
+    fun longSet(raw: String?): Set<Long> {
+        if (raw == null) return emptySet()
+        val out = HashSet<Long>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) out += arr.getLong(i)
+        }
+        return out
     }
 }

@@ -1,3 +1,4 @@
 <resources>
-    <dimen name="memory_widget_radius">16dp</dimen>
+    <!-- Corner radius of the widget backdrop (API 31+ uses the launcher's own radius). -->
+    <dimen name="memory_widget_radius">20dp</dimen>
 </resources>

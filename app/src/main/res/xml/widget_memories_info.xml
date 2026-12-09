@@ -1,17 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- On This Day small book: 2×2, up to 3×3. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_memories_description"
     android:initialLayout="@layout/widget_memories"
-    android:previewImage="@drawable/widget_memories_preview_photo"
+    android:previewImage="@drawable/widget_preview_memories"
     android:previewLayout="@layout/widget_memories_preview"
     android:minWidth="110dp"
     android:minHeight="110dp"
     android:minResizeWidth="110dp"
     android:minResizeHeight="110dp"
-    android:maxResizeWidth="360dp"
-    android:maxResizeHeight="160dp"
+    android:maxResizeWidth="290dp"
+    android:maxResizeHeight="290dp"
     android:targetCellWidth="2"
     android:targetCellHeight="2"
-    android:updatePeriodMillis="21600000"
-    android:resizeMode="horizontal"
+    android:updatePeriodMillis="14400000"
+    android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />

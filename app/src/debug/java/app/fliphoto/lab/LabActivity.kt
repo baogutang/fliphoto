@@ -57,7 +57,7 @@ import kotlinx.coroutines.withContext
  *   adb shell am start -S -n <pkg>/app.fliphoto.lab.LabActivity -e screen <name> [-e orient left|right] [-e <key> <value> ...]
  *
  * Screens: home | book | detail | wheel | picker | misc | sound | app (the whole app, e.g. with orient)
- * | cleanup | cleanupRecord | trashInfo | compare | widgetMemories
+ * | cleanup | cleanupRecord | trashInfo | compare | widgets (home-screen widgets; widgetMemories is an alias)
  * | settle (self-check of the after-confirm delete logic on fake photos).
  * Each task owns one Lab*.kt file.
  * Extra string arguments are passed through as [LabEnv.args].
@@ -145,7 +145,8 @@ private fun LabRoot(args: Map<String, String>) {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result -> granted = result.values.any { it } }
 
-    val staticPage = screen == "trashInfo" || (screen == "widgetMemories" && args["state"] != "photo")
+    val staticPage = screen == "trashInfo" || (screen == "widgetMemories" && args["state"] != "photo") ||
+        (screen == "widgets" && (args["mode"] == "sample" || args["mode"] == "none" || args["export"] == "1"))
     LaunchedEffect(screen) { if (!granted && !staticPage) launcher.launch(mediaPermissions()) }
     LaunchedEffect(granted, tick) {
         if (granted) photos = withContext(Dispatchers.IO) { PhotoRepository.load(context) }
@@ -176,6 +177,7 @@ private fun LabRoot(args: Map<String, String>) {
         "misc" -> LabMisc(env)
         "sound" -> LabSound(env)
         "cleanup", "cleanupRecord", "trashInfo", "compare", "widgetMemories" -> LabCleanup(env, screen) { screen = "menu" }
+        "widgets" -> LabWidgets(env)
         else -> Column(
             Modifier.fillMaxSize().background(Stage.Paper.bg),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),

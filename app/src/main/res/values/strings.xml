@@ -53,13 +53,10 @@
     <string name="cleanup_trash_no_permanent">FliPhoto never permanently deletes your photos.</string>
     <string name="widget_memories_title">On This Day</string>
     <string name="widget_memories_short">Today</string>
-    <string name="widget_memories_description">See photos from this day in past years</string>
+    <string name="widget_memories_description">A little hardcover with a photo from this day in past years on its cover. Tap the corner for another.</string>
     <string name="widget_memories_fallback">From this month</string>
-    <string name="widget_memories_empty">No photos from past years or this month</string>
     <string name="widget_memories_permission">Tap to allow photo access</string>
     <string name="widget_memories_refresh">Show another photo</string>
-    <string name="widget_memories_preview_title">3 years ago today</string>
-    <string name="widget_memories_preview_date">Aug 22, 2023</string>
     <plurals name="cleanup_wheel_group_count">
         <item quantity="one">%1$d similar photo</item>
         <item quantity="other">%1$d similar photos</item>
@@ -225,4 +222,33 @@
     <string name="video_remaining">-%1$s</string>
     <string name="yearbook_share">Share Yearbook</string>
     <string name="yearbook_photo_index">%1$d / %2$d</string>
+    <!-- Home-screen widgets -->
+    <string name="widget_calendar_label">Calendar Book</string>
+    <string name="widget_calendar_description">An open calendar book with a photo on each day. Turn the months right on your home screen.</string>
+    <string name="widget_spread_label">On This Day Album</string>
+    <string name="widget_spread_description">Photos from this day in past years, pulled out of a book. Tap the corner for another.</string>
+    <string name="widget_memories_label">On This Day Book</string>
+    <string name="widget_shelf_label">Bookshelf</string>
+    <string name="widget_shelf_description">Your own books, favorites and year books standing on a shelf. Tap a book to open it.</string>
+    <string name="widget_prev_month">Previous month</string>
+    <string name="widget_next_month">Next month</string>
+    <string name="widget_this_month">Back to this month</string>
+    <string name="widget_open_month">Open %1$s in the book</string>
+    <string name="widget_next_shelf">Show more books</string>
+    <string name="widget_open_book">Open %1$s</string>
+    <string name="widget_empty_library">No photos yet</string>
+    <string name="widget_tier_this_month">This month so far</string>
+    <string name="widget_tier_recent">Recent photos</string>
+    <plurals name="widget_memories_years_short">
+        <item quantity="one">%1$d year ago</item>
+        <item quantity="other">%1$d years ago</item>
+    </plurals>
+    <plurals name="widget_memories_years_week">
+        <item quantity="one">%1$d year ago this week</item>
+        <item quantity="other">%1$d years ago this week</item>
+    </plurals>
+    <plurals name="widget_memories_years_month">
+        <item quantity="one">%1$d year ago this month</item>
+        <item quantity="other">%1$d years ago this month</item>
+    </plurals>
 </resources>
