@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Widget picker preview of the On This Day album. -->
+<!-- Widget picker preview of On This Day (wide). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_frame"
+    android:background="@drawable/widget_frame_photo"
     android:clipToOutline="true"
     android:forceDarkAllowed="false">
 
@@ -12,7 +12,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:importantForAccessibility="no"
-        android:scaleType="fitCenter"
+        android:scaleType="centerCrop"
         android:src="@drawable/widget_preview_spread" />
 
 </FrameLayout>

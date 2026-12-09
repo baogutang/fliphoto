@@ -1,70 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- On This Day album widget: base picture (book, lower prints), the top print in a flipper, tap areas. -->
+<!-- On This Day (wide): the picture in a flipper, tap areas (photo, stack at the right edge). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_frame"
+    android:background="@drawable/widget_frame_photo"
     android:clipToOutline="true"
     android:forceDarkAllowed="false">
 
-    <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-        <ImageView android:id="@+id/sp_base_day" style="@style/WidgetDay"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-        <ImageView android:id="@+id/sp_base_night" style="@style/WidgetNight"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-    </FrameLayout>
-
-    <LinearLayout android:id="@+id/sp_bx"
-        android:layout_width="match_parent" android:layout_height="match_parent"
-        android:orientation="horizontal" android:gravity="end" android:weightSum="1">
-        <LinearLayout android:id="@+id/sp_by"
-            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-            android:orientation="vertical" android:gravity="bottom" android:weightSum="1">
-            <LinearLayout android:id="@+id/sp_bw"
-                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-                android:orientation="horizontal" android:gravity="start" android:weightSum="1">
-                <LinearLayout android:id="@+id/sp_bh"
-                    android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-                    android:orientation="vertical" android:gravity="top" android:weightSum="1">
-                    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-                    <ViewFlipper android:id="@+id/sp_flip"
+    <ViewFlipper android:id="@+id/sp_flip"
         android:layout_width="match_parent" android:layout_height="match_parent"
         android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
-        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start" >
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start">
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sp_0_day" style="@style/WidgetDay"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-        <ImageView android:id="@+id/sp_0_night" style="@style/WidgetNight"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
+            <ImageView android:id="@+id/sp_0"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
         </FrameLayout>
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sp_1_day" style="@style/WidgetDay"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-        <ImageView android:id="@+id/sp_1_night" style="@style/WidgetNight"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
+            <ImageView android:id="@+id/sp_1"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
         </FrameLayout>
     </ViewFlipper>
-                    </FrameLayout>
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-    </LinearLayout>
 
     <FrameLayout android:id="@+id/sp_click_open" android:layout_width="match_parent" android:layout_height="match_parent" />
-    <!-- The turn mark's corner (the rest of the widget falls through to the area below). -->
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
-        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="55" />
-        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="45" android:orientation="horizontal">
-            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="70" />
-            <FrameLayout android:id="@+id/sp_click_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="30" />
-        </LinearLayout>
+    <!-- The stack of next memories along the right edge. -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+        <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="87" />
+        <FrameLayout android:id="@+id/sp_click_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="13" />
     </LinearLayout>
 
 </FrameLayout>

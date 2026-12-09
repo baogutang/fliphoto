@@ -13,9 +13,11 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 /**
- * The calendar book (4×2, up to 4×4): an open hardcover with the month on the left page and the
- * month's days on the right, a photo on every day that has one. The ears on the left page turn
- * the month in place; the month number goes back to this month; the right page opens the book.
+ * The photo calendar (4×2, up to 4×4): one full page of warm paper, the month in a column on the
+ * left (its number, name, a seasonal illustration) and the days on the right, a photo filling
+ * every day that has one. The turned-up corner turns to the next month, the chevron at the
+ * column's foot to the previous one, the month's number back to this month; the days open the
+ * month in its year book.
  */
 class CalendarBookWidget : BookWidgetProvider() {
     override val actions: Set<String> = setOf(CalendarRenderer.ActionPrev, CalendarRenderer.ActionNext, CalendarRenderer.ActionToday)
@@ -53,36 +55,24 @@ internal object CalendarRenderer : WidgetRenderer {
     const val ActionNext = "app.fliphoto.widget.CAL_NEXT"
     const val ActionToday = "app.fliphoto.widget.CAL_TODAY"
 
-    private val base = Slot(R.id.cal_base_day, R.id.cal_base_night)
     /**
-     * A month forward: the right page folds up to the spine (deck 0 on the right), then the new left
-     * page comes down from it (deck 1 on the left). A month back: the left page folds up (deck 0 on
-     * the left), then the new right page comes down (deck 1 on the right).
+     * The page turns as a whole about its left edge. A month forward: the old page folds away to
+     * the left over the new one (deck 0). A month back: the new page unfolds from the left edge
+     * over the old one (deck 1).
      */
-    private val rightDecks = arrayOf(
+    private val decks = arrayOf(
         Deck(R.id.cal_flip_next, arrayOf(Slot(R.id.cal_n0_day, R.id.cal_n0_night), Slot(R.id.cal_n1_day, R.id.cal_n1_night)), leavingMoves = true),
         Deck(R.id.cal_flip_prev, arrayOf(Slot(R.id.cal_p0_day, R.id.cal_p0_night), Slot(R.id.cal_p1_day, R.id.cal_p1_night)), leavingMoves = false),
     )
-    private val leftDecks = arrayOf(
-        Deck(R.id.cl_flip_back, arrayOf(Slot(R.id.cl_b0_day, R.id.cl_b0_night), Slot(R.id.cl_b1_day, R.id.cl_b1_night)), leavingMoves = true),
-        Deck(R.id.cl_flip_fwd, arrayOf(Slot(R.id.cl_f0_day, R.id.cl_f0_night), Slot(R.id.cl_f1_day, R.id.cl_f1_night)), leavingMoves = false),
-    )
-    private val rightBox = Box(R.id.cal_bx, R.id.cal_by, R.id.cal_bw, R.id.cal_bh)
-    private val leftBox = Box(R.id.cl_bx, R.id.cl_by, R.id.cl_bw, R.id.cl_bh)
 
-    /** Both top pages of one month. */
-    private class Spread(val left: Page, val right: Page)
+    /** The page sent last to each widget (key: month, size, data). */
+    private val lastPage = HashMap<Int, Pair<String, Page>>()
 
-    /** The pages sent last to each widget (key: month, size, data). */
-    private val lastSpread = HashMap<Int, Pair<String, Spread>>()
-
-    private fun spread(kit: WidgetKit, g: CalendarGeometry, m: CalendarModel) = Spread(
-        Page(CalendarArt.leftSheet(kit, WidgetInk(false), g, m), CalendarArt.leftSheet(kit, WidgetInk(true), g, m)),
-        Page(CalendarArt.sheet(kit, WidgetInk(false), g, m), CalendarArt.sheet(kit, WidgetInk(true), g, m)),
-    )
+    private fun page(kit: WidgetKit, g: CalendarGeometry, m: CalendarModel) =
+        Page(CalendarArt.page(kit, WidgetInk(false), g, m), CalendarArt.page(kit, WidgetInk(true), g, m))
 
     override fun forget(context: Context, id: Int) {
-        lastSpread.remove(id)
+        lastPage.remove(id)
         context.getSharedPreferences(WidgetPrefs, Context.MODE_PRIVATE).edit().remove("cal_month_$id").remove("cal_day_$id").apply()
     }
 
@@ -108,28 +98,22 @@ internal object CalendarRenderer : WidgetRenderer {
         val facts = if (key.access == MediaAccess.None) null else LibraryFacts.of(WidgetLibrary.dateIndex(context, key), settings, today, zone)
 
         pushWidget(manager, id) { scale ->
-            // Base (day + night), and old + new of both pages while turning.
-            val plan = pxPlan(context, size, bitmaps = 2f + 4f * 0.62f + 4f * 0.28f, scale)
+            // Still: one page (light + dark). Turning: the old page as well.
+            val plan = pxPlan(context, size, bitmaps = if (direction != 0) 4f else 2f, scale)
             val g = CalendarGeometry(plan.w, plan.h, plan.dp)
-            val model = model(context, formats, settings, facts, key, g, target, today, zone)
+            val model = model(context, formats, settings, key, g, target, today, zone)
             val views = RemoteViews(context.packageName, R.layout.widget_calendar)
-            views.setPage(base, Page(CalendarArt.base(kit, WidgetInk(false), g, model), CalendarArt.base(kit, WidgetInk(true), g, model)))
-            val spreadKey = "$target|${plan.w}x${plan.h}|${key.encode()}|${model.photos.keys.sorted()}|${context.resources.configuration.locales}"
-            val now2 = spread(kit, g, model)
-            views.placeBox(rightBox, g.sheetFraction)
-            views.placeBox(leftBox, g.leftFraction)
+            val pageKey = "$target|${plan.w}x${plan.h}|${key.encode()}|${model.photos.keys.sorted()}|${context.resources.configuration.locales}"
+            val fresh = page(kit, g, model)
             if (direction != 0) {
-                val old = lastSpread[id]?.takeIf { it.first.startsWith("$shown|") && sameSize(it.second.right, now2.right) }?.second
-                    ?: spread(kit, g, model(context, formats, settings, facts, key, g, shown, today, zone))
-                val forward = direction > 0
-                Flips.turn(views, rightDecks, if (forward) 0 else 1, old.right, now2.right)
-                Flips.turn(views, leftDecks, if (forward) 1 else 0, old.left, now2.left)
+                val old = lastPage[id]?.takeIf { it.first.startsWith("$shown|") }?.second?.let { fitPage(it, plan.w, plan.h) }
+                    ?: page(kit, g, model(context, formats, settings, key, g, shown, today, zone))
+                Flips.turn(views, decks, if (direction > 0) 0 else 1, old, fresh)
                 WidgetHub.later(SettleMs) { WidgetHub.updateNow(context, CalendarBookWidget::class.java, intArrayOf(id)) }
             } else {
-                Flips.still(views, rightDecks, now2.right)
-                Flips.still(views, leftDecks, now2.left)
+                Flips.still(views, decks, fresh)
             }
-            lastSpread[id] = spreadKey to now2
+            lastPage[id] = pageKey to fresh
 
             val monthName = formats.monthYear(target.year, target.monthValue)
             views.setOnClickPendingIntent(R.id.cal_click_prev, selfIntent(context, CalendarBookWidget::class.java, ActionPrev, id, 1))
@@ -155,7 +139,6 @@ internal object CalendarRenderer : WidgetRenderer {
         context: Context,
         formats: LocalizedFormats,
         settings: WidgetSettings,
-        facts: LibraryFacts?,
         key: LibraryKey,
         g: CalendarGeometry,
         ym: YearMonth,
@@ -163,35 +146,20 @@ internal object CalendarRenderer : WidgetRenderer {
         zone: ZoneId,
     ): CalendarModel {
         val noAccess = key.access == MediaAccess.None
-        var feature: Bitmap? = null
         val photos: Map<Int, Bitmap?> = if (noAccess) emptyMap() else {
             val all = WidgetLibrary.month(context, ym, key)
             val covers = dayCovers(all, ym.year, ym.monthValue, zone) { d -> settings.dayCover(ym.year, ym.monthValue, d) }
-            val cell = cellSize(g, CalendarGrid(ym.year, ym.monthValue).rows)
-            val req = thumbRequest(cell.first, cell.second)
-            val thumbs = WidgetLibrary.thumbnails(context, covers.values.associate { it.id to (it.uri to req) })
-            if (g.tall) {
-                // The month's best still, newest first, by the books' cover rule.
-                val stills = all.filter { !it.isVideo }.asReversed()
-                if (stills.isNotEmpty()) {
-                    val best = app.fliphoto.data.PhotoRepository.pickBestCover(stills)
-                    val w = g.leftPage.width()
-                    feature = WidgetLibrary.thumbnail(context, best.uri, thumbRequest(w, w * 1.3f))
-                }
-            }
-            covers.mapValues { (_, p) -> thumbs[p.id] }
-        }
-        val bookId = "year:${ym.year}"
-        val spine = when {
-            noAccess -> null
-            else -> Cloth.of(settings.spine(bookId, facts?.shelfIndexOfYear(ym.year) ?: 0))
+            val rows = CalendarGrid(ym.year, ym.monthValue).rows
+            val w = kotlin.math.ceil(g.colW).toInt()
+            val h = kotlin.math.ceil(g.rowH(rows)).toInt()
+            val pics = WidgetLibrary.photos(context, covers.values.associate { it.id to PhotoRequest(it, w, h) })
+            covers.mapValues { (_, p) -> pics[p.id] }
         }
         return CalendarModel(
             year = ym.year,
             month = ym.monthValue,
             today = today,
             photos = photos,
-            spine = spine,
             monthName = formats.month(ym.monthValue),
             yearText = formats.digits(ym.year),
             numeral = formats.digits(ym.monthValue),
@@ -199,18 +167,8 @@ internal object CalendarRenderer : WidgetRenderer {
             digits = { formats.digits(it) },
             note = if (noAccess) "" else settings.monthNote(ym.year, ym.monthValue),
             guidance = if (noAccess) context.getString(R.string.widget_memories_permission) else null,
-            feature = feature,
+            backLabel = if (ym != YearMonth.from(today)) context.getString(R.string.widget_back_short) else null,
+            daysLabel = context.resources.getQuantityString(R.plurals.widget_photo_days, photos.size),
         )
-    }
-
-    /** Size of one day cell on the right page, for the thumbnails (mirrors [CalendarArt.sheet]). */
-    private fun cellSize(g: CalendarGeometry, rows: Int): Pair<Float, Float> {
-        val dp = g.dp
-        val w = g.sheet.width() - 17 * dp
-        val headH = (g.sheet.height() * 0.085f).coerceIn(10 * dp, 14 * dp)
-        val gridH = g.sheet.height() - 7 * dp - headH - 2.5f * dp - 7.5f * dp
-        val colW = (w - 6 * 1.4f * dp) / 7f
-        val rowH = (gridH - (rows - 1) * 1.4f * dp) / rows
-        return colW to rowH
     }
 }

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Material You: a whisper of the wallpaper's neutral over the backdrop only (never the books). -->
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:alpha="0.30" android:color="@android:color/system_neutral1_100" />
-</selector>

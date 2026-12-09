@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.RectF
 import android.net.Uri
 import android.util.Log
 import android.view.View
@@ -13,38 +12,40 @@ import android.widget.RemoteViews
 import app.fliphoto.MainActivity
 import app.fliphoto.R
 
-/** One picture in a widget, drawn twice: for the light and the dark home screen. */
-internal class Page(val day: Bitmap, val night: Bitmap)
-
-/**
- * An image spot in a layout: two ImageViews, one shown in light mode and one in dark mode (by the
- * `WidgetDay` / `WidgetNight` styles, resolved by the launcher when it inflates the layout), so the
- * widget follows the system theme without waiting for an update.
- */
-internal class Slot(val day: Int, val night: Int)
-
-internal fun RemoteViews.setPage(slot: Slot, page: Page) {
-    setImageViewBitmap(slot.day, page.day)
-    setImageViewBitmap(slot.night, page.night)
+/** One picture in a widget: for the light and the dark home screen (the same bitmap when it does not change). */
+internal class Page(val day: Bitmap, val night: Bitmap = day) {
+    val width: Int get() = day.width
+    val height: Int get() = day.height
 }
 
 /**
- * Four nested LinearLayouts whose weight sums place their innermost child on a rectangle given
- * in fractions of the widget (see `widget_box` in the layouts). Fractions scale with whatever
- * size the launcher really gives the widget, so a layer stays on top of the bitmap part it covers.
+ * An image spot in a layout: one ImageView, or two (light and dark, shown by the `WidgetDay` /
+ * `WidgetNight` styles, which the launcher resolves when it inflates the layout, so the widget
+ * follows the system theme without waiting for an update).
  */
-internal class Box(val x: Int, val y: Int, val w: Int, val h: Int)
+internal class Slot(vararg val ids: Int)
 
-/** Places [box]'s content on [r] (fractions 0..1 of the widget). */
-internal fun RemoteViews.placeBox(box: Box, r: RectF) {
-    val x0 = r.left.coerceIn(0f, 0.98f)
-    val y0 = r.top.coerceIn(0f, 0.98f)
-    val x1 = r.right.coerceIn(x0 + 0.01f, 1f)
-    val y1 = r.bottom.coerceIn(y0 + 0.01f, 1f)
-    setFloat(box.x, "setWeightSum", 1f / (1f - x0))
-    setFloat(box.y, "setWeightSum", 1f / (1f - y0))
-    setFloat(box.w, "setWeightSum", (1f - x0) / (x1 - x0))
-    setFloat(box.h, "setWeightSum", (1f - y0) / (y1 - y0))
+internal fun RemoteViews.setPage(slot: Slot, page: Page) {
+    setImageViewBitmap(slot.ids[0], page.day)
+    sentBitmaps += page.day
+    if (slot.ids.size > 1) {
+        setImageViewBitmap(slot.ids[1], page.night)
+        sentBitmaps += page.night
+    }
+}
+
+/**
+ * The distinct bitmaps put into the views being built (the views carry each one once), for the
+ * update log. Widgets are drawn on one thread at a time (see WidgetHub).
+ */
+private val sentBitmaps: MutableSet<Bitmap> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+
+/** [page] at [w]×[h] px: itself, or a scaled copy (an old page reused in a turn sent at a smaller size). */
+internal fun fitPage(page: Page, w: Int, h: Int): Page {
+    if (page.width == w && page.height == h) return page
+    val day = Bitmap.createScaledBitmap(page.day, w, h, true)
+    val night = if (page.night === page.day) day else Bitmap.createScaledBitmap(page.night, w, h, true)
+    return Page(day, night)
 }
 
 // ------------------------------------------------------------------------------------------ flips
@@ -74,8 +75,7 @@ internal fun turnOrder(leavingMoves: Boolean): TurnOrder =
     if (leavingMoves) TurnOrder(old = 1, new = 0) else TurnOrder(old = 0, new = 1)
 
 internal fun RemoteViews.clearPage(slot: Slot) {
-    setImageViewResource(slot.day, 0)
-    setImageViewResource(slot.night, 0)
+    for (id in slot.ids) setImageViewResource(id, 0)
 }
 
 internal object Flips {
@@ -121,9 +121,13 @@ private const val Tag = "FpWidget"
 internal fun pushWidget(manager: AppWidgetManager, id: Int, build: (scale: Float) -> RemoteViews?): Boolean {
     var scale = 1f
     repeat(2) { attempt ->
+        sentBitmaps.clear()
         val views = runCatching { build(scale) }.onFailure { Log.w(Tag, "build failed", it) }.getOrNull() ?: return false
         try {
             manager.updateAppWidget(id, views)
+            val first = sentBitmaps.firstOrNull()
+            Log.i(Tag, "widget $id sent ${sentBitmaps.size} bitmaps ${first?.width}x${first?.height}, ${sentBitmaps.sumOf { it.allocationByteCount.toLong() } / 1024} KB")
+            sentBitmaps.clear()
             return true
         } catch (e: IllegalArgumentException) {
             Log.w(Tag, "widget $id update refused (attempt ${attempt + 1}), retrying smaller", e)

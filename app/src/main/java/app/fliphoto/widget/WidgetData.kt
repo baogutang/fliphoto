@@ -22,6 +22,7 @@ import java.time.ZoneId
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.math.max
 
 /** How much of the library the app may read. */
 internal enum class MediaAccess { None, Partial, Full }
@@ -86,16 +87,17 @@ internal fun cacheStamp(key: LibraryKey, day: Long): String = "${key.encode()}|$
 
 /**
  * Light queries for the widgets: the library's date index (ids and dates only), month windows and
- * thumbnails, cached while MediaStore's generation stays the same.
+ * photos decoded at their drawn size, cached while MediaStore's generation stays the same.
  */
 internal object WidgetLibrary {
     private var indexKey: LibraryKey? = null
     private var index: PhotoRepository.DateIndex? = null
     private val months = LruCache<String, List<Photo>>(6)
-    private val thumbs = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    /** Decoded photos by id, version and box; about four wide widget photos' worth. */
+    private val photos = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
     }
-    private val loader = Executors.newFixedThreadPool(3) { r -> Thread(r, "fp-widget-thumbs").apply { priority = Thread.NORM_PRIORITY - 1 } }
+    private val loader = Executors.newFixedThreadPool(3) { r -> Thread(r, "fp-widget-photos").apply { priority = Thread.NORM_PRIORITY - 1 } }
 
     fun key(context: Context): LibraryKey {
         val access = mediaAccess(context)
@@ -132,21 +134,31 @@ internal object WidgetLibrary {
     fun uriOf(id: Long, video: Boolean): Uri =
         ContentUris.withAppendedId(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 
-    /** A MediaStore thumbnail at least [size], as a software bitmap; null if it cannot be read. */
-    fun thumbnail(context: Context, uri: Uri, size: android.util.Size): Bitmap? {
-        val k = "$uri|${size.width}x${size.height}"
-        thumbs.get(k)?.let { return it }
-        val bmp = runCatching { context.contentResolver.loadThumbnail(uri, size, null) }.getOrNull()
-        val soft = softwareBitmap(bmp) ?: return null
-        thumbs.put(k, soft)
-        return soft
+    /**
+     * [photo] to fill a [w]×[h] px box, as a software bitmap; null if it cannot be read. Stills
+     * are decoded from the original at that size (see [decodeCover]); for small boxes the
+     * system's thumbnail is taken when it is already big enough. Videos use their thumbnail.
+     */
+    fun photo(context: Context, photo: Photo, w: Int, h: Int): Bitmap? {
+        val k = "${photo.id}|${photo.modifiedMillis}|${w}x$h"
+        photos.get(k)?.let { return it }
+        val bmp = if (photo.isVideo) {
+            softwareBitmap(runCatching { context.contentResolver.loadThumbnail(photo.uri, android.util.Size(w, h), null) }.getOrNull())
+        } else {
+            val small = if (max(w, h) <= 320) {
+                softwareBitmap(runCatching { context.contentResolver.loadThumbnail(photo.uri, android.util.Size(w, h), null) }.getOrNull())
+                    ?.takeIf { thumbFills(it.width, it.height, photo, w, h) }
+            } else null
+            small ?: decodeCover(context, photo.uri, w, h)
+        } ?: return null
+        photos.put(k, bmp)
+        return bmp
     }
 
-    /** Loads many thumbnails three at a time; missing ones are left out. Waits at most [timeoutMs]. */
-    fun thumbnails(context: Context, requests: Map<Long, Pair<Uri, android.util.Size>>, timeoutMs: Long = 4000L): Map<Long, Bitmap> {
+    /** Loads many photos three at a time; missing ones are left out. Waits at most [timeoutMs]. */
+    fun photos(context: Context, requests: Map<Long, PhotoRequest>, timeoutMs: Long = 6000L): Map<Long, Bitmap> {
         if (requests.isEmpty()) return emptyMap()
-        val tasks = requests.map { (id, req) -> id to Callable { thumbnail(context, req.first, req.second) } }
-        val futures = tasks.map { (id, task) -> id to loader.submit(task) }
+        val futures = requests.map { (id, r) -> id to loader.submit(Callable { photo(context, r.photo, r.w, r.h) }) }
         val out = HashMap<Long, Bitmap>()
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         for ((id, f) in futures) {
@@ -157,13 +169,20 @@ internal object WidgetLibrary {
         return out
     }
 
+    /** A thumbnail is used only if, cropped like the drawing crops it, it still covers the box. */
+    private fun thumbFills(tw: Int, th: Int, photo: Photo, w: Int, h: Int): Boolean {
+        if (photo.width > 0 && photo.height > 0 && (tw > th) != (photo.width > photo.height) && tw != th) return false
+        val crop = coverCrop(tw, th, w.toFloat(), h.toFloat())
+        return crop.width() >= w * 0.92f && crop.height() >= h * 0.92f
+    }
+
     /** Forgets everything (permission revoked: nothing read earlier may show again). */
     @Synchronized
     fun clear() {
         index = null
         indexKey = null
         months.evictAll()
-        thumbs.evictAll()
+        photos.evictAll()
     }
 }
 
@@ -276,13 +295,27 @@ internal data class ShelfLayout(val rows: Int, val perRow: Int) {
 }
 
 /**
- * Small widgets show one book; a second shelf appears from about 230 dp tall; books on a shelf
- * keep at least 80 dp (or half the shelf's height) each, two to four of them.
+ * Small widgets show one book filling them; otherwise a shelf (two from about 230 dp tall) of as
+ * many books side by side, two to four, as fit while each stays at least 0.56 as wide as it is
+ * tall (books stand about 80 % of a shelf's height).
  */
 internal fun shelfLayout(widthDp: Float, heightDp: Float): ShelfLayout {
-    if (widthDp < 180f || heightDp < 70f) return ShelfLayout(1, 1)
+    if (widthDp < 180f || heightDp < 100f) return ShelfLayout(1, 1)
     val rows = if (heightDp >= 230f) 2 else 1
-    val rowH = heightDp / rows
-    val perRow = ((widthDp - 54f) / maxOf(80f, rowH * 0.48f)).toInt().coerceIn(2, 4)
+    val bookH = heightDp / rows * 0.80f
+    val usable = widthDp - 12f
+    val perRow = (4 downTo 2).firstOrNull { n -> (usable - (n - 1) * 3f) / n >= bookH * 0.56f } ?: 2
     return ShelfLayout(rows, perRow)
+}
+
+/** Books on each shelf of a page holding [n] books laid out as [layout] (a page shows at least one). */
+internal fun shelfRowCounts(layout: ShelfLayout, n: Int): List<Int> {
+    if (layout.single) return listOf(1)
+    val out = ArrayList<Int>()
+    var left = n.coerceAtLeast(1)
+    repeat(layout.rows) {
+        if (left > 0) out += minOf(layout.perRow, left)
+        left -= layout.perRow
+    }
+    return out
 }

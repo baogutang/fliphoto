@@ -6,13 +6,12 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import androidx.compose.ui.graphics.toArgb
-import app.fliphoto.stage.Stage
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.max
@@ -41,367 +40,375 @@ internal class CalendarModel(
     val year: Int,
     val month: Int,
     val today: LocalDate,
-    /** Days that have photos → thumbnail (null if it could not be read; the day is then left plain). */
+    /** Days that have photos → their picture (null if it could not be read; the day is then left plain). */
     val photos: Map<Int, Bitmap?>,
-    /** Cloth of the year book; null for the quiet undyed linen (no photo access). */
-    val spine: Cloth?,
     val monthName: String,
     val yearText: String,
     val numeral: String,
     val weekdays: List<String>,
     val digits: (Int) -> String,
     val note: String,
-    /** Shown over the page when the app may not read photos. */
+    /** Shown over the grid when the app may not read photos. */
     val guidance: String?,
-    /** The month's best photo, tipped in on the left page of a tall book. */
-    val feature: Bitmap? = null,
+    /** "Back to this month", shown when the page is another month. */
+    val backLabel: String?,
+    /** Words after the number of days with photos ("days with photos"), for a tall page's column. */
+    val daysLabel: String = "",
 )
 
-/**
- * Where the open calendar book sits in a widget of [w]×[h] px, [dp] px per dp. The spine is at a
- * fixed share of the width so the tap areas of the layout (weights 315 : 685) line up with it.
- */
-internal class CalendarGeometry(val w: Int, val h: Int, val dp: Float) {
-    val board = RectF(7 * dp, 6 * dp, w - 7 * dp, h - 11 * dp)
-    val spineX = 0.315f * w
-    val step = 1.8f * dp
-    val layers = 3
-    private val top = board.top + 3 * dp
-    private val bottom = board.bottom - 3 * dp - layers * step
-    val leftPage = RectF(board.left + 6 * dp + layers * step, top, spineX, bottom)
-    val sheet = RectF(spineX, top, board.right - 3 * dp - layers * step, bottom)
-    val tall = h > w * 0.72f
+/** Share of the width taken by the left column (month, name, art); the layout's tap areas use the same. */
+internal const val CalendarColumnShare = 0.25f
 
-    /** [sheet] and [leftPage] in fractions of the widget, for the flippers' boxes. */
-    val sheetFraction = RectF(sheet.left / w, sheet.top / h, sheet.right / w, sheet.bottom / h)
-    val leftFraction = RectF(leftPage.left / w, leftPage.top / h, leftPage.right / w, leftPage.bottom / h)
+/** Where the parts of the page fall in a [w]×[h] px widget, [dp] px per dp. */
+internal class CalendarGeometry(val w: Int, val h: Int, val dp: Float) {
+    private val W = w.toFloat()
+    private val H = h.toFloat()
+    val tall = H > W * 0.62f
+    val columnRight = W * CalendarColumnShare
+    val padLeft = 13f * dp
+    val gridLeft = columnRight + 1f * dp
+    val gridRight = W - 10f * dp
+    val top = 9f * dp
+    val bottom = H - 10f * dp
+    val headerH = (H * 0.085f).coerceIn(13f * dp, 19f * dp)
+    val gap = 2f * dp
+    val cellRadius = 3.5f * dp
+    /** The turned-up corner at the top right (the "next month" mark). */
+    val curl = (min(W, H) * 0.11f).coerceIn(22f * dp, 28f * dp)
+    private val gridTop = top + headerH + 2f * dp
+    val colW = (gridRight - gridLeft - 6 * gap) / 7f
+
+    fun rowH(rows: Int): Float = (bottom - gridTop - (rows - 1) * gap) / rows
+
+    fun header(col: Int): RectF {
+        val x = gridLeft + col * (colW + gap)
+        return RectF(x, top, x + colW, top + headerH)
+    }
+
+    fun cell(rows: Int, row: Int, col: Int): RectF {
+        val rh = rowH(rows)
+        val x = gridLeft + col * (colW + gap)
+        val y = gridTop + row * (rh + gap)
+        return RectF(x, y, x + colW, y + rh)
+    }
+
+    /** The whole grid (for the guidance over it). */
+    val grid: RectF get() = RectF(gridLeft, gridTop, gridRight, bottom)
 }
 
 internal object CalendarArt {
-    private fun monthColor(month: Int) = Stage.monthColor(month).toArgb()
+    private val Bounds = Rect()
 
-    /** Everything but the two top pages: shadow, cloth board, page edges, the pages underneath. */
-    fun base(kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel): Bitmap {
+    /** The whole page: paper, month column, the days with their photos, the turned-up corner. */
+    fun page(kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel): Bitmap {
         val bmp = widgetBitmap(g.w, g.h)
         val c = Canvas(bmp)
         val dp = g.dp
-        val grain = dp / 2.6f
-        val r = 4.5f * dp
-        c.drawSoftShadow(g.board, r, 9 * dp, ink.shadow, dy = 4 * dp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        // Board: book cloth in the year book's spine colour, its edge a shade deeper.
-        val cloth = m.spine ?: Cloth.quiet(ink.dark)
-        p.shader = kit.clothShader(cloth.deep, grain)
-        c.drawRoundRect(RectF(g.board.left, g.board.top + 1.5f * dp, g.board.right, g.board.bottom + 1.5f * dp), r, r, p)
-        p.shader = kit.clothShader(cloth.color, grain)
-        c.drawRoundRect(g.board, r, r, p)
-        p.shader = null
-        // Spine hinge: a soft groove down the cloth beside the left pages.
-        val hingeX = g.board.left + 3.2f * dp
-        p.shader = LinearGradient(hingeX - 2 * dp, 0f, hingeX + 2 * dp, 0f,
-            intArrayOf(0x00000000, 0x30000000, 0x14FFFFFF, 0x00000000), floatArrayOf(0f, 0.45f, 0.6f, 1f), Shader.TileMode.CLAMP)
-        c.drawRect(hingeX - 2 * dp, g.board.top, hingeX + 2 * dp, g.board.bottom, p)
-        p.shader = null
-
-        // Page edges under both top pages, stepping out toward the outer edges and the bottom.
-        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = kit.paperShader(ink.pageEdge, grain) }
-        val edgeLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = max(1f, 0.5f * dp)
-            color = ink.pageEdgeLine
-        }
-        for (k in g.layers downTo 1) {
-            val o = k * g.step
-            val lr = RectF(g.leftPage.left - o, g.leftPage.top, g.leftPage.right, g.leftPage.bottom + o)
-            val rr = RectF(g.sheet.left, g.sheet.top, g.sheet.right + o, g.sheet.bottom + o)
-            c.drawRoundRect(lr, 1.2f * dp, 1.2f * dp, edge)
-            c.drawRoundRect(lr, 1.2f * dp, 1.2f * dp, edgeLine)
-            c.drawRoundRect(rr, 1.2f * dp, 1.2f * dp, edge)
-            c.drawRoundRect(rr, 1.2f * dp, 1.2f * dp, edgeLine)
-        }
-        // The page under the right page (seen while it turns).
-        val paper = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = kit.paperShader(ink.page, grain) }
-        c.drawRect(g.sheet, paper)
-        c.drawRect(g.sheet, Paint().apply {
-            shader = LinearGradient(g.sheet.left, 0f, g.sheet.left + 14 * dp, 0f, 0x1C000000, 0x00000000, Shader.TileMode.CLAMP)
-        })
-
-        // The page under the left page (seen while it turns).
-        c.drawRect(g.leftPage, paper)
-        return bmp
+        c.drawRect(0f, 0f, g.w.toFloat(), g.h.toFloat(), Paint().apply { shader = kit.paperShader(ink.paper, dp / 2.4f) })
+        val theme = ink.month(m.month)
+        drawColumn(c, kit, ink, g, m, theme)
+        drawGrid(c, kit, ink, g, m, theme)
+        m.guidance?.let { drawGuidance(c, kit, ink, g.grid, it, dp) }
+        drawCurl(c, ink, g.w.toFloat(), g.curl, dp)
+        return roundCorners(bmp, bakedCorner(dp))
     }
 
-    /** The left page: the month's big number, its name and year, the note, the back ear. */
-    fun leftSheet(kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel): Bitmap {
-        val lp = g.leftPage
-        val bmp = widgetBitmap(lp.width().toInt(), lp.height().toInt())
-        val c = Canvas(bmp)
+    // ------------------------------------------------------------------------------ left column
+
+    private fun drawColumn(c: Canvas, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel, theme: Int) {
         val dp = g.dp
-        c.translate(-lp.left, -lp.top)
-        c.drawRect(lp, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = kit.paperShader(ink.page, dp / 2.6f) })
-        c.drawRect(lp, Paint().apply {
-            shader = LinearGradient(lp.right - 16 * dp, 0f, lp.right, 0f,
-                intArrayOf(0x00000000, 0x0F000000, 0x22000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-        })
-        drawLeftPage(c, kit, ink, g, m)
-        return bmp
-    }
+        val x = g.padLeft
+        val innerW = g.columnRight - x - 6f * dp
+        val h = g.h.toFloat()
 
-    /** Size of the folded page corners (the "ears" that turn the months). */
-    fun earSize(g: CalendarGeometry): Float = (min(g.sheet.width(), g.sheet.height()) * 0.12f).coerceIn(12f * g.dp, 18f * g.dp)
-
-    private fun drawLeftPage(c: Canvas, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel) {
-        val dp = g.dp
-        val lp = g.leftPage
-        val theme = monthColor(m.month)
-        val pad = 8.5f * dp
-        val innerW = lp.width() - pad - 7 * dp
-        // The ear at the bottom-left corner turns back a month.
-        val ear = earSize(g)
-        drawEar(c, lp.left, lp.bottom, ear, left = true, ink = ink, theme = theme, dp = dp)
-        val earTop = lp.bottom - ear * 1.15f
-
-        // Big month number, measured by its real outline (Playfair's figures dip below the line).
-        val room = earTop - lp.top - 6 * dp
+        // The month's number, as big as the column allows.
         val num = kit.numeralPaint(100f, theme)
-        val bounds = android.graphics.Rect()
-        num.getTextBounds(m.numeral, 0, m.numeral.length, bounds)
-        val wRatio = (num.measureText(m.numeral) / 100f).coerceAtLeast(0.01f)
-        val hRatio = (bounds.height() / 100f).coerceAtLeast(0.01f)
-        num.textSize = min(innerW / wRatio, room * (if (g.tall) 0.42f else 0.56f) / hRatio)
-        num.getTextBounds(m.numeral, 0, m.numeral.length, bounds)
-        val numTop = lp.top + 6.5f * dp
-        c.drawText(m.numeral, lp.left + pad - bounds.left, numTop - bounds.top, num)
+        num.textSize = numeralSize(num, m.numeral, h * (if (g.tall) 0.24f else 0.31f), innerW)
+        num.getTextBounds(m.numeral, 0, m.numeral.length, Bounds)
+        var y = g.top + 1f * dp
+        c.drawText(m.numeral, x - Bounds.left, y - Bounds.top, num)
+        y += Bounds.height() + 7f * dp
 
-        // Month name and year.
-        var y = numTop + bounds.height() + 6f * dp
-        val name = kit.sansPaint(13f * dp, 800, theme)
-        name.fitText(m.monthName, innerW, 8.5f * dp)
-        val nfm = name.fontMetrics
-        y += -nfm.ascent
-        c.drawText(name.ellipsize(m.monthName, innerW), lp.left + pad, y, name)
-        val yearPaint = kit.numeralPaint(10.5f * dp, withAlpha(theme, 0.62f))
-        val nameW = name.measureText(m.monthName)
-        val yearW = yearPaint.measureText(m.yearText)
-        if (nameW + 4 * dp + yearW <= innerW) {
-            c.drawText(m.yearText, lp.left + pad + nameW + 4 * dp, y, yearPaint)
-            y += nfm.descent
+        // Month name and year on one line, or two if it would get too small.
+        val nameSize = min(h * 0.062f, 13.5f * dp)
+        val name = kit.sansPaint(nameSize, 800, ink.ink)
+        val year = kit.numeralPaint(nameSize * 1.04f, ink.ink)
+        val gapW = nameSize * 0.35f
+        val oneLine = name.measureText(m.monthName) + gapW + year.measureText(m.yearText)
+        val textW: Float
+        val s = min(1f, innerW / oneLine)
+        if (nameSize * s >= 9f * dp) {
+            name.textSize *= s
+            year.textSize *= s
+            val fm = name.fontMetrics
+            y += -fm.ascent
+            c.drawText(m.monthName, x, y, name)
+            c.drawText(m.yearText, x + name.measureText(m.monthName) + gapW * s, y, year)
+            textW = name.measureText(m.monthName) + gapW * s + year.measureText(m.yearText)
+            y += fm.descent
         } else {
-            y += nfm.descent + yearPaint.textSize
-            c.drawText(m.yearText, lp.left + pad, y, yearPaint)
+            name.fitText(m.monthName, innerW, 8f * dp)
+            val fm = name.fontMetrics
+            y += -fm.ascent
+            c.drawText(name.ellipsize(m.monthName, innerW), x, y, name)
+            y += fm.descent + year.textSize * 0.95f
+            c.drawText(m.yearText, x, y, year)
+            textW = max(min(innerW, name.measureText(m.monthName)), year.measureText(m.yearText))
+            y += year.fontMetrics.descent * 0.5f
+        }
+        // A fine rule under the name.
+        y += 4f * dp
+        c.drawRect(x, y, x + textW, y + max(1f, 0.9f * dp), Paint().apply { color = withAlpha(ink.ink, 0.55f) })
+        y += 6f * dp
+
+        // "Back to this month" when the page shows another month.
+        m.backLabel?.let { label ->
+            val p = kit.sansPaint(min(9.5f * dp, nameSize * 0.8f), 700, theme)
+            p.fitText(label, innerW - 16f * dp, 7f * dp)
+            val text = p.ellipsize(label, innerW - 16f * dp)
+            val fm = p.fontMetrics
+            val chipH = (fm.descent - fm.ascent) + 6f * dp
+            val chip = RectF(x, y, x + p.measureText(text) + 18f * dp, y + chipH)
+            c.drawRoundRect(chip, chipH / 2f, chipH / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(theme, if (ink.dark) 0.22f else 0.12f) })
+            c.drawText(text, chip.left + 7f * dp, chip.centerY() - (fm.ascent + fm.descent) / 2f, p)
+            drawChevron(c, chip.right - 7.5f * dp, chip.centerY(), 2.4f * dp, right = true, color = theme, stroke = 1.4f * dp)
+            y = chip.bottom + 6f * dp
         }
 
-        // Month note, if there is one and room for it.
-        var noteTop = y + 6 * dp
-        val noteBottom = earTop - 4 * dp
-        if (m.note.isNotBlank() && noteBottom - noteTop > 12 * dp && m.guidance == null) {
-            val tp = TextPaint(kit.sansPaint(9.5f * dp, 500, ink.inkSoft))
-            val lines = ((noteBottom - noteTop) / (tp.textSize * 1.3f)).toInt().coerceIn(1, if (m.feature != null && g.tall) 3 else 12)
+        // The art: a plant growing from the bottom-left corner, as large as the room left allows.
+        val art = kit.monthArt(m.month)
+        val artSize = min(g.columnRight * 1.02f, h - y + 6f * dp)
+        val artTop = h - artSize
+        val artRight = min(artSize * 0.98f, g.gridLeft - 4f * dp)
+
+        // A tall page has room between the name and the plant: how many days of the month have photos.
+        if (g.tall && m.note.isBlank() && m.guidance == null && m.daysLabel.isNotEmpty() && m.photos.isNotEmpty()) {
+            drawDays(c, kit, ink, g, m, theme, x, innerW, y, artTop + artSize * 0.2f)
+        }
+
+        // The month's note, between the name and the art (tall pages have room for it).
+        val noteBottom = if (art != null) artTop + artSize * 0.18f else h - 14f * dp
+        if (m.note.isNotBlank() && m.guidance == null && noteBottom - y > 14f * dp) {
+            val tp = TextPaint(kit.sansPaint(min(10f * dp, nameSize * 0.82f), 500, ink.inkSoft))
+            val lines = ((noteBottom - y) / (tp.textSize * 1.35f)).toInt().coerceIn(1, 10)
             val layout = StaticLayout.Builder.obtain(m.note, 0, m.note.length, tp, innerW.toInt().coerceAtLeast(1))
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1.12f)
+                .setLineSpacing(0f, 1.15f)
                 .setEllipsize(android.text.TextUtils.TruncateAt.END)
                 .setMaxLines(lines)
                 .build()
             c.save()
-            c.translate(lp.left + pad, noteTop)
+            c.translate(x, y)
             layout.draw(c)
             c.restore()
-            noteTop += layout.height + 4 * dp
+        }
+        if (art != null && artSize > 24f * dp) {
+            val paint = android.graphics.Paint(PhotoPaint).apply { if (ink.dark) alpha = 235 }
+            c.drawBitmap(art, null, RectF(artRight - artSize, artTop, artRight, h), paint)
         }
 
-        // A tall book has room for the month's best photo, tipped in at a slight angle.
-        val feature = m.feature
-        val room2 = noteBottom - noteTop - 6 * dp
-        if (g.tall && feature != null && m.guidance == null && room2 > 48 * dp) {
-            // As tall as the page allows (up to a portrait print), never narrower than a landscape one.
-            var pw = innerW * 0.96f
-            val ph = min(room2 * 0.86f, pw * 1.3f)
-            if (ph < pw * 0.8f) pw = ph / 0.8f
-            val r = RectF(lp.left + pad + (innerW - pw) / 2f, noteTop + (room2 - ph) * 0.3f + 3 * dp, 0f, 0f)
-            r.right = r.left + pw
-            r.bottom = r.top + ph
-            c.save()
-            c.rotate(-2.5f, r.centerX(), r.centerY())
-            c.drawSoftShadow(r, 1.5f * dp, 4f * dp, ink.shadow * 0.7f, dy = 1.5f * dp)
-            c.drawRect(r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = blend(ink.page, 0xFFFFFFFF.toInt(), 0.6f) })
-            val b = pw * 0.05f
-            c.drawPhoto(feature, RectF(r.left + b, r.top + b, r.right - b, r.bottom - b))
-            c.restore()
-        }
+        // The "previous month" mark: a small chevron on a paper disc at the column's foot.
+        val r = 9.5f * dp
+        val cx = g.columnRight - r - 3f * dp
+        val cy = h - r - 5f * dp
+        c.drawCircle(cx, cy + 0.6f * dp, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = withAlpha(0xFF000000.toInt(), if (ink.dark) 0.35f else 0.10f)
+            maskFilter = android.graphics.BlurMaskFilter(1.6f * dp, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        })
+        c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(ink.paper, 0.94f) })
+        c.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(1f, 0.8f * dp)
+            color = ink.cellLine
+        })
+        drawChevron(c, cx - 0.6f * dp, cy, 3.2f * dp, right = false, color = ink.inkSoft, stroke = 1.7f * dp)
     }
 
-    /**
-     * A page corner folded over toward the reader at ([x], [y]), the page's bottom-left ([left])
-     * or bottom-right corner, with a small arrow on the flap: back on the left, forward on the right.
-     */
-    fun drawEar(c: Canvas, x: Float, y: Float, s: Float, left: Boolean, ink: WidgetInk, theme: Int, dp: Float) {
-        val d = if (left) 1f else -1f
-        // Where the corner was: the page below shows, in shade.
-        val hole = Path().apply {
-            moveTo(x, y - s)
-            lineTo(x, y)
-            lineTo(x + d * s, y)
-            close()
+    /** The number of days with photos, large, with its words under it, in the middle of [top]..[bottom]. */
+    private fun drawDays(c: Canvas, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel, theme: Int, x: Float, innerW: Float, top: Float, bottom: Float) {
+        val dp = g.dp
+        val count = m.digits(m.photos.size)
+        val num = kit.numeralPaint(100f, theme)
+        num.textSize = numeralSize(num, count, min(g.h * 0.095f, 44f * dp), innerW)
+        num.getTextBounds(count, 0, count.length, Bounds)
+        val label = TextPaint(kit.sansPaint(min(10.5f * dp, g.h * 0.03f), 600, ink.inkSoft))
+        val layout = StaticLayout.Builder.obtain(m.daysLabel, 0, m.daysLabel.length, label, innerW.toInt().coerceAtLeast(1))
+            .setMaxLines(2).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+        val blockH = Bounds.height() + 6f * dp + layout.height
+        if (bottom - top < blockH + 12f * dp) return
+        val y = top + (bottom - top - blockH) * 0.42f
+        c.drawText(count, x - Bounds.left, y - Bounds.top, num)
+        c.save()
+        c.translate(x, y + Bounds.height() + 6f * dp)
+        layout.draw(c)
+        c.restore()
+    }
+
+    private fun drawChevron(c: Canvas, cx: Float, cy: Float, a: Float, right: Boolean, color: Int, stroke: Float) {
+        val d = if (right) 1f else -1f
+        val path = Path().apply {
+            moveTo(cx - d * a * 0.5f, cy - a)
+            lineTo(cx + d * a * 0.5f, cy)
+            lineTo(cx - d * a * 0.5f, cy + a)
         }
-        c.drawPath(hole, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = blend(ink.pageEdge, 0xFF000000.toInt(), 0.10f) })
-        // The flap lies over the page; its tip points into the page.
-        val flap = Path().apply {
-            moveTo(x, y - s)
-            lineTo(x + d * s, y)
-            lineTo(x + d * s * 0.97f, y - s * 0.97f)
-            close()
-        }
-        c.drawSoftShadow(flap, s * 0.14f, 0.30f, dx = d * s * 0.05f, dy = -s * 0.02f)
-        c.drawPath(flap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(x, y, x + d * s * 0.7f, y - s * 0.7f,
-                blend(ink.page, 0xFF000000.toInt(), 0.09f), ink.page, Shader.TileMode.CLAMP)
-        })
-        // The arrow on the flap.
-        val cx = x + d * s * 0.64f
-        val cy = y - s * 0.64f
-        val a = s * 0.16f
-        val arrow = Path().apply {
-            moveTo(cx + d * a * 0.55f, cy - a)
-            lineTo(cx - d * a * 0.55f, cy)
-            lineTo(cx + d * a * 0.55f, cy + a)
-        }
-        c.drawPath(arrow, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = max(1.2f, 1.6f * dp)
+            strokeWidth = stroke
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            color = theme
+            this.color = color
         })
     }
 
-    /** The right page: weekday chips, the month grid with a photo per day, the folded corner. */
-    fun sheet(kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel): Bitmap {
-        val sw = g.sheet.width()
-        val sh = g.sheet.height()
-        val bmp = widgetBitmap(sw.toInt(), sh.toInt())
-        val c = Canvas(bmp)
+    // ------------------------------------------------------------------------------ grid
+
+    private fun drawGrid(c: Canvas, kit: WidgetKit, ink: WidgetInk, g: CalendarGeometry, m: CalendarModel, theme: Int) {
         val dp = g.dp
-        val grain = dp / 2.6f
-        val theme = monthColor(m.month)
-        val W = bmp.width.toFloat()
-        val H = bmp.height.toFloat()
-        val outline = Path().apply {
-            moveTo(0f, 0f)
-            lineTo(W - 1.5f * dp, 0f)
-            quadTo(W, 0f, W, 1.5f * dp)
-            lineTo(W, H)
-            lineTo(0f, H)
-            close()
-        }
-        c.drawPath(outline, Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = kit.paperShader(ink.page, grain) })
-        // Gutter: the page dips into the spine.
-        c.drawRect(0f, 0f, 16 * dp, H, Paint().apply {
-            shader = LinearGradient(0f, 0f, 16 * dp, 0f,
-                intArrayOf(0x26000000, 0x0C000000, 0x00000000), floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
-        })
-
-        val padL = 10 * dp
-        val padR = 7 * dp
-        val padT = 7 * dp
-        val padB = 7.5f * dp
-        val contentW = W - padL - padR
         val grid = CalendarGrid(m.year, m.month)
-        val gap = 1.4f * dp
-        val headH = (H * 0.085f).coerceIn(10 * dp, 14 * dp)
-        val colW = (contentW - 6 * gap) / 7f
+        val rowH = g.rowH(grid.rows)
 
-        // Weekday chips.
-        val chip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(theme, 0.13f) }
-        val wk = kit.sansPaint(min(headH * 0.62f, 8.5f * dp), 700, theme)
+        // Weekday heads.
+        val head = kit.sansPaint(min(g.headerH * 0.58f, g.colW * 0.34f), 700, ink.ink)
+        // The last head stands between its column's left edge and the turned-up corner; all heads
+        // get smaller if it does not fit there.
+        val lastRoom = (g.w - g.curl * 0.85f) - g.header(6).left - 2f * dp
+        val lastLabel = m.weekdays.getOrElse(6) { "" }
+        val lastW = head.measureText(lastLabel)
+        if (lastW > lastRoom && lastRoom > 0f) head.textSize *= lastRoom / lastW
         for (col in 0 until 7) {
-            val x = padL + col * (colW + gap)
-            c.drawRoundRect(RectF(x, padT, x + colW, padT + headH), 3 * dp, 3 * dp, chip)
+            val r = g.header(col)
             val label = m.weekdays.getOrElse(col) { "" }
-            val lw = wk.measureText(label)
-            val fm = wk.fontMetrics
-            c.drawText(label, x + (colW - lw) / 2f, padT + headH / 2f - (fm.ascent + fm.descent) / 2f, wk)
+            val fm = head.fontMetrics
+            val tw = head.measureText(label)
+            val left = if (col == 6) min(r.centerX() - tw / 2f, r.left + 1f * dp + (lastRoom - tw) / 2f).coerceAtLeast(r.left) else r.centerX() - tw / 2f
+            c.drawText(label, left, r.centerY() - (fm.ascent + fm.descent) / 2f, head)
         }
 
-        // Grid.
-        val gridTop = padT + headH + 2.5f * dp
-        val gridH = H - gridTop - padB
-        val rowH = (gridH - (grid.rows - 1) * gap) / grid.rows
-        val cellR = 2.2f * dp
-        val numSize = min(rowH * 0.40f, min(colW * 0.42f, 9.5f * dp))
-        val num = kit.sansPaint(numSize, 650, ink.ink)
-        val numOnPhoto = kit.sansPaint(numSize, 750, 0xFFFFFFFF.toInt())
-        val empty = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = withAlpha(theme, 0.05f) }
+        val numSize = min(min(rowH * 0.40f, g.colW * 0.34f), 17f * dp)
+        val num = kit.numeralPaint(numSize, ink.ink)
+        val onPhoto = kit.numeralPaint(numSize, 0xFFFFFFFF.toInt()).onPhoto(dp, 1.2f)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = ink.cell }
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(1f, 0.7f * dp)
+            color = ink.cellLine
+        }
         val isThisMonth = m.today.year == m.year && m.today.monthValue == m.month
-        val photoAlpha = if (m.guidance != null) 0.0f else 1f
-        for (day in 1..grid.days) {
-            val col = grid.column(day)
-            val row = grid.row(day)
-            val x = padL + col * (colW + gap)
-            val y = gridTop + row * (rowH + gap)
-            val cell = RectF(x, y, x + colW, y + rowH)
-            val photo = if (photoAlpha > 0f) m.photos[day] else null
+        val r = g.cellRadius
+        val inset = line.strokeWidth / 2f
+        for (row in 0 until grid.rows) for (col in 0 until 7) {
+            val cell = g.cell(grid.rows, row, col)
+            val day = grid.dayAt(row, col)
+            val outline = RectF(cell.left + inset, cell.top + inset, cell.right - inset, cell.bottom - inset)
+            if (day == 0) {
+                c.drawRoundRect(outline, r, r, line)
+                continue
+            }
+            val photo = if (m.guidance == null) m.photos[day] else null
             if (photo != null) {
-                c.drawPhoto(photo, cell, cellR)
-                // A soft dark glow behind the number.
-                val gx = cell.right - numSize * 0.9f
-                val gy = cell.top + numSize * 0.85f
-                c.drawCircle(gx, gy, numSize * 1.6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(gx, gy, numSize * 1.6f, 0x66000000, 0x00000000, Shader.TileMode.CLAMP)
+                c.drawPhoto(photo, cell, r)
+                // A soft shade under the number.
+                val sx = cell.left
+                val sy = cell.top
+                val rad = numSize * 2.1f
+                c.save()
+                c.clipRect(cell)
+                c.drawCircle(sx, sy, rad, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(sx, sy, rad, intArrayOf(0x70000000, 0x30000000, 0x00000000), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
                 })
+                c.restore()
             } else {
-                c.drawRoundRect(cell, cellR, cellR, empty)
+                c.drawRoundRect(cell, r, r, fill)
+                c.drawRoundRect(outline, r, r, line)
             }
             val label = m.digits(day)
             val paint = when {
-                photo != null -> numOnPhoto
-                col >= 5 -> num.apply { color = ink.weekend }
+                photo != null -> onPhoto
+                col >= 5 -> num.apply { color = theme }
                 else -> num.apply { color = ink.ink }
             }
-            val lw = paint.measureText(label)
-            val fm = paint.fontMetrics
-            val tx = cell.right - 2.6f * dp - lw
-            val baseline = cell.top + 2.2f * dp - fm.ascent * 0.86f
-            if (photo != null) paint.setShadowLayer(1.2f * dp, 0f, 0.3f * dp, 0x55000000) else paint.clearShadowLayer()
-            c.drawText(label, tx, baseline, paint)
+            paint.getTextBounds(label, 0, label.length, Bounds)
+            val pad = min(cell.width(), cell.height()) * 0.11f + 1f * dp
+            c.drawText(label, cell.left + pad - Bounds.left, cell.top + pad - Bounds.top, paint)
             if (isThisMonth && day == m.today.dayOfMonth) {
                 val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
-                    strokeWidth = max(1.3f, 1.6f * dp)
+                    strokeWidth = 2.2f * dp
                     color = theme
                 }
-                val inset = ring.strokeWidth / 2f
-                c.drawRoundRect(RectF(cell.left + inset, cell.top + inset, cell.right - inset, cell.bottom - inset), cellR, cellR, ring)
+                val i = ring.strokeWidth / 2f
+                c.drawRoundRect(RectF(cell.left + i, cell.top + i, cell.right - i, cell.bottom - i), r, r, ring)
                 if (photo != null) {
-                    ring.color = 0xCCFFFFFF.toInt()
-                    ring.strokeWidth = max(1f, 0.8f * dp)
-                    val i2 = inset * 2.2f
-                    c.drawRoundRect(RectF(cell.left + i2, cell.top + i2, cell.right - i2, cell.bottom - i2), cellR * 0.7f, cellR * 0.7f, ring)
+                    ring.strokeWidth = max(1f, 0.9f * dp)
+                    ring.color = 0xE6FFFFFF.toInt()
+                    val j = 2.2f * dp + ring.strokeWidth / 2f
+                    c.drawRoundRect(RectF(cell.left + j, cell.top + j, cell.right - j, cell.bottom - j), r * 0.6f, r * 0.6f, ring)
                 }
             }
         }
-
-        m.guidance?.let { drawGuidance(c, kit, ink, RectF(padL, gridTop, W - padR, H - padB), it, dp) }
-
-        // The ear at the bottom-right corner turns forward a month.
-        drawEar(c, W, H, earSize(g), left = false, ink = ink, theme = theme, dp = dp)
-        return bmp
     }
 
-    /** A quiet label in the middle of the page (no photo access). */
+    // ------------------------------------------------------------------------------ curl
+
+    /**
+     * The page's top-right corner turned up toward the reader: the sheet underneath in the corner,
+     * the curled flap (the back of the page, lit along the fold) and its shadow on the page.
+     */
+    fun drawCurl(c: Canvas, ink: WidgetInk, w: Float, s: Float, dp: Float) {
+        val ax = w - s
+        // The sheet under the corner, darker toward the fold where the curl shades it.
+        val corner = Path().apply {
+            moveTo(ax, 0f)
+            lineTo(w, 0f)
+            lineTo(w, s)
+            close()
+        }
+        c.drawPath(corner, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(w - s * 0.5f, s * 0.5f, w - s * 0.1f, s * 0.1f,
+                blend(ink.under, 0xFF000000.toInt(), if (ink.dark) 0.25f else 0.18f), ink.under, Shader.TileMode.CLAMP)
+        })
+        // The flap: the corner folded over the page, its tip rounded off like a curl.
+        val tip = s * 0.84f
+        val flap = Path().apply {
+            moveTo(ax, 0f)
+            quadTo(w - s * 1.04f, s * 0.46f, w - tip, tip)
+            quadTo(w - s * 0.46f, s * 1.04f, w, s)
+            close()
+        }
+        c.drawSoftShadow(flap, s * 0.10f, if (ink.dark) 0.55f else 0.30f, dx = -s * 0.05f, dy = s * 0.07f)
+        c.drawPath(flap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(w - s * 0.5f, s * 0.5f, w - tip, tip,
+                intArrayOf(blend(ink.paperBack, 0xFFFFFFFF.toInt(), 0.5f), ink.paperBack, blend(ink.paperBack, 0xFF000000.toInt(), if (ink.dark) 0.22f else 0.10f)),
+                floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP)
+        })
+        // A lit edge along the fold.
+        c.drawLine(ax + s * 0.04f, s * 0.04f, w - s * 0.04f, s - s * 0.04f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = max(1f, 0.9f * dp)
+            color = if (ink.dark) 0x30FFFFFF else 0xB0FFFFFF.toInt()
+        })
+        c.drawPath(flap, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(1f, 0.6f * dp)
+            color = if (ink.dark) 0x30000000 else 0x1A000000
+        })
+    }
+
+    // ------------------------------------------------------------------------------ guidance
+
+    /** A quiet label in the middle of [area] (no photo access). */
     fun drawGuidance(c: Canvas, kit: WidgetKit, ink: WidgetInk, area: RectF, text: String, dp: Float) {
-        val p = kit.sansPaint(10.5f * dp, 700, ink.ink)
+        val p = kit.sansPaint(11f * dp, 700, ink.ink)
         p.fitText(text, area.width() - 28 * dp, 8 * dp)
         val label = p.ellipsize(text, area.width() - 28 * dp)
         val tw = p.measureText(label)
         val fm = p.fontMetrics
-        val ph = (fm.descent - fm.ascent) + 12 * dp
-        val pw = tw + 24 * dp
+        val ph = (fm.descent - fm.ascent) + 14 * dp
+        val pw = tw + 28 * dp
         val cx = area.centerX()
         val cy = area.centerY()
         val pill = RectF(cx - pw / 2, cy - ph / 2, cx + pw / 2, cy + ph / 2)
-        c.drawSoftShadow(pill, ph / 2, 4 * dp, 0.16f, dy = 1.5f * dp)
-        c.drawRoundRect(pill, ph / 2, ph / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = blend(ink.page, 0xFFFFFFFF.toInt(), 0.6f) })
+        c.drawSoftShadow(pill, ph / 2, 5 * dp, if (ink.dark) 0.5f else 0.16f, dy = 1.5f * dp)
+        c.drawRoundRect(pill, ph / 2, ph / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = blend(ink.paper, if (ink.dark) 0xFF000000.toInt() else 0xFFFFFFFF.toInt(), 0.5f) })
         c.drawText(label, cx - tw / 2, cy - (fm.ascent + fm.descent) / 2, p)
     }
 }

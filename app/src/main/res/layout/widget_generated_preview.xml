@@ -4,13 +4,13 @@
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_frame"
+    android:background="@drawable/widget_frame_photo"
     android:clipToOutline="true"
     android:forceDarkAllowed="false">
     <ImageView android:id="@+id/gp_day" style="@style/WidgetDay"
         android:layout_width="match_parent" android:layout_height="match_parent"
-        android:importantForAccessibility="no" android:scaleType="fitCenter" />
+        android:importantForAccessibility="no" android:scaleType="centerCrop" />
     <ImageView android:id="@+id/gp_night" style="@style/WidgetNight"
         android:layout_width="match_parent" android:layout_height="match_parent"
-        android:importantForAccessibility="no" android:scaleType="fitCenter" />
+        android:importantForAccessibility="no" android:scaleType="centerCrop" />
 </FrameLayout>

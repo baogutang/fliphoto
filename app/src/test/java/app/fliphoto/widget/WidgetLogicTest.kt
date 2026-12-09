@@ -16,30 +16,82 @@ class WidgetLogicTest {
     private fun at(year: Int, month: Int, day: Int): Long =
         LocalDate.of(year, month, day).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
 
-    // ------------------------------------------------------------------ pixel budget
+    // ------------------------------------------------------------------ bitmap memory
 
     @Test
-    fun pixelBudgetKeepsSmallBitmapsAndShrinksLargeOnesInProportion() {
-        assertEquals(600 to 300, fitPixelBudget(600, 300, 480_000))
-        val (w, h) = fitPixelBudget(1200, 600, 480_000)
-        assertTrue(w.toLong() * h <= 480_000)
-        assertTrue(w.toLong() * h > 470_000)
-        assertEquals(2.0, w.toDouble() / h, 0.01)
-        assertEquals(1 to 1, fitPixelBudget(0, -5, 480_000))
+    fun widgetBitmapsKeepTheirRealSizeWhileTheyFitUnderTheSystemLimit() {
+        // The user's phone, 1440 × 3168: a 4×2 widget is 1230 × 575 px.
+        val phone = 1440L * 3168L
+        assertEquals(1230 to 575, fitWidgetBitmaps(1230, 575, 1f, phone))
+        assertEquals(1230 to 575, fitWidgetBitmaps(1230, 575, 2f, phone))
+        // Calendar at 4×2 while turning (old + new page, each light + dark): still full size.
+        assertEquals(1230 to 575, fitWidgetBitmaps(1230, 575, 4f, phone))
+        // 4×4 while turning is too much: scaled down, aspect kept, under the share of the limit.
+        val (w, h) = fitWidgetBitmaps(1230, 1230, 4f, phone)
+        assertTrue(w < 1230)
+        assertEquals(w, h)
+        assertTrue(w.toLong() * h * 4L * 4L <= widgetBitmapLimit(phone) * WidgetLimitShare)
+        assertTrue(w > 900)
     }
 
     @Test
-    fun budgetPerBitmapStaysUnderTheSystemLimitForAllBitmapsOfAnUpdate() {
-        val phone = 1080L * 2400L
-        assertEquals(480_000, budgetPerBitmap(phone, 2))
-        val six = budgetPerBitmap(phone, 6)
-        assertTrue(six <= 480_000)
-        // All bitmaps together stay under 6 bytes a screen pixel (1.5 screens of ARGB).
+    fun widgetBitmapsTogetherStayUnderTheShareOfTheLimitOnASmallScreen() {
         val small = 720L * 1280L
-        val each = budgetPerBitmap(small, 6)
-        assertTrue(each * 6L * 4L <= small * 6L)
-        assertEquals(40_000, budgetPerBitmap(100L * 100L, 6))
-        assertEquals(480_000, budgetPerBitmap(0L, 6))
+        for (n in listOf(1f, 2f, 4f)) {
+            val (w, h) = fitWidgetBitmaps(1000, 500, n, small)
+            assertTrue(w.toLong() * h * 4L * n <= widgetBitmapLimit(small) * WidgetLimitShare + 1)
+            assertEquals(2.0, w.toDouble() / h, 0.02)
+        }
+        assertEquals(1 to 1, fitWidgetBitmaps(0, -5, 2f, small))
+        assertEquals(300 to 200, fitWidgetBitmaps(300, 200, 2f, 0L))
+    }
+
+    // ------------------------------------------------------------------ photos
+
+    @Test
+    fun coverCropFillsTheBoxAndKeepsTheMiddleOfLandscapePhotos() {
+        // A 3:2 landscape photo into a 2:1 box: full width, a centred band.
+        val c = coverCropOf(1536, 1024, 1230f, 575f)
+        assertEquals(0f, c.left, 0.01f)
+        assertEquals(1536f, c.width, 0.01f)
+        assertEquals(1536f * 575f / 1230f, c.height, 0.5f)
+        assertEquals((1024f - c.height) / 2f, c.top, 0.5f)
+        // Into a square: full height, a centred column.
+        val sq = coverCropOf(1536, 1024, 575f, 575f)
+        assertEquals(1024f, sq.height, 0.01f)
+        assertEquals(1024f, sq.width, 0.01f)
+        assertEquals(256f, sq.left, 0.01f)
+        assertEquals(0f, sq.top, 0.01f)
+    }
+
+    @Test
+    fun portraitPhotosInAWideBoxAreCroppedTowardTheTop() {
+        // 2:3 portrait into 2:1: the band sits at 30 % of the spare height, not in the middle,
+        // where faces and horizons usually are.
+        val c = coverCropOf(1024, 1536, 1230f, 575f)
+        assertEquals(1024f, c.width, 0.01f)
+        val spare = 1536f - c.height
+        assertEquals(spare * PortraitFocusY, c.top, 0.5f)
+        assertTrue(c.top < spare / 2f)
+        assertEquals(c.top + c.height, c.bottom, 0.01f)
+        // A portrait photo that is narrower than the box needs no vertical crop at all.
+        val tall = coverCropOf(1024, 1536, 100f, 300f)
+        assertEquals(1536f, tall.height, 0.01f)
+        assertEquals(0f, tall.top, 0.01f)
+        // Nothing to fill: the whole photo.
+        assertEquals(Crop(0f, 0f, 400f, 300f), coverCropOf(400, 300, 0f, 10f))
+    }
+
+    @Test
+    fun theWideWidgetPrefersLandscapePhotosAndKeepsTheirOrder() {
+        assertTrue(suitsWide(1536, 1024))
+        assertTrue(suitsWide(1000, 1000))
+        assertFalse(suitsWide(1024, 1536))
+        assertFalse(suitsWide(0, 0))
+        val shapes = listOf(1L to (1024 to 1536), 2L to (1536 to 1024), 3L to (800 to 1200), 4L to (4000 to 3000), 5L to (0 to 0))
+        val order = wideFirst(shapes) { (_, s) -> suitsWide(s.first, s.second) }.map { it.first }
+        assertEquals(listOf(2L, 4L, 1L, 3L, 5L), order)
+        assertEquals(emptyList<Long>(), wideFirst(emptyList<Long>()) { true })
     }
 
     // ------------------------------------------------------------------ calendar
@@ -170,11 +222,25 @@ class WidgetLogicTest {
     @Test
     fun shelfLayoutFitsTheWidgetSize() {
         assertTrue(shelfLayout(170f, 170f).single)
-        assertEquals(ShelfLayout(1, 3), shelfLayout(340f, 170f))
-        assertEquals(ShelfLayout(1, 2), shelfLayout(250f, 170f))
-        assertEquals(ShelfLayout(1, 4), shelfLayout(412f, 170f))
-        assertEquals(ShelfLayout(2, 3), shelfLayout(340f, 260f))
-        assertEquals(6, shelfLayout(340f, 260f).slots)
+        assertTrue(shelfLayout(340f, 90f).single)
+        // 4×2 (a Pixel's 340 × 170 dp, the user's phone 351 × 164 dp): four books.
+        assertEquals(ShelfLayout(1, 4), shelfLayout(340f, 170f))
+        assertEquals(ShelfLayout(1, 4), shelfLayout(351f, 164f))
+        assertEquals(ShelfLayout(1, 3), shelfLayout(250f, 170f))
+        assertEquals(ShelfLayout(1, 2), shelfLayout(200f, 170f))
+        assertEquals(ShelfLayout(2, 4), shelfLayout(340f, 260f))
+        assertEquals(8, shelfLayout(340f, 260f).slots)
+    }
+
+    @Test
+    fun shelfRowsHoldTheBooksOfAPage() {
+        assertEquals(listOf(4), shelfRowCounts(ShelfLayout(1, 4), 4))
+        assertEquals(listOf(3), shelfRowCounts(ShelfLayout(1, 4), 3))
+        assertEquals(listOf(4, 2), shelfRowCounts(ShelfLayout(2, 4), 6))
+        assertEquals(listOf(4), shelfRowCounts(ShelfLayout(2, 4), 4))
+        assertEquals(listOf(1), shelfRowCounts(ShelfLayout(1, 1), 5))
+        // A page with nothing on it still shows its one (quiet) book.
+        assertEquals(listOf(1), shelfRowCounts(ShelfLayout(1, 4), 0))
     }
 
     @Test
@@ -204,13 +270,6 @@ class WidgetLogicTest {
         assertEquals(2, facts.shelfIndexOfYear(2026))
         assertEquals(4, facts.shelfIndexOfYear(2023))
         assertEquals(5, facts.shelfIndexOfFavorites)
-    }
-
-    @Test
-    fun bookThicknessFollowsThePhotoCount() {
-        assertEquals(0.22f, thicknessOf(1), 0.001f)
-        assertEquals(1f, thicknessOf(5000), 0.001f)
-        assertTrue(thicknessOf(150) in 0.4f..0.6f)
     }
 
     // ------------------------------------------------------------------ flips

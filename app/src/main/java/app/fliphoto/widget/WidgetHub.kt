@@ -44,7 +44,7 @@ internal object WidgetHub {
         listOf(
             CalendarBookWidget::class.java to CalendarRenderer,
             MemoriesSpreadWidget::class.java to SpreadRenderer,
-            MemoriesWidget::class.java to SmallBookRenderer,
+            MemoriesWidget::class.java to SmallMemoryRenderer,
             BookshelfWidget::class.java to ShelfRenderer,
         )
     }

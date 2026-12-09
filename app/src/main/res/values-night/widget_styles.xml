@@ -7,7 +7,6 @@
         <item name="android:visibility">visible</item>
     </style>
 
-    <!-- A deep warm grey, not black: the books keep an outline on black wallpapers. -->
-    <color name="widget_stage">#FF201F1E</color>
-    <color name="widget_stage_tint">#00000000</color>
+    <!-- Dark paper: a deep warm grey, not black. -->
+    <color name="widget_paper">#FF2A2724</color>
 </resources>

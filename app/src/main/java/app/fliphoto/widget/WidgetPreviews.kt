@@ -5,15 +5,12 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import android.util.Log
 import android.widget.RemoteViews
 import androidx.annotation.RequiresApi
 import app.fliphoto.R
-import app.fliphoto.data.BookSpineColor
 import app.fliphoto.data.Photo
 import app.fliphoto.stage.LocalizedFormats
 import java.time.LocalDate
@@ -23,18 +20,16 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Whole-widget pictures (the base with its turning layer laid on top), drawn by the widgets' own
- * code: for the widget picker (the user's own photos on Android 15+, sample photos in the
- * packaged previews) and for the debug lab.
+ * Whole-widget pictures drawn by the widgets' own code: for the widget picker (the user's own
+ * photos on Android 15+, sample photos in the packaged previews) and for the debug lab.
  */
 internal object WidgetComposer {
-    /** Picture size for [size] dp at [pixels] pixels at most. */
-    private fun plan(context: Context, size: WidgetDp, pixels: Int): PxPlan {
-        val density = context.resources.displayMetrics.density
+    /** Picture size for [size] dp: at [density] px a dp, or fitted into [pixels] pixels. */
+    fun plan(context: Context, size: WidgetDp, pixels: Int = 0, density: Float = context.resources.displayMetrics.density): PxPlan {
         var w = size.width * density
         var h = size.height * density
         val area = w * h
-        if (area > pixels) {
+        if (pixels > 0 && area > pixels) {
             val s = sqrt(pixels / area)
             w *= s
             h *= s
@@ -44,159 +39,134 @@ internal object WidgetComposer {
 
     private val NoAccessKey = LibraryKey("", -1L, MediaAccess.None)
 
-    private fun overlay(base: Bitmap, layer: Bitmap, at: RectF): Bitmap {
-        Canvas(base).drawBitmap(layer, null, RectF(at.left * base.width, at.top * base.height, at.right * base.width, at.bottom * base.height), PhotoPaint)
-        return base
-    }
-
     private fun fakePhoto(id: Long, date: LocalDate): Photo = Photo(
         id = id,
         uri = Uri.EMPTY,
         dateMillis = date.atTime(10, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(),
         sizeBytes = 1L,
-        width = 1600,
-        height = 1200,
+        width = 1536,
+        height = 1024,
         name = "",
         bucket = "",
     )
 
+    /** Sample pictures by name (see the debug assets), falling back to any. */
+    class Samples(private val byName: Map<String, Bitmap>) {
+        private val all = byName.toSortedMap().values.toList()
+        fun get(name: String, fallback: Int = 0): Bitmap = byName[name] ?: all[fallback.mod(all.size)]
+        fun at(i: Int): Bitmap = all[i.mod(all.size)]
+        val size: Int get() = all.size
+    }
+
     // ---------------------------------------------------------------------------- calendar
 
-    /** The calendar book. [samples]: sample photos for [month] instead of the library. */
-    fun calendar(context: Context, size: WidgetDp, dark: Boolean, pixels: Int, samples: List<Bitmap>? = null, month: YearMonth? = null, today: LocalDate? = null, noAccess: Boolean = false): Bitmap {
+    /** The calendar page. [samples]: sample photos for [month] instead of the library. */
+    fun calendar(context: Context, plan: PxPlan, dark: Boolean, samples: Samples? = null, month: YearMonth? = null, today: LocalDate? = null, noAccess: Boolean = false): Bitmap {
         val zone = ZoneId.systemDefault()
         val day = today ?: LocalDate.now(zone)
         val ym = month ?: YearMonth.from(day)
-        val p = plan(context, size, pixels)
-        val g = CalendarGeometry(p.w, p.h, p.dp)
+        val g = CalendarGeometry(plan.w, plan.h, plan.dp)
         val kit = WidgetKit.get(context)
-        val ink = WidgetInk(dark)
         val formats = LocalizedFormats(context)
         val model = if (samples != null) {
             val grid = CalendarGrid(ym.year, ym.monthValue)
-            // Photos on most days up to "today", fewer on weekdays, like a real month.
-            val pattern = intArrayOf(1, 2, 4, 5, 6, 8, 10, 11, 12, 13, 15, 17, 18, 19, 20, 21)
-            val photos = pattern.filter { it <= grid.days && it <= day.dayOfMonth }
-                .withIndex().associate { (i, d) -> d to samples[i % samples.size] as Bitmap? }
+            // Photos on most days up to "today", a few days without, like a real month.
+            val skip = setOf(3, 9, 16, 23, 29)
+            val last = when {
+                ym < YearMonth.from(day) -> grid.days
+                ym == YearMonth.from(day) -> day.dayOfMonth
+                else -> 0
+            }
+            val cellW = kotlin.math.ceil(g.colW).toInt().coerceAtLeast(1)
+            val cellH = kotlin.math.ceil(g.rowH(grid.rows)).toInt().coerceAtLeast(1)
+            val photos = (1..last).filter { it !in skip }
+                .withIndex().associate { (i, d) -> d to scaleCover(samples.at(i), cellW, cellH) as Bitmap? }
             CalendarModel(
                 year = ym.year, month = ym.monthValue, today = day, photos = photos,
-                spine = Cloth.of(BookSpineColor.MEADOW),
                 monthName = formats.month(ym.monthValue), yearText = formats.digits(ym.year),
                 numeral = formats.digits(ym.monthValue), weekdays = formats.weekdays,
-                digits = { formats.digits(it) }, note = "", guidance = null,
-                feature = if (g.tall) samples[samples.size / 2] else null,
+                digits = { formats.digits(it) }, note = "", guidance = null, backLabel = null,
+                daysLabel = context.resources.getQuantityString(R.plurals.widget_photo_days, photos.size),
             )
         } else {
             val key = if (noAccess) NoAccessKey else WidgetLibrary.key(context)
             val settings = if (key.access == MediaAccess.None) WidgetSettings.Empty else WidgetSettings.read(context)
-            val facts = if (key.access == MediaAccess.None) null else LibraryFacts.of(WidgetLibrary.dateIndex(context, key), settings, day, zone)
-            CalendarRenderer.model(context, formats, settings, facts, key, g, ym, day, zone)
+            CalendarRenderer.model(context, formats, settings, key, g, ym, day, zone)
         }
-        val spread = overlay(CalendarArt.base(kit, ink, g, model), CalendarArt.leftSheet(kit, ink, g, model), g.leftFraction)
-        return overlay(spread, CalendarArt.sheet(kit, ink, g, model), g.sheetFraction)
+        return CalendarArt.page(kit, WidgetInk(dark), g, model)
     }
 
     // ---------------------------------------------------------------------------- memories
 
-    private fun sampleMemories(samples: List<Bitmap>, today: LocalDate): List<Memory> =
-        listOf(3, 5, 1, 2).mapIndexed { i, ago ->
+    private fun sampleMemories(samples: Samples, names: List<String>, today: LocalDate, box: (Int) -> Pair<Int, Int>): List<Memory> =
+        names.mapIndexed { i, name ->
+            val ago = listOf(5, 3, 7, 2)[i % 4]
             val date = today.minusYears(ago.toLong())
-            // Sunset, plant, flowers, sea: a picture with a subject on top.
-            val sample = listOf(5, 3, 8, 1)[i] % samples.size
-            Memory(fakePhoto(i + 1L, date), samples[sample], MemoryTier.SameDay, ago, date.year)
+            val (w, h) = box(i)
+            Memory(fakePhoto(i + 1L, date), scaleCover(samples.get(name, i), w, h), MemoryTier.SameDay, ago, date.year)
         }
 
-    private fun realMemories(context: Context, count: Int, size: android.util.Size, today: LocalDate): List<Memory> {
+    private fun realMemories(context: Context, renderer: MemoryRenderer, plan: PxPlan, wide: Boolean, today: LocalDate): List<Memory> {
         val zone = ZoneId.systemDefault()
         val key = WidgetLibrary.key(context)
         val list = MemoryCandidates.of(context, key, today, zone)
-        val start = chooseMemoryIndex(list.ids.size, today.toEpochDay(), 0, -1, sameDay = false, advance = false)
-        return loadMemories(context, list, start, count, size, today, zone)
+        val ids = if (wide) list.wideIds else list.ids
+        val start = chooseMemoryIndex(ids.size, today.toEpochDay(), 0, -1, sameDay = false, advance = false)
+        val count = minOf(ids.size, if (wide) 4 else 3)
+        return loadMemories(context, ids, list.tier, start, count, today, zone, renderer.boxes(plan, count))
     }
 
-    /** The small On This Day book. */
-    fun smallBook(context: Context, size: WidgetDp, dark: Boolean, pixels: Int, samples: List<Bitmap>? = null, today: LocalDate? = null, noAccess: Boolean = false): Bitmap {
+    /** "On This Day", square. */
+    fun smallMemory(context: Context, plan: PxPlan, samples: Samples? = null, today: LocalDate? = null, noAccess: Boolean = false, count: Int = 3): Bitmap {
         val day = today ?: LocalDate.now()
-        val p = plan(context, size, pixels)
-        val g = SmallBookGeometry(p.w, p.h, p.dp)
-        val kit = WidgetKit.get(context)
-        val ink = WidgetInk(dark)
-        val memory = when {
-            samples != null -> sampleMemories(samples, day).first()
-            noAccess -> null
-            else -> realMemories(context, 1, thumbRequest(g.cover.width(), g.cover.height()), day).firstOrNull()
-        }
-        val access = if (samples != null) MediaAccess.Full else if (noAccess) MediaAccess.None else mediaAccess(context)
-        return overlay(
-            SmallBookRenderer.drawBase(kit, ink, g),
-            SmallBookRenderer.drawCover(context, kit, ink, g, memory, access, canTurn = true),
-            g.coverFraction,
-        )
-    }
-
-    /** The On This Day album. */
-    fun spread(context: Context, size: WidgetDp, dark: Boolean, pixels: Int, samples: List<Bitmap>? = null, today: LocalDate? = null, noAccess: Boolean = false): Bitmap {
-        val day = today ?: LocalDate.now()
-        val p = plan(context, size, pixels)
-        val g = SpreadGeometry(p.w, p.h, p.dp)
-        val kit = WidgetKit.get(context)
-        val ink = WidgetInk(dark)
-        val req = thumbRequest(g.print.width(), g.print.height())
-        val shown = when {
-            samples != null -> sampleMemories(samples, day).take(3)
+        val memories = when {
+            samples != null -> sampleMemories(samples, listOf("photo_02", "photo_06", "photo_14").take(count), day, SmallMemoryRenderer.boxes(plan, count))
             noAccess -> emptyList()
-            else -> realMemories(context, 3, req, day)
+            else -> realMemories(context, SmallMemoryRenderer, plan, false, day)
         }
-        val cover = if (samples != null) samples.getOrNull(9) ?: shown.firstOrNull()?.thumb else shown.firstOrNull()?.thumb
         val access = if (samples != null) MediaAccess.Full else if (noAccess) MediaAccess.None else mediaAccess(context)
-        return overlay(
-            SpreadRenderer.drawBase(context, kit, ink, g, shown, cover, access),
-            SpreadRenderer.drawPrint(context, kit, ink, g, shown.firstOrNull(), canTurn = true),
-            g.printFraction,
-        )
+        return SmallMemoryRenderer.compose(context, WidgetKit.get(context), plan, memories, access, day)
+    }
+
+    /** "On This Day", wide. */
+    fun wideMemory(context: Context, plan: PxPlan, samples: Samples? = null, today: LocalDate? = null, noAccess: Boolean = false, count: Int = 4): Bitmap {
+        val day = today ?: LocalDate.now()
+        val memories = when {
+            samples != null -> sampleMemories(samples, listOf("photo_11", "photo_03", "photo_10", "photo_13").take(count), day, SpreadRenderer.boxes(plan, count))
+            noAccess -> emptyList()
+            else -> realMemories(context, SpreadRenderer, plan, true, day)
+        }
+        val access = if (samples != null) MediaAccess.Full else if (noAccess) MediaAccess.None else mediaAccess(context)
+        return SpreadRenderer.compose(context, WidgetKit.get(context), plan, memories, access, day)
     }
 
     // ---------------------------------------------------------------------------- shelf
 
     /** The bookshelf. */
-    fun shelf(context: Context, size: WidgetDp, dark: Boolean, pixels: Int, samples: List<Bitmap>? = null, today: LocalDate? = null, noAccess: Boolean = false): Bitmap {
+    fun shelf(context: Context, size: WidgetDp, plan: PxPlan, samples: Samples? = null, today: LocalDate? = null, noAccess: Boolean = false): Bitmap {
         val day = today ?: LocalDate.now()
         val zone = ZoneId.systemDefault()
-        val p = plan(context, size, pixels)
         var layout = shelfLayout(size.width, size.height)
         val kit = WidgetKit.get(context)
-        val ink = WidgetInk(dark)
-        val formats = LocalizedFormats(context)
-        val books: List<ShelfBook>
-        val pages: Int
-        val access: MediaAccess
         if (samples != null) {
-            val y = day.year
-            val sample = listOf(
-                ShelfBook(ShelfEntry("special:favorites", ShelfKind.Favorites, 86), context.getString(R.string.favorites), false, Cloth.of(BookSpineColor.ROSE), samples[8 % samples.size], 86),
-                ShelfBook(ShelfEntry("year:$y", ShelfKind.Year, 412, y), formats.digits(y), true, Cloth.of(BookSpineColor.MEADOW), samples[1 % samples.size], 412),
-                ShelfBook(ShelfEntry("year:${y - 1}", ShelfKind.Year, 1280, y - 1), formats.digits(y - 1), true, Cloth.of(BookSpineColor.VERMILION), samples[2 % samples.size], 1280),
-                ShelfBook(ShelfEntry("year:${y - 2}", ShelfKind.Year, 960, y - 2), formats.digits(y - 2), true, Cloth.of(BookSpineColor.SAFFRON), samples[3 % samples.size], 960),
-                ShelfBook(ShelfEntry("year:${y - 3}", ShelfKind.Year, 640, y - 3), formats.digits(y - 3), true, Cloth.of(BookSpineColor.COBALT), samples[4 % samples.size], 640),
-                ShelfBook(ShelfEntry("year:${y - 4}", ShelfKind.Year, 300, y - 4), formats.digits(y - 4), true, Cloth.of(BookSpineColor.IRIS), samples[5 % samples.size], 300),
-            )
-            // The single-book picture shows a year book.
-            books = if (layout.single) listOf(sample[1]) else sample.take(layout.slots)
-            pages = if (layout.single) 1 else 2
-            access = MediaAccess.Full
-        } else {
-            val key = if (noAccess) NoAccessKey else WidgetLibrary.key(context)
-            access = key.access
-            val settings = if (key.access == MediaAccess.None) WidgetSettings.Empty else WidgetSettings.read(context)
-            val facts = if (key.access == MediaAccess.None) null else LibraryFacts.of(WidgetLibrary.dateIndex(context, key), settings, day, zone)
-            val entries = facts?.let { f -> orderShelf(f.custom.map { it.record.id to it.ids.size }, f.favorites.size, f.years) }.orEmpty()
-            if (layout.rows > 1 && entries.size <= layout.perRow) layout = ShelfLayout(1, layout.perRow)
-            pages = shelfPages(entries.size, layout.slots)
-            val g0 = ShelfGeometry(p.w, p.h, p.dp, layout, withNext = pages > 1)
-            books = if (facts == null) emptyList() else ShelfRenderer.resolve(context, key, settings, facts, entries, shelfPage(entries.size, layout.slots, 0), g0, zone)
+            val pics = listOf("photo_03", "photo_02", "photo_04", "photo_05", "photo_07", "photo_08").map { samples.get(it) }
+            val n = minOf(6, layout.slots)
+            val boxes = ShelfRenderer.coverBoxes(plan, layout, n, withNext = 6 > layout.slots)
+            val all = ShelfRenderer.sampleBooks(context, day.year) { k -> boxes.getOrNull(k)?.let { (w, h) -> scaleCover(pics[k % pics.size], w, h) } }
+            val books = all.take(n)
+            val next = all.drop(n).map { it.cloth }
+            return ShelfRenderer.draw(context, kit, plan, layout, books, next, MediaAccess.Full)
         }
-        val g = ShelfGeometry(p.w, p.h, p.dp, layout, withNext = pages > 1)
-        return overlay(ShelfRenderer.drawBase(kit, ink, g, pages), ShelfRenderer.drawBooks(context, kit, ink, g, books, access), RectF(0f, 0f, 1f, 1f))
+        val key = if (noAccess) NoAccessKey else WidgetLibrary.key(context)
+        val settings = if (key.access == MediaAccess.None) WidgetSettings.Empty else WidgetSettings.read(context)
+        val facts = if (key.access == MediaAccess.None) null else LibraryFacts.of(WidgetLibrary.dateIndex(context, key), settings, day, zone)
+        val entries = facts?.let { f -> orderShelf(f.custom.map { it.record.id to it.ids.size }, f.favorites.size, f.years) }.orEmpty()
+        if (layout.rows > 1 && entries.size <= layout.perRow) layout = ShelfLayout(1, layout.perRow)
+        val pages = shelfPages(entries.size, layout.slots)
+        val range = shelfPage(entries.size, layout.slots, 0)
+        val books = if (facts == null) emptyList() else ShelfRenderer.resolve(context, key, settings, facts, entries, range, plan, layout, pages > 1, zone)
+        val next = if (facts == null || pages < 2) emptyList() else entries.drop(range.last + 1).take(3).map { Cloth.of(settings.spine(it.id, 0)) }
+        return ShelfRenderer.draw(context, kit, plan, layout, books, next, key.access)
     }
 }
 
@@ -212,13 +182,20 @@ internal object WidgetPreviews {
     private const val Day = "preview_day"
     private const val MinGapMs = 2L * 60 * 60 * 1000
 
-    private class Kind(val provider: Class<*>, val size: WidgetDp, val draw: (Context, WidgetDp, Boolean) -> Bitmap)
+    /** A widget kind's preview: its light picture and its dark one (null when it looks the same). */
+    private class Kind(val provider: Class<*>, val draw: (Context) -> Pair<Bitmap, Bitmap?>)
+
+    private val Wide = WidgetDp(340f, 170f)
+    private val Square = WidgetDp(170f, 170f)
 
     private val kinds = listOf(
-        Kind(CalendarBookWidget::class.java, WidgetDp(340f, 170f)) { c, s, d -> WidgetComposer.calendar(c, s, d, 150_000) },
-        Kind(MemoriesSpreadWidget::class.java, WidgetDp(340f, 170f)) { c, s, d -> WidgetComposer.spread(c, s, d, 150_000) },
-        Kind(MemoriesWidget::class.java, WidgetDp(170f, 170f)) { c, s, d -> WidgetComposer.smallBook(c, s, d, 90_000) },
-        Kind(BookshelfWidget::class.java, WidgetDp(340f, 170f)) { c, s, d -> WidgetComposer.shelf(c, s, d, 150_000) },
+        Kind(CalendarBookWidget::class.java) { c ->
+            val p = WidgetComposer.plan(c, Wide, 420_000)
+            WidgetComposer.calendar(c, p, false) to WidgetComposer.calendar(c, p, true)
+        },
+        Kind(MemoriesSpreadWidget::class.java) { c -> WidgetComposer.wideMemory(c, WidgetComposer.plan(c, Wide, 420_000)) to null },
+        Kind(MemoriesWidget::class.java) { c -> WidgetComposer.smallMemory(c, WidgetComposer.plan(c, Square, 220_000)) to null },
+        Kind(BookshelfWidget::class.java) { c -> WidgetComposer.shelf(c, Wide, WidgetComposer.plan(c, Wide, 420_000)) to null },
     )
 
     fun refreshIfChanged(context: Context) {
@@ -253,8 +230,9 @@ internal object WidgetPreviews {
         var sent = 0
         for (k in kinds) {
             val views = RemoteViews(context.packageName, R.layout.widget_generated_preview)
-            views.setImageViewBitmap(R.id.gp_day, k.draw(context, k.size, false))
-            views.setImageViewBitmap(R.id.gp_night, k.draw(context, k.size, true))
+            val (day, night) = k.draw(context)
+            views.setImageViewBitmap(R.id.gp_day, day)
+            views.setImageViewBitmap(R.id.gp_night, night ?: day)
             val ok = manager.setWidgetPreview(ComponentName(context, k.provider), AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views)
             if (ok) sent++ else Log.i(Tag, "preview of ${k.provider.simpleName} not taken (rate limit)")
         }

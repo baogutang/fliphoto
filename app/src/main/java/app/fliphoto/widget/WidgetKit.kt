@@ -2,7 +2,6 @@ package app.fliphoto.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -10,9 +9,12 @@ import android.graphics.BlendMode
 import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -22,8 +24,6 @@ import android.util.SizeF
 import android.view.WindowManager
 import androidx.compose.ui.graphics.toArgb
 import app.fliphoto.R
-import app.fliphoto.stage.Stage
-import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -31,34 +31,36 @@ import kotlin.math.sqrt
 
 /**
  * Shared drawing kit for the home-screen widgets: every widget is drawn by the app into plain
- * software ARGB_8888 bitmaps with [android.graphics.Canvas] and handed to [android.widget.RemoteViews].
- * Fonts, paper and cloth grain, the ground shadow and photo cropping live here, so the widgets
- * look like the books inside the app.
+ * software ARGB_8888 bitmaps with [android.graphics.Canvas], at the widget's real pixel size, and
+ * handed to [android.widget.RemoteViews]. Fonts, paper and cloth grain, the seasonal art and the
+ * text-over-photo helpers live here.
  */
 
-/** Most pixels one widget bitmap may have (≈ 1.9 MB at 4 bytes a pixel). */
-internal const val WidgetPixelBudget = 480_000
-
-/** Size of a bitmap fitted into [budget] pixels, keeping the aspect ratio; never upscaled. */
-internal fun fitPixelBudget(widthPx: Int, heightPx: Int, budget: Int = WidgetPixelBudget): Pair<Int, Int> {
-    val w = widthPx.coerceAtLeast(1)
-    val h = heightPx.coerceAtLeast(1)
-    val area = w.toLong() * h
-    if (area <= budget) return w to h
-    val scale = sqrt(budget.toDouble() / area)
-    return (w * scale).toInt().coerceAtLeast(1) to (h * scale).toInt().coerceAtLeast(1)
-}
+// ------------------------------------------------------------------------------------------ sizes
 
 /**
- * Pixel budget for each of [bitmaps] bitmaps of one update, so that together they stay well
- * under the system's limit for widget bitmaps (1.5 × the screen in ARGB bytes) and never above
- * [WidgetPixelBudget].
+ * Bytes of bitmaps the system takes in one widget update: 1.5 screens of ARGB, that is 6 bytes a
+ * screen pixel (an update over it is refused with an exception).
  */
-internal fun budgetPerBitmap(screenPixels: Long, bitmaps: Int, budget: Int = WidgetPixelBudget): Int {
-    if (screenPixels <= 0L || bitmaps <= 0) return budget
-    val limitBytes = screenPixels * 6L
-    val perBitmap = (limitBytes * 0.8 / bitmaps / 4).toLong()
-    return min(budget.toLong(), perBitmap).toInt().coerceAtLeast(40_000)
+internal fun widgetBitmapLimit(screenPixels: Long): Long = screenPixels * 6L
+
+/** Share of [widgetBitmapLimit] one update of ours may fill, leaving the rest as a margin. */
+internal const val WidgetLimitShare = 0.6
+
+/**
+ * Size of the [bitmaps] same-size bitmaps of one update for a widget [w]×[h] px big: the widget's
+ * own size while they all fit in [share] of the system's limit, else evenly smaller until they do.
+ * Never larger than asked.
+ */
+internal fun fitWidgetBitmaps(w: Int, h: Int, bitmaps: Float, screenPixels: Long, share: Double = WidgetLimitShare): Pair<Int, Int> {
+    val pw = w.coerceAtLeast(1)
+    val ph = h.coerceAtLeast(1)
+    if (screenPixels <= 0L || bitmaps <= 0f) return pw to ph
+    val allowed = widgetBitmapLimit(screenPixels) * share
+    val needed = pw.toDouble() * ph * 4.0 * bitmaps
+    if (needed <= allowed) return pw to ph
+    val s = sqrt(allowed / needed)
+    return (pw * s).toInt().coerceAtLeast(1) to (ph * s).toInt().coerceAtLeast(1)
 }
 
 /** A widget's size on the home screen in dp. */
@@ -97,32 +99,83 @@ internal object WidgetSizes {
     }.getOrDefault(1080L * 2400L)
 }
 
-/** Light or dark rendering of the same widget. */
-internal class WidgetInk(val dark: Boolean) {
-    /** Front of a page. A touch dimmer in the dark so it does not glare on a night home screen. */
-    val page = if (dark) 0xFFE8E6E1.toInt() else Stage.PageFront.toArgb()
-    /** Edges of the pages below the top one. */
-    val pageEdge = if (dark) 0xFFCFCCC5.toInt() else 0xFFEAE8E3.toInt()
-    val pageEdgeLine = if (dark) 0x40000000 else 0x2E000000
-    val ink = Stage.PageInk.toArgb()
-    val inkSoft = Stage.Paper.inkSoft.toArgb()
-    val inkFaint = Stage.Paper.inkFaint.toArgb()
-    /** Ink on the widget's own backdrop (outside the book). */
-    val stageInk = if (dark) 0xFFECEBE8.toInt() else Stage.Paper.ink.toArgb()
-    val stageInkSoft = if (dark) 0xFF9A9A9F.toInt() else Stage.Paper.inkSoft.toArgb()
-    val weekend = Stage.WeekendRed.toArgb()
-    /** Ground shadow strength; the dark backdrop needs more to show any. */
-    val shadow = if (dark) 0.62f else 0.30f
-    /** Shelf plank. */
-    val shelf = if (dark) 0xFF3A3936.toInt() else 0xFFE2DED6.toInt()
-    val shelfEdge = if (dark) 0xFF55534E.toInt() else 0xFFFFFFFF.toInt()
-}
-
-internal fun isNight(context: Context): Boolean =
-    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+/** Pixel size of a widget's bitmaps and how many pixels make one dp in them. */
+internal class PxPlan(val w: Int, val h: Int, val dp: Float)
 
 /**
- * Fonts and baked material tiles. One per process; the textures are decoded once.
+ * Bitmap size for a widget of [size] dp: its real size on screen (dp × density), times [scale]
+ * (0.7 on a retry), shrunk only if the [bitmaps] full-size bitmaps of one update would not fit
+ * the system's limit with room to spare.
+ */
+internal fun pxPlan(context: Context, size: WidgetDp, bitmaps: Float, scale: Float, density: Float = context.resources.displayMetrics.density): PxPlan {
+    val d = density.coerceAtLeast(1f)
+    val (w, h) = fitWidgetBitmaps(
+        (size.width * d * scale).roundToInt(),
+        (size.height * d * scale).roundToInt(),
+        bitmaps,
+        WidgetSizes.screenPixels(context),
+    )
+    return PxPlan(w, h, w / size.width.coerceAtLeast(1f))
+}
+
+/** Corner radius to cut into the pictures themselves: only where the launcher does not clip widgets (before Android 12). */
+internal fun bakedCorner(dp: Float): Float = if (Build.VERSION.SDK_INT >= 31) 0f else 18f * dp
+
+// ------------------------------------------------------------------------------------------ colours
+
+/** The calendar's paper in light or dark. The photo widgets look the same in both. */
+internal class WidgetInk(val dark: Boolean) {
+    /** Warm paper; in the dark a deep warm grey, never black. */
+    val paper = if (dark) 0xFF2A2724.toInt() else 0xFFF8F4EC.toInt()
+    /** A day without a photo: the paper, a shade deeper. */
+    val cell = if (dark) 0xFF33302C.toInt() else 0xFFF1ECE2.toInt()
+    val cellLine = if (dark) 0x26FFFFFF else 0x1F5A4A32
+    val ink = if (dark) 0xFFEDE8DF.toInt() else 0xFF1F1C18.toInt()
+    val inkSoft = if (dark) 0xFFB5AEA3.toInt() else 0xFF6E665B.toInt()
+    /** The sheet under the page (seen in the turned-up corner). */
+    val under = if (dark) 0xFF1E1C19.toInt() else 0xFFE2DBCE.toInt()
+    /** Back of the page on the curled corner. */
+    val paperBack = if (dark) 0xFF3A3632.toInt() else 0xFFFFFDF8.toInt()
+
+    /** The month's colour, a little lighter on dark paper so it keeps its contrast. */
+    fun month(month: Int): Int {
+        val c = MonthInk[(month - 1).coerceIn(0, 11)]
+        return if (dark) blend(c, 0xFFFFFFFF.toInt(), 0.22f) else c
+    }
+
+    companion object {
+        /** One vivid colour per month, picked to go with that month's illustration. */
+        val MonthInk = intArrayOf(
+            0xFF2C6E57.toInt(), // pine
+            0xFFC2457E.toInt(), // plum blossom
+            0xFF4E9A2F.toInt(), // spring leaves
+            0xFFE0607E.toInt(), // cherry blossom
+            0xFF2B8C7A.toInt(), // lily of the valley
+            0xFF4A62C8.toInt(), // hydrangea
+            0xFF1D97B0.toInt(), // summer water
+            0xFFE08A12.toInt(), // sunflower
+            0xFF7A3FA0.toInt(), // grapes
+            0xFFD4561E.toInt(), // maple
+            0xFFB88310.toInt(), // ginkgo
+            0xFFC8232F.toInt(), // camellia
+        )
+    }
+}
+
+/** Book cloth: the board colour and the shade of its edges. */
+internal class Cloth(val color: Int, val deep: Int) {
+    companion object {
+        fun of(spine: app.fliphoto.data.BookSpineColor) = Cloth(spine.color.toArgb(), spine.deepColor.toArgb())
+
+        /** A quiet slate linen for books and covers with nothing to show (no photo access). */
+        val Quiet = Cloth(0xFF3E4A52.toInt(), 0xFF2B343A.toInt())
+    }
+}
+
+// ------------------------------------------------------------------------------------------ kit
+
+/**
+ * Fonts, baked material tiles and the seasonal art. One per process; images are decoded once.
  * Thread-safe enough for the single widget executor and the debug lab.
  */
 internal class WidgetKit private constructor(context: Context) {
@@ -132,6 +185,9 @@ internal class WidgetKit private constructor(context: Context) {
     private val paperTex: Bitmap? = decode(R.drawable.tex_paper)
     private val clothTex: Bitmap? = decode(R.drawable.tex_cloth)
     private val tiles = HashMap<Long, Bitmap>()
+    private val months = HashMap<Int, Bitmap?>()
+    val plankTop: Bitmap? by lazy { decode(R.drawable.widget_plank_top) }
+    val plankFront: Bitmap? by lazy { decode(R.drawable.widget_plank_front) }
 
     private fun decode(id: Int): Bitmap? = runCatching {
         BitmapFactory.decodeResource(res, id, BitmapFactory.Options().apply {
@@ -139,6 +195,13 @@ internal class WidgetKit private constructor(context: Context) {
             inScaled = false
         })
     }.getOrNull()
+
+    /** The month's corner illustration (a plant growing from the bottom-left corner, transparent around it). */
+    @Synchronized
+    fun monthArt(month: Int): Bitmap? = months.getOrPut(month) {
+        val id = MonthArt.getOrNull(month - 1) ?: return@getOrPut null
+        decode(id)
+    }
 
     /** System sans at an explicit weight (immune to the global "font weight" setting of some phones). */
     @Synchronized
@@ -157,13 +220,14 @@ internal class WidgetKit private constructor(context: Context) {
         typeface = sans(weight)
         textSize = size
         this.color = color
+        if (weight >= 600) fontVariationSettings = "'wght' $weight"
     }
 
     /** Paper fill with the paper grain baked in; [scale] sizes the grain to the bitmap. */
-    fun paperShader(color: Int, scale: Float): Shader = tileShader(paperTex, color, 0.35f, scale, 1)
+    fun paperShader(color: Int, scale: Float): Shader = tileShader(paperTex, color, 0.30f, scale, 1)
 
     /** Book cloth in [color] with its weave baked in. */
-    fun clothShader(color: Int, scale: Float): Shader = tileShader(clothTex, color, 0.45f, scale, 2)
+    fun clothShader(color: Int, scale: Float): Shader = tileShader(clothTex, color, 0.55f, scale, 2)
 
     @Synchronized
     private fun tileShader(tex: Bitmap?, color: Int, alpha: Float, scale: Float, kind: Int): Shader {
@@ -185,6 +249,12 @@ internal class WidgetKit private constructor(context: Context) {
     }
 
     companion object {
+        private val MonthArt = intArrayOf(
+            R.drawable.widget_month_01, R.drawable.widget_month_02, R.drawable.widget_month_03, R.drawable.widget_month_04,
+            R.drawable.widget_month_05, R.drawable.widget_month_06, R.drawable.widget_month_07, R.drawable.widget_month_08,
+            R.drawable.widget_month_09, R.drawable.widget_month_10, R.drawable.widget_month_11, R.drawable.widget_month_12,
+        )
+
         @Volatile private var instance: WidgetKit? = null
         fun get(context: Context): WidgetKit = instance ?: synchronized(this) {
             instance ?: WidgetKit(context).also { instance = it }
@@ -192,11 +262,13 @@ internal class WidgetKit private constructor(context: Context) {
     }
 }
 
-/** A fresh transparent software bitmap for one widget layer. */
+// ------------------------------------------------------------------------------------------ drawing
+
+/** A fresh transparent software bitmap for one widget picture. */
 internal fun widgetBitmap(width: Int, height: Int): Bitmap =
     Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
 
-/** Soft shadow of a rounded rect, blurred in software (fine for a one-off widget frame). */
+/** Soft shadow of a rounded rect, blurred in software. */
 internal fun Canvas.drawSoftShadow(rect: RectF, radius: Float, blur: Float, alpha: Float, dx: Float = 0f, dy: Float = 0f) {
     if (blur <= 0.5f || alpha <= 0f) return
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -219,20 +291,14 @@ internal fun Canvas.drawSoftShadow(path: Path, blur: Float, alpha: Float, dx: Fl
     restore()
 }
 
-/** Draws [bitmap] filling [dst] (centre crop). */
+/** Draws [bitmap] filling [dst]: the part [coverCrop] picks (a portrait picture keeps its upper part). */
 internal fun Canvas.drawPhoto(bitmap: Bitmap, dst: RectF, paint: Paint = PhotoPaint) {
-    val bw = bitmap.width.toFloat()
-    val bh = bitmap.height.toFloat()
-    if (bw <= 0f || bh <= 0f || dst.width() <= 0f || dst.height() <= 0f) return
-    val scale = max(dst.width() / bw, dst.height() / bh)
-    val cw = dst.width() / scale
-    val ch = dst.height() / scale
-    val sx = (bw - cw) / 2f
-    val sy = (bh - ch) / 2f
-    drawBitmap(bitmap, android.graphics.Rect(sx.roundToInt(), sy.roundToInt(), (sx + cw).roundToInt(), (sy + ch).roundToInt()), dst, paint)
+    if (bitmap.width <= 0 || bitmap.height <= 0 || dst.width() <= 0f || dst.height() <= 0f) return
+    val src = coverCrop(bitmap.width, bitmap.height, dst.width(), dst.height())
+    drawBitmap(bitmap, Rect(src.left.roundToInt(), src.top.roundToInt(), src.right.roundToInt(), src.bottom.roundToInt()), dst, paint)
 }
 
-/** Draws [bitmap] centre-cropped into a rounded rect. */
+/** Draws [bitmap] filling a rounded rect. */
 internal fun Canvas.drawPhoto(bitmap: Bitmap, dst: RectF, radius: Float) {
     if (radius <= 0.5f) {
         drawPhoto(bitmap, dst)
@@ -246,8 +312,45 @@ internal fun Canvas.drawPhoto(bitmap: Bitmap, dst: RectF, radius: Float) {
 
 internal val PhotoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
 
-/** Text width with the paint's typeface. */
-internal fun Paint.width(text: String): Float = measureText(text)
+/** Cuts the corners of a finished picture (only where the launcher does not, see [bakedCorner]). */
+internal fun roundCorners(bmp: Bitmap, radius: Float): Bitmap {
+    if (radius <= 0.5f) return bmp
+    val c = Canvas(bmp)
+    val clear = Paint(Paint.ANTI_ALIAS_FLAG).apply { blendMode = BlendMode.DST_IN }
+    val mask = widgetBitmap(bmp.width, bmp.height)
+    Canvas(mask).drawRoundRect(RectF(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat()), radius, radius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK })
+    c.drawBitmap(mask, 0f, 0f, clear)
+    mask.recycle()
+    return bmp
+}
+
+/**
+ * The darkening under text on a photo: a soft elliptical shade from the corner at ([cx], [cy])
+ * reaching [rx]×[ry], strongest ([alpha]) at its centre. No solid band.
+ */
+internal fun Canvas.drawCornerShade(cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float) {
+    if (rx <= 0f || ry <= 0f) return
+    val a = (alpha * 255).roundToInt().coerceIn(0, 255)
+    val shader = RadialGradient(0f, 0f, 1f,
+        intArrayOf(Color.argb(a, 0, 0, 0), Color.argb((a * 0.62f).roundToInt(), 0, 0, 0), Color.argb((a * 0.22f).roundToInt(), 0, 0, 0), 0),
+        floatArrayOf(0f, 0.42f, 0.72f, 1f), Shader.TileMode.CLAMP)
+    shader.setLocalMatrix(Matrix().apply { setScale(rx, ry); postTranslate(cx, cy) })
+    drawRect(cx - rx, cy - ry, cx + rx, cy + ry, Paint().apply { this.shader = shader; isDither = true })
+}
+
+/** A vertical shade from [top] (at [alpha]) fading out at [bottom] (or the reverse when bottom < top). */
+internal fun Canvas.drawEdgeShade(left: Float, right: Float, top: Float, bottom: Float, alpha: Float) {
+    val a = (alpha * 255).roundToInt().coerceIn(0, 255)
+    val shader = LinearGradient(0f, top, 0f, bottom,
+        intArrayOf(Color.argb(a, 0, 0, 0), Color.argb((a * 0.45f).roundToInt(), 0, 0, 0), 0),
+        floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+    drawRect(left, min(top, bottom), right, max(top, bottom), Paint().apply { this.shader = shader; isDither = true })
+}
+
+/** White text with a soft shadow, for photos. */
+internal fun Paint.onPhoto(dp: Float, strength: Float = 1f): Paint = apply {
+    setShadowLayer(3.5f * dp, 0f, 1f * dp, Color.argb((90 * strength).roundToInt().coerceIn(0, 255), 0, 0, 0))
+}
 
 /** Shrinks [paint]'s text size until [text] fits [maxWidth] (never below [minSize]). */
 internal fun Paint.fitText(text: String, maxWidth: Float, minSize: Float) {
@@ -266,6 +369,19 @@ internal fun Paint.ellipsize(text: String, maxWidth: Float): String {
     return text.substring(0, end).trimEnd() + "…"
 }
 
+/**
+ * Text size at which [text] in Playfair numerals is [height] px tall by its real outline (the
+ * figures sit low in the font's box) and at most [maxWidth] wide.
+ */
+internal fun numeralSize(paint: Paint, text: String, height: Float, maxWidth: Float): Float {
+    val probe = Paint(paint).apply { textSize = 100f }
+    val b = Rect()
+    probe.getTextBounds(text, 0, text.length, b)
+    val byHeight = 100f * height / b.height().coerceAtLeast(1)
+    val byWidth = 100f * maxWidth / probe.measureText(text).coerceAtLeast(1f)
+    return min(byHeight, byWidth)
+}
+
 /** Linear blend of two ARGB colours. */
 internal fun blend(a: Int, b: Int, t: Float): Int {
     val u = t.coerceIn(0f, 1f)
@@ -280,13 +396,6 @@ internal fun blend(a: Int, b: Int, t: Float): Int {
 
 internal fun withAlpha(color: Int, alpha: Float): Int =
     (color and 0x00FFFFFF) or ((alpha.coerceIn(0f, 1f) * 255).roundToInt() shl 24)
-
-/** Thumbnail size to ask MediaStore for so a centre crop fills [w]×[h] px (at most 512 px). */
-internal fun thumbRequest(w: Float, h: Float): android.util.Size {
-    val edge = max(w, h).coerceAtLeast(16f)
-    val scale = min(1f, 512f / edge)
-    return android.util.Size(ceil(w * scale).toInt().coerceAtLeast(16), ceil(h * scale).toInt().coerceAtLeast(16))
-}
 
 /** A software ARGB_8888 copy if [bitmap] is a hardware (or other) bitmap a software canvas cannot draw. */
 internal fun softwareBitmap(bitmap: Bitmap?): Bitmap? {

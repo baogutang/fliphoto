@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The calendar's outline: its paper colour (shown only until the picture arrives) and the
+     launcher's widget corner radius, which clips the picture. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/widget_paper" />
+    <corners android:radius="@dimen/memory_widget_radius" />
+</shape>

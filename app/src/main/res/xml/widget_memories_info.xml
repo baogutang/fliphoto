@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- On This Day small book: 2×2, up to 3×3. -->
+<!-- On This Day (square): 2×2, up to 3×3. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/widget_memories_description"
     android:initialLayout="@layout/widget_memories"

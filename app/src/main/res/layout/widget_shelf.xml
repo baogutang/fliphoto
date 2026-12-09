@@ -1,45 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Bookshelf widget: base picture (plank), the row of books in a flipper, one tap area per book. -->
+<!-- Bookshelf widget: the shelf in a flipper, one tap area per book, the next books' spines. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_frame"
+    android:background="@drawable/widget_frame_photo"
     android:clipToOutline="true"
     android:forceDarkAllowed="false">
-
-    <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-        <ImageView android:id="@+id/sh_base_day" style="@style/WidgetDay"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-        <ImageView android:id="@+id/sh_base_night" style="@style/WidgetNight"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-    </FrameLayout>
 
     <ViewFlipper android:id="@+id/sh_flip"
         android:layout_width="match_parent" android:layout_height="match_parent"
         android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
-        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_shelf_out" >
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start">
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sh_0_day" style="@style/WidgetDay"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-        <ImageView android:id="@+id/sh_0_night" style="@style/WidgetNight"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
+            <ImageView android:id="@+id/sh_0"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
         </FrameLayout>
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
-            <ImageView android:id="@+id/sh_1_day" style="@style/WidgetDay"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
-        <ImageView android:id="@+id/sh_1_night" style="@style/WidgetNight"
-            android:layout_width="match_parent" android:layout_height="match_parent"
-            android:importantForAccessibility="no" android:scaleType="fitXY" />
+            <ImageView android:id="@+id/sh_1"
+                android:layout_width="match_parent" android:layout_height="match_parent"
+                android:importantForAccessibility="no" android:scaleType="fitXY" />
         </FrameLayout>
     </ViewFlipper>
 
-    <!-- One tap area per book (two rows of four, the unused ones hidden), then the "more books" strip. -->
+    <!-- One tap area per book (up to two shelves of four, the unused ones hidden so the rest share
+         the width as the books do), then the spines of the next books at the right end. -->
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
         <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical">
             <LinearLayout android:id="@+id/sh_row_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal">

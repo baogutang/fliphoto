@@ -10,22 +10,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
-import kotlin.math.ceil
-import kotlin.math.roundToInt
-
-/** Pixel size of a widget's bitmaps and how many pixels make one dp in them. */
-internal class PxPlan(val w: Int, val h: Int, val dp: Float)
-
-/**
- * Bitmap size for a widget of [size] dp: the screen's density, times [scale] (0.7 on a retry),
- * fitted into the per-bitmap budget for [bitmaps] full-size bitmaps in one update.
- */
-internal fun pxPlan(context: Context, size: WidgetDp, bitmaps: Float, scale: Float): PxPlan {
-    val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
-    val budget = budgetPerBitmap(WidgetSizes.screenPixels(context), ceil(bitmaps).toInt())
-    val (w, h) = fitPixelBudget((size.width * density * scale).roundToInt(), (size.height * density * scale).roundToInt(), budget)
-    return PxPlan(w, h, w / size.width.coerceAtLeast(1f))
-}
 
 /** A custom book with the photos of it that are still in the library, in the book's order. */
 internal class ResolvedCustom(val record: CustomBookRecord, val ids: List<Long>)
@@ -122,18 +106,19 @@ internal fun yearCover(context: Context, key: LibraryKey, year: Int, customPhoto
     return firstPlain ?: first
 }
 
-/** Thickness of a book's page block by its photo count, as in the app. */
-internal fun thicknessOf(count: Int): Float = ((count.coerceIn(6, 300) - 6) / 294f).coerceIn(0.22f, 1f)
-
 // ------------------------------------------------------------------------------------------ memories
 
-/** Today's memories (ids, in turn order) and which step of the ladder they came from. */
-internal class MemoryList(val tier: MemoryTier, val ids: List<Long>)
+/**
+ * Today's memories (ids, in turn order), which step of the ladder they came from, and the same
+ * ids with the landscape and square ones first, for the wide widget ([wideFirst]).
+ */
+internal class MemoryList(val tier: MemoryTier, val ids: List<Long>, val wideIds: List<Long> = ids)
 
 internal object MemoryCandidates {
     private const val Stamp = "mem_stamp"
     private const val Ids = "mem_ids"
     private const val Tier = "mem_tier"
+    private const val Wide = "mem_wide"
 
     /**
      * Today's memories. Kept in the widget preferences for the same library state and day (see
@@ -146,7 +131,8 @@ internal object MemoryCandidates {
         if (cacheValid(prefs.getString(Stamp, null), key, day)) {
             val tier = runCatching { MemoryTier.valueOf(prefs.getString(Tier, null).orEmpty()) }.getOrNull()
             val ids = prefs.getString(Ids, null)?.split(',')?.mapNotNull { it.toLongOrNull() }
-            if (tier != null && ids != null) return MemoryList(tier, ids)
+            val wide = prefs.getString(Wide, null)?.split(',')?.mapNotNull { it.toLongOrNull() }
+            if (tier != null && ids != null && wide != null && wide.size == ids.size) return MemoryList(tier, ids, wide)
         }
         val index = WidgetLibrary.dateIndex(context, key)
         val ladder = memoryLadder(
@@ -162,55 +148,59 @@ internal object MemoryCandidates {
         val rows = PhotoRepository.loadByIds(context, ids).associateBy { it.id }
         val clean = ids.filter { rows[it]?.isScreenshot == false }
         if (clean.isNotEmpty()) ids = clean
-        val list = MemoryList(ladder.tier, ids)
+        val wide = wideFirst(ids) { id -> rows[id]?.let { suitsWide(it.width, it.height) } ?: false }
+        val list = MemoryList(ladder.tier, ids, wide)
         prefs.edit()
             .putString(Stamp, cacheStamp(key, day))
             .putString(Tier, ladder.tier.name)
             .putString(Ids, ids.joinToString(","))
+            .putString(Wide, wide.joinToString(","))
             .apply()
         return list
     }
 
     fun forget(context: Context) {
-        context.getSharedPreferences(WidgetPrefs, Context.MODE_PRIVATE).edit().remove(Stamp).remove(Ids).remove(Tier).apply()
+        context.getSharedPreferences(WidgetPrefs, Context.MODE_PRIVATE).edit().remove(Stamp).remove(Ids).remove(Tier).remove(Wide).apply()
     }
 }
 
-/** A memory to show: the photo, its thumbnail and the words that go with it. */
+/** A memory to show: the photo, its picture (at least the size it is drawn at) and the words that go with it. */
 internal class Memory(
     val photo: Photo,
-    val thumb: Bitmap,
+    val image: Bitmap,
     val tier: MemoryTier,
     val yearsAgo: Int,
     val year: Int,
 )
 
 /**
- * Up to [count] memories from [list] starting at [start], skipping rows that are gone or whose
- * thumbnail cannot be read. [size] is the thumbnail to ask for.
+ * Up to [count] memories from [ids] starting at [start], skipping rows that are gone or whose
+ * picture cannot be read. The k-th one found is decoded to fill [boxOf] (k) px.
  */
 internal fun loadMemories(
     context: Context,
-    list: MemoryList,
+    ids: List<Long>,
+    tier: MemoryTier,
     start: Int,
     count: Int,
-    size: android.util.Size,
     today: LocalDate,
     zone: ZoneId,
+    boxOf: (Int) -> Pair<Int, Int>,
 ): List<Memory> {
-    if (list.ids.isEmpty() || start < 0) return emptyList()
-    val n = list.ids.size
+    if (ids.isEmpty() || start < 0) return emptyList()
+    val n = ids.size
     val wanted = ArrayList<Long>()
-    for (k in 0 until minOf(n, count + 6)) wanted += list.ids[(start + k) % n]
+    for (k in 0 until minOf(n, count + 6)) wanted += ids[(start + k) % n]
     val rows = PhotoRepository.loadByIds(context, wanted).associateBy { it.id }
     val out = ArrayList<Memory>()
     for (id in wanted) {
         if (out.size >= count) break
         val photo = rows[id] ?: continue
         if (out.any { it.photo.id == id }) continue
-        val thumb = WidgetLibrary.thumbnail(context, photo.uri, size) ?: continue
+        val (w, h) = boxOf(out.size)
+        val image = WidgetLibrary.photo(context, photo, w, h) ?: continue
         val year = Instant.ofEpochMilli(photo.dateMillis).atZone(zone).year
-        out += Memory(photo, thumb, list.tier, (today.year - year).coerceAtLeast(0), year)
+        out += Memory(photo, image, tier, (today.year - year).coerceAtLeast(0), year)
     }
     return out
 }
