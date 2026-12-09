@@ -9,7 +9,7 @@ iOS / iPadOS 随包分发同一份 Playfair Display 字体（`PlayfairDisplay.tt
 - **Apache 2.0**（全部 Gradle 依赖、Gradle Wrapper）：可以并入 GPL-3.0 的作品（Apache 2.0 与 GPLv3 兼容，与 GPLv2 不兼容）。
 - **CC0 1.0**（Kenney 音效）：放弃版权，没有限制。
 - **SIL OFL 1.1**（四个字体）：字体以独立文件原样打包、不与程序代码合并，属于和 GPL 程序一起分发的聚合，这是常见做法。需要遵守的只有 OFL 本身：保留版权和许可声明，不单独出售字体，修改后的字体不能再叫保留的字体名。
-- **本项目生成的素材**（`sfx_trash_whoosh.wav`、`bgm_atelier_warm.wav`、`tex_paper.png`、`tex_cloth.png`、图标）：没有用到第三方素材，随本项目按 GPL-3.0 分发。
+- **本项目生成的素材**（`sfx_trash_whoosh.wav`、`bgm_atelier_warm.wav`、`tex_paper.png`、`tex_cloth.png`、小组件示例照片和预览图、图标）：没有用到第三方素材，随本项目按 GPL-3.0 分发。
 
 ## 字体（`app/src/main/res/font/`）
 
@@ -41,6 +41,15 @@ Kenney 素材地址：https://kenney.nl/assets/rpg-audio
 | 文件 | 说明 |
 |---|---|
 | `tex_paper.png` `tex_cloth.png` | 512×512 灰度纸纹、书布纹（叠加混合用，平均 50% 灰）。2026-12-08 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成：只给了文字要求（无参考图），出图后由 Codex 拉平光照、融合四边以便平铺，得到 1024×1024 的原图，再缩成 512×512。核对结果：仓库里的两个文件与出图工作目录里的 `tex_paper_final.png`、`tex_cloth_final.png` 逐字节相同；把 1024 原图缩到 512 后与成品逐像素比较，中心区域相关系数 0.99 以上（纸纹四边因融合处理略有不同）；两次出图的运行记录里都是内置出图工具生成的文件被复制成原图。出图要求和过程文件不在仓库里 |
+
+## 小组件预览图与示例照片
+
+| 文件 | 说明 |
+|---|---|
+| `app/src/debug/assets/widget_samples/s01_sky.jpg` … `s10_hills.jpg` | 10 张 192×192 的示例“照片”（天空、海、咖啡、绿植、窗影、日落、街角、书桌、花、山坡），只在 debug 包里，供小组件实验页和导出预览图用。2026-12-09 由本项目用 `scripts/dev/codex-art.sh` 交给 Codex 的内置出图工具生成：只给了文字要求（无参考图；要求原创、无人物、无文字、无商标和可辨认地标），出图工具生成的文件被复制成 320×320 的原图，再缩成 192×192 JPEG。运行记录里每张原图都来自内置出图工具的 `generated_images` 目录。出图要求和过程文件不在仓库里 |
+| `app/src/main/res/drawable-nodpi/widget_preview_*.webp`（以及 `drawable-night-nodpi`、`drawable-zh-nodpi`、`drawable-zh-night-nodpi` 下的同名文件） | 小组件选择器里的预览图。由小组件自己的绘制代码画出（debug 包实验页 `-e screen widgets -e export 1` 导出），照片部分只用上面的示例照片，书名、日期等文字来自本项目的字符串和 Playfair Display 字体；英文 / 简体、浅色 / 深色各一套，转成 WebP |
+
+以上素材没有用到第三方图片，随本项目按 GPL-3.0 分发。
 
 ## 图像嵌入模型（`app/src/main/assets/models/`）
 

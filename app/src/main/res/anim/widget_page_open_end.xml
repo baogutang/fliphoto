@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A left-hand page arrives: once the page on the right has risen to the spine, it comes down
+     over the old one from its right edge. -->
+<scale xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/decelerate_quad"
+    android:startOffset="300"
+    android:duration="300"
+    android:fromXScale="0" android:toXScale="1" android:fromYScale="1" android:toYScale="1"
+    android:pivotX="100%" android:pivotY="50%" />

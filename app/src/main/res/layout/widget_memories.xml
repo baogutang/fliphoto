@@ -1,72 +1,70 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- On This Day small book widget: base picture (book body), the cover in a flipper, tap areas. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_memories_background"
-    android:clipToOutline="true">
+    android:background="@drawable/widget_frame"
+    android:clipToOutline="true"
+    android:forceDarkAllowed="false">
 
-    <ImageView
-        android:id="@+id/memory_image"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:importantForAccessibility="no"
-        android:scaleType="centerCrop"
-        android:visibility="gone" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+        <ImageView android:id="@+id/mem_base_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/mem_base_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+    </FrameLayout>
 
-    <FrameLayout
-        android:id="@+id/memory_shade"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@drawable/widget_memories_shade"
-        android:visibility="gone" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="6dp"
-        android:paddingBottom="7dp">
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-            <TextView
-                android:id="@+id/memory_title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-black"
-                android:maxLines="2"
-                android:ellipsize="end"
-                android:text="@string/widget_memories_title"
-                android:textColor="#FFFFFFFF"
-                android:textSize="15sp" />
-            <TextView
-                android:id="@+id/memory_date"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:textColor="#FFE7E7E7"
-                android:textSize="11sp"
-                android:maxLines="2"
-                android:ellipsize="end" />
+    <LinearLayout android:id="@+id/mem_bx"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:gravity="end" android:weightSum="1">
+        <LinearLayout android:id="@+id/mem_by"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="bottom" android:weightSum="1">
+            <LinearLayout android:id="@+id/mem_bw"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:orientation="horizontal" android:gravity="start" android:weightSum="1">
+                <LinearLayout android:id="@+id/mem_bh"
+                    android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="top" android:weightSum="1">
+                    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                    <ViewFlipper android:id="@+id/mem_flip"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start" >
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/mem_0_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/mem_0_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/mem_1_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/mem_1_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+    </ViewFlipper>
+                    </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
         </LinearLayout>
-
-        <ImageButton
-            android:id="@+id/memory_refresh"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="@android:color/transparent"
-            android:contentDescription="@string/widget_memories_refresh"
-            android:padding="12dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/widget_memories_refresh"
-            android:visibility="gone" />
     </LinearLayout>
+
+    <FrameLayout android:id="@+id/mem_click_open" android:layout_width="match_parent" android:layout_height="match_parent" />
+    <!-- The turn mark's corner (the rest of the widget falls through to the area below). -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="62" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="38" android:orientation="horizontal">
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="55" />
+            <FrameLayout android:id="@+id/mem_click_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="45" />
+        </LinearLayout>
+    </LinearLayout>
+
 </FrameLayout>

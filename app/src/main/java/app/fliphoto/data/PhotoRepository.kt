@@ -68,10 +68,120 @@ object PhotoRepository {
         return out.sortedByDescending { it.dateMillis }
     }
 
+    /**
+     * Images and videos whose own date falls in [fromMillis, untilMillis), oldest first. Same
+     * rows and fields as [load], but MediaStore only scans that window (widgets, one month).
+     */
+    fun loadRange(context: Context, fromMillis: Long, untilMillis: Long, includeVideos: Boolean = true): List<Photo> {
+        val (selection, args) = rangeSelection(fromMillis, untilMillis)
+        val out = ArrayList<Photo>()
+        val seen = HashSet<Long>()
+        val keep = { p: Photo -> if (p.dateMillis in fromMillis until untilMillis && seen.add(p.id)) out += p }
+        runCatching { queryCollection(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, selection, args, keep) }
+        if (includeVideos) runCatching { queryCollection(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, selection, args, keep) }
+        return out.sortedBy { it.dateMillis }
+    }
+
+    /** The rows with these ids (images and videos), in no particular order; missing ids are skipped. */
+    fun loadByIds(context: Context, ids: Collection<Long>): List<Photo> {
+        if (ids.isEmpty()) return emptyList()
+        val out = ArrayList<Photo>(ids.size)
+        val seen = HashSet<Long>()
+        for (chunk in ids.distinct().chunked(400)) {
+            val selection = "${MediaStore.MediaColumns._ID} IN (${chunk.joinToString(",")})"
+            val keep = { p: Photo -> if (seen.add(p.id)) out += p }
+            runCatching { queryCollection(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false, selection, null, keep) }
+            runCatching { queryCollection(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, selection, null, keep) }
+        }
+        return out
+    }
+
+    /** Ids and dates of every image and video, nothing else: the cheapest full pass over the library. */
+    class DateIndex(val ids: LongArray, val dates: LongArray, val videos: BooleanArray) {
+        val size: Int get() = ids.size
+    }
+
+    /**
+     * [DateIndex] of the library with the same rules as [load] (FliPhoto's own exports and empty
+     * files left out, the same date fallbacks), reading four columns instead of fourteen.
+     */
+    fun loadDateIndex(context: Context): DateIndex {
+        val ids = ArrayList<Long>(4096)
+        val dates = ArrayList<Long>(4096)
+        val videos = ArrayList<Boolean>(4096)
+        val seen = HashSet<Long>(4096)
+        val selection = "${MediaStore.MediaColumns.SIZE} > 0 AND ($ExportFilter)"
+        for ((base, video) in listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI to false,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI to true,
+        )) runCatching {
+            val cols = arrayOf(
+                MediaStore.MediaColumns._ID,
+                MediaStore.MediaColumns.DATE_TAKEN,
+                MediaStore.MediaColumns.DATE_MODIFIED,
+                MediaStore.MediaColumns.DATE_ADDED,
+            )
+            context.contentResolver.query(base, cols, selection, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val ms = dateOfRow(c.getLong(1), c.getLong(2), c.getLong(3))
+                    if (ms <= 0L) continue
+                    val id = c.getLong(0)
+                    if (!seen.add(id)) continue
+                    ids += id
+                    dates += ms
+                    videos += video
+                }
+            }
+        }
+        return DateIndex(ids.toLongArray(), dates.toLongArray(), videos.toBooleanArray())
+    }
+
+    /** Rows whose taken / modified / added date (whichever [dateOfRow] would use) is in the window. */
+    private fun rangeSelection(fromMillis: Long, untilMillis: Long): Pair<String, Array<String>> {
+        val taken = MediaStore.MediaColumns.DATE_TAKEN
+        val modified = MediaStore.MediaColumns.DATE_MODIFIED
+        val added = MediaStore.MediaColumns.DATE_ADDED
+        val noTaken = "($taken IS NULL OR $taken <= $TakenFloor)"
+        val noModified = "($modified IS NULL OR $modified <= $ModifiedFloor)"
+        val selection = "($taken >= ? AND $taken < ?) OR " +
+            "($noTaken AND $modified >= ? AND $modified < ?) OR " +
+            "($noTaken AND $noModified AND $added >= ? AND $added < ?)"
+        val fromS = (fromMillis / 1000L).toString()
+        val untilS = ((untilMillis + 999L) / 1000L).toString()
+        return selection to arrayOf(fromMillis.toString(), untilMillis.toString(), fromS, untilS, fromS, untilS)
+    }
+
+    private const val TakenFloor = 946_684_800_000L
+    private const val ModifiedFloor = 946_684_800L
+
+    /** SQL twin of [isAppExportRelativePath] (LIKE is case-insensitive for ASCII). */
+    private val ExportFilter = run {
+        val path = MediaStore.MediaColumns.RELATIVE_PATH
+        "$path IS NULL OR (" + AppExportRelativeDirs.joinToString(" AND ") { dir ->
+            "$path NOT LIKE '$dir' AND $path NOT LIKE '$dir/%' AND $path NOT LIKE '/$dir/%'"
+        } + ")"
+    }
+
+    private fun dateOfRow(taken: Long, modified: Long, added: Long): Long = when {
+        taken > TakenFloor -> taken
+        modified > ModifiedFloor -> modified * 1000L
+        added > 0L -> added * 1000L
+        else -> 0L
+    }
+
     private fun queryCollection(
         context: Context,
         base: android.net.Uri,
         isVideo: Boolean,
+        emit: (Photo) -> Unit,
+    ) = queryCollection(context, base, isVideo, null, null, emit)
+
+    private fun queryCollection(
+        context: Context,
+        base: android.net.Uri,
+        isVideo: Boolean,
+        selection: String?,
+        selectionArgs: Array<String>?,
         emit: (Photo) -> Unit,
     ) {
         val cols = mutableListOf(
@@ -91,7 +201,7 @@ object PhotoRepository {
         if (isVideo) cols += MediaStore.Video.VideoColumns.DURATION
         val order = "${MediaStore.MediaColumns.DATE_TAKEN} DESC, ${MediaStore.MediaColumns.DATE_ADDED} DESC"
 
-        context.contentResolver.query(base, cols.toTypedArray(), null, null, order)?.use { c ->
+        context.contentResolver.query(base, cols.toTypedArray(), selection, selectionArgs, order)?.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
             val iTaken = c.getColumnIndex(MediaStore.MediaColumns.DATE_TAKEN)
             val iMod = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
@@ -113,12 +223,7 @@ object PhotoRepository {
                 val taken = if (iTaken >= 0) c.getLong(iTaken) else 0L
                 val modified = if (iMod >= 0) c.getLong(iMod) else 0L
                 val added = if (iAdded >= 0) c.getLong(iAdded) else 0L
-                val ms = when {
-                    taken > 946_684_800_000L -> taken
-                    modified > 946_684_800L -> modified * 1000L
-                    added > 0L -> added * 1000L
-                    else -> 0L
-                }
+                val ms = dateOfRow(taken, modified, added)
                 if (ms <= 0L) continue
                 val size = if (iSize >= 0) c.getLong(iSize) else 0L
                 if (size <= 0L) continue
@@ -319,7 +424,7 @@ object PhotoRepository {
         }
     }
 
-    private fun pickBestCover(photos: List<Photo>): Photo {
+    internal fun pickBestCover(photos: List<Photo>): Photo {
         return photos.firstOrNull { !it.isScreenshot && it.width >= 1000 && it.height >= 1000 }
             ?: photos.firstOrNull { !it.isScreenshot }
             ?: photos.first()

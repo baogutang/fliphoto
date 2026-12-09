@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="WidgetDay">
+        <item name="android:visibility">gone</item>
+    </style>
+    <style name="WidgetNight">
+        <item name="android:visibility">visible</item>
+    </style>
+
+    <!-- A deep warm grey, not black: the books keep an outline on black wallpapers. -->
+    <color name="widget_stage">#FF201F1E</color>
+    <color name="widget_stage_tint">#00000000</color>
+</resources>

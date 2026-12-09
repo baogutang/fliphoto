@@ -54,13 +54,10 @@
     <string name="cleanup_trash_no_permanent">FliPhoto 没有永久删除功能。</string>
     <string name="widget_memories_title">那年今日</string>
     <string name="widget_memories_short">今日</string>
-    <string name="widget_memories_description">在桌面看往年今天的照片</string>
+    <string name="widget_memories_description">一本小精装书，封面是往年今天的照片，点右下角换一张</string>
     <string name="widget_memories_fallback">本月照片</string>
-    <string name="widget_memories_empty">往年今天和本月都没有照片</string>
     <string name="widget_memories_permission">点这里允许访问相册</string>
     <string name="widget_memories_refresh">换一张</string>
-    <string name="widget_memories_preview_title">3 年前的今天</string>
-    <string name="widget_memories_preview_date">2023年8月22日</string>
     <plurals name="cleanup_wheel_group_count">
         <item quantity="other">%1$d 张相似</item>
     </plurals>
@@ -213,4 +210,30 @@
     <string name="video_remaining">-%1$s</string>
     <string name="yearbook_share">分享年度影集</string>
     <string name="yearbook_photo_index">%1$d / %2$d</string>
+    <!-- 桌面小组件 -->
+    <string name="widget_calendar_label">月历翻页书</string>
+    <string name="widget_calendar_description">一本摊开的月历书，每天一张照片，在桌面上就能翻月</string>
+    <string name="widget_spread_label">那年今日 · 相册书</string>
+    <string name="widget_spread_description">往年今天的照片从书里抽出来，点右下角换一张</string>
+    <string name="widget_memories_label">那年今日 · 小书</string>
+    <string name="widget_shelf_label">书架</string>
+    <string name="widget_shelf_description">自己做的书、收藏和年份书立在书架上，点哪本就翻开哪本</string>
+    <string name="widget_prev_month">上个月</string>
+    <string name="widget_next_month">下个月</string>
+    <string name="widget_this_month">回到本月</string>
+    <string name="widget_open_month">在书里打开%1$s</string>
+    <string name="widget_next_shelf">换一组</string>
+    <string name="widget_open_book">打开%1$s</string>
+    <string name="widget_empty_library">还没有照片</string>
+    <string name="widget_tier_this_month">本月精选</string>
+    <string name="widget_tier_recent">最近的照片</string>
+    <plurals name="widget_memories_years_short">
+        <item quantity="other">%1$d 年前</item>
+    </plurals>
+    <plurals name="widget_memories_years_week">
+        <item quantity="other">%1$d 年前的这几天</item>
+    </plurals>
+    <plurals name="widget_memories_years_month">
+        <item quantity="other">%1$d 年前的这个月</item>
+    </plurals>
 </resources>

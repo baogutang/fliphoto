@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A left-hand page leaves: it swings up toward the spine at its right edge. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:interpolator="@android:interpolator/accelerate_quad"
+    android:duration="300"
+    android:shareInterpolator="true">
+    <scale android:fromXScale="1" android:toXScale="0" android:fromYScale="1" android:toYScale="1"
+        android:pivotX="100%" android:pivotY="50%" />
+    <alpha android:fromAlpha="1" android:toAlpha="0.7" />
+</set>

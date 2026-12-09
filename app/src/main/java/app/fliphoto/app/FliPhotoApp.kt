@@ -179,8 +179,13 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
             app.cancelAutoOpen()
             app.flight.end()
             app.curtain.gateOpen = false
-            val book = next.firstOrNull { it.id == PhotoRepository.OnThisDayBookId }
-            if (book != null) {
+            val target = pendingMemory.bookId
+            val book = next.firstOrNull { it.id == (target ?: PhotoRepository.OnThisDayBookId) }
+            if (book != null && target != null) {
+                // A book from a widget: at the page it asked for, or where the shelf would open it.
+                val page = if (pendingMemory.bookPage < 0) AppState.autoOpenPage(book) else pendingMemory.bookPage
+                nav.resetTo(Route.Book(book.id, page.coerceIn(0, book.months.size)))
+            } else if (book != null) {
                 val index = book.months.indexOfFirst { month -> month.photos.any { it.id == pendingMemory.photoId } }
                 nav.resetTo(Route.Book(book.id, (index + 1).coerceAtLeast(1)))
             } else {

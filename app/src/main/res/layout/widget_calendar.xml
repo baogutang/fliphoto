@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Calendar book widget: base picture, each page in two flippers (forward / back), tap areas. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_frame"
+    android:clipToOutline="true"
+    android:forceDarkAllowed="false">
+
+    <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+        <ImageView android:id="@+id/cal_base_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cal_base_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+    </FrameLayout>
+
+    <!-- The left page: back (old page folds up to the spine) and forward (new page comes down from it). -->
+    <LinearLayout android:id="@+id/cl_bx"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:gravity="end" android:weightSum="1">
+        <LinearLayout android:id="@+id/cl_by"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="bottom" android:weightSum="1">
+            <LinearLayout android:id="@+id/cl_bw"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:orientation="horizontal" android:gravity="start" android:weightSum="1">
+                <LinearLayout android:id="@+id/cl_bh"
+                    android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="top" android:weightSum="1">
+                    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                    <ViewFlipper android:id="@+id/cl_flip_back"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_end" >
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cl_b0_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cl_b0_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cl_b1_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cl_b1_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+    </ViewFlipper><ViewFlipper android:id="@+id/cl_flip_fwd"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
+        android:inAnimation="@anim/widget_page_open_end" android:outAnimation="@anim/widget_page_hold" android:visibility="invisible">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cl_f0_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cl_f0_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cl_f1_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cl_f1_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+    </ViewFlipper>
+                    </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- The right page: forward (old page folds up to the spine) and back (new page comes down from it). -->
+    <LinearLayout android:id="@+id/cal_bx"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:gravity="end" android:weightSum="1">
+        <LinearLayout android:id="@+id/cal_by"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="bottom" android:weightSum="1">
+            <LinearLayout android:id="@+id/cal_bw"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:orientation="horizontal" android:gravity="start" android:weightSum="1">
+                <LinearLayout android:id="@+id/cal_bh"
+                    android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+                    android:orientation="vertical" android:gravity="top" android:weightSum="1">
+                    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+                    <ViewFlipper android:id="@+id/cal_flip_next"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
+        android:inAnimation="@anim/widget_page_hold" android:outAnimation="@anim/widget_page_fold_start" >
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cal_n0_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cal_n0_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cal_n1_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cal_n1_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+    </ViewFlipper><ViewFlipper android:id="@+id/cal_flip_prev"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:autoStart="false" android:measureAllChildren="true" android:animateFirstView="false"
+        android:inAnimation="@anim/widget_page_open_start" android:outAnimation="@anim/widget_page_hold" android:visibility="invisible">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cal_p0_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cal_p0_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <ImageView android:id="@+id/cal_p1_day" style="@style/WidgetDay"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/cal_p1_night" style="@style/WidgetNight"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" android:scaleType="fitXY" />
+        </FrameLayout>
+    </ViewFlipper>
+                    </FrameLayout>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Tap areas: left page (top: back to this month; bottom: the ear, a month back), right page
+         (open the book), and the ear at its bottom-right corner (a month forward). -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="315" android:orientation="vertical">
+            <FrameLayout android:id="@+id/cal_click_today" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="66" />
+            <FrameLayout android:id="@+id/cal_click_prev" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="34" />
+        </LinearLayout>
+        <FrameLayout android:id="@+id/cal_click_body" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="685" />
+    </LinearLayout>
+    <!-- The turn mark's corner (the rest of the widget falls through to the area below). -->
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="66" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="34" android:orientation="horizontal">
+            <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="80" />
+            <FrameLayout android:id="@+id/cal_click_next" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="20" />
+        </LinearLayout>
+    </LinearLayout>
+
+</FrameLayout>
