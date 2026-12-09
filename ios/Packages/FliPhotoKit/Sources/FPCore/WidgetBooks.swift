@@ -80,13 +80,17 @@ public struct WidgetCalendarPage: Hashable, Sendable, Codable, Identifiable {
     public let spine: BookSpineColor
     public let note: String?
     public let dayCovers: [Int: WidgetThumbnail]
+    /// The month's cover photo for the calendar's column (`WidgetCoverChoice.monthCoverDay`), read larger
+    /// than a day's cell. Absent in snapshots written before it existed.
+    public let cover: WidgetThumbnail?
 
     public init(month: WidgetMonth, spine: BookSpineColor, note: String? = nil,
-                dayCovers: [Int: WidgetThumbnail] = [:]) {
+                dayCovers: [Int: WidgetThumbnail] = [:], cover: WidgetThumbnail? = nil) {
         self.month = month
         self.spine = spine
         self.note = note
         self.dayCovers = dayCovers
+        self.cover = cover
     }
 }
 
@@ -119,19 +123,27 @@ public enum WidgetShelfSelection {
             + books.filter { $0.kind == .year }.sorted { ($0.year ?? 0) > ($1.year ?? 0) }
     }
 
-    /// Resolve the anchor against the latest shelf, keeping the group boundaries stable on each family.
-    /// The last group is filled from the books before it, so a shelf never shows one book alone.
-    public static func group(_ books: [WidgetShelfBook], capacity: Int, anchor: String?) -> [WidgetShelfBook] {
-        guard !books.isEmpty, capacity > 0 else { return [] }
-        let index = books.firstIndex { $0.id == anchor } ?? 0
-        let start = min(index - index % capacity, max(0, books.count - capacity))
-        return Array(books.dropFirst(start).prefix(capacity))
+    /// The page of `slots` books holding the anchor (the first page if the anchor is gone). Pages are
+    /// fixed runs of the shelf, so a short last page keeps its books' size and stands where a full one does.
+    public static func group(_ books: [WidgetShelfBook], slots: Int, anchor: String?) -> [WidgetShelfBook] {
+        guard !books.isEmpty, slots > 0 else { return [] }
+        let range = WidgetShelfLayout.page(total: books.count, slots: slots, page: page(books, slots: slots, anchor: anchor))
+        return Array(books[range])
     }
 
-    public static func nextAnchor(_ books: [WidgetShelfBook], capacity: Int, anchor: String?) -> String? {
-        guard capacity > 0, books.count > capacity else { return nil }
-        let index = books.firstIndex { $0.id == anchor } ?? 0
-        let start = index - index % capacity
-        return start < books.count - capacity ? books[start + capacity].id : books[0].id
+    /// The first book of the page after the anchor's (wrapping to the first page), or nil on a one-page shelf.
+    public static func nextAnchor(_ books: [WidgetShelfBook], slots: Int, anchor: String?) -> String? {
+        guard slots > 0, books.count > slots else { return nil }
+        let range = WidgetShelfLayout.page(total: books.count, slots: slots, page: page(books, slots: slots, anchor: anchor) + 1)
+        return books[range.lowerBound].id
+    }
+
+    /// The first book of the page after the anchor's, if any (the book peeking in at the right edge).
+    public static func next(_ books: [WidgetShelfBook], slots: Int, anchor: String?) -> WidgetShelfBook? {
+        nextAnchor(books, slots: slots, anchor: anchor).flatMap { id in books.first { $0.id == id } }
+    }
+
+    private static func page(_ books: [WidgetShelfBook], slots: Int, anchor: String?) -> Int {
+        (books.firstIndex { $0.id == anchor } ?? 0) / slots
     }
 }

@@ -36,14 +36,6 @@ enum WidgetPageChannel: String, Sendable {
         default: .shelfMedium
         }
     }
-
-    var shelfCapacity: Int {
-        switch self {
-        case .shelfSmall: 1
-        case .shelfLarge: 6
-        default: 4
-        }
-    }
 }
 
 struct WidgetPageSelection: Codable, Sendable {

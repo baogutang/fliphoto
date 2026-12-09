@@ -7,24 +7,29 @@ import WidgetKit
 
 // MARK: - Palette
 
-/// Colours of the widgets' paper, ink and night surfaces. Photos are never tinted.
+/// Colours of the widgets' paper, ink and night surfaces (Android `WidgetInk`). Photos are never tinted.
 enum WidgetPalette {
-    static func paper(_ dark: Bool) -> Color { StageColor(rgb: dark ? 0x2A2622 : 0xF8F2E4).color }
-    static func paperDeep(_ dark: Bool) -> Color { StageColor(rgb: dark ? 0x221E1B : 0xEDE3CF).color }
-    static func cell(_ dark: Bool) -> Color { StageColor(rgb: dark ? 0x37312B : 0xEFE6D3).color }
-    static func ink(_ dark: Bool) -> Color { StageColor(rgb: dark ? 0xF4EDDF : 0x2A241E).color }
-    static func inkSoft(_ dark: Bool) -> Color { StageColor(rgb: dark ? 0xB9AF9E : 0x7B705F).color }
-    static func weekend(_ dark: Bool) -> Color { StageColor(rgb: dark ? 0xF08C80 : 0xC63F37).color }
+    private static func color(_ rgb: UInt32) -> Color { StageColor(rgb: rgb).color }
+
+    static func hairline(_ dark: Bool) -> Color { color(WidgetInk.hairline(dark: dark)) }
+    static func ink(_ dark: Bool) -> Color { color(WidgetInk.ink(dark: dark)) }
+    static func inkSoft(_ dark: Bool) -> Color { color(WidgetInk.inkSoft(dark: dark)) }
+    static func under(_ dark: Bool) -> UInt32 { WidgetInk.under(dark: dark) }
+    static func paperBack(_ dark: Bool) -> UInt32 { WidgetInk.paperBack(dark: dark) }
     static let night = StageColor(rgb: 0x15120F).color
 
-    /// The month's theme colour, lifted a little on dark paper so it keeps its punch.
+    /// The month's theme colour as dark (or, at night, as light) as large type on this paper needs.
     static func month(_ month: Int, dark: Bool) -> Color {
-        let base = Stage.monthColor(month)
-        return (dark ? base.mixed(with: .white, 0.16) : base).color
+        color(WidgetInk.monthInk(Stage.monthColor(month).argb & 0xFF_FFFF, dark: dark))
     }
 
-    static func spine(_ spine: BookSpineColor) -> Color { StageColor(rgb: spine.rgb).color }
-    static func spineDeep(_ spine: BookSpineColor) -> Color { StageColor(rgb: spine.deepRGB).color }
+    /// The month's colour for small type (weekend dates, the "this month" link, today's dot).
+    static func monthType(_ month: Int, dark: Bool) -> Color {
+        color(WidgetInk.monthInk(Stage.monthColor(month).argb & 0xFF_FFFF, dark: dark, target: 4.5))
+    }
+
+    /// A book without a photo: its spine colour, quietened.
+    static func plainCover(_ spine: BookSpineColor) -> Color { color(WidgetInk.plainCover(spine.rgb)) }
 }
 
 extension View {
@@ -37,18 +42,9 @@ extension View {
 
 // MARK: - Bundled art
 
-/// Art shipped in the extension: the twelve seasonal corner paintings and the gallery sample photos.
-/// Everything is decoded down to the pixels a family needs (the extension has about 30 MB).
+/// The gallery sample photos shipped in the extension, decoded down to the pixels a family needs (the
+/// extension has about 30 MB).
 enum WidgetArt {
-    static func image(_ name: String, ext: String, pixels: Int) -> CGImage? {
-        guard let url = Bundle.main.url(forResource: name, withExtension: ext) else { return nil }
-        return WidgetImageEncoder.downsampleImage(at: url, maxPixelSize: max(16, pixels))
-    }
-
-    static func season(_ month: Int, pixels: Int) -> CGImage? {
-        image(String(format: "widget_season_%02d", min(max(month, 1), 12)), ext: "webp", pixels: pixels)
-    }
-
     static let sampleCount = 14
 
     /// Gallery sample photo `index` (wraps) decoded to aspect-fill `target` pixels, or a plain warm wash
@@ -147,61 +143,86 @@ struct WidgetYearHeading: View {
 
 // MARK: - Paper
 
-/// The calendar's page: warm white with a fine fibre (dark paper at night, never black).
+/// The calendar's and the shelf's paper: warm white with a fine fibre (a deep warm grey at night, never black).
+///
+/// At night the Home Screen lights a widget's background from above (from iOS 26; measured on the iOS 27.2
+/// simulator, where a background drawn #2A2724 came out #44423F at the top and #34322F at the foot while the
+/// type on it kept its colour). So there the paper is laid deeper, ``WidgetInk/paperDarkUnderGlass``: it comes
+/// out about #2A2724 on average, as on Android, and the hairlines and the month colours, chosen against that
+/// paper, keep their contrast.
 struct WidgetPaper: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let dark = scheme == .dark
-        WidgetPalette.paper(dark)
-            .overlay {
-                RadialGradient(colors: [.clear, WidgetPalette.paperDeep(dark).opacity(0.55)],
-                               center: .center, startRadius: 60, endRadius: 420)
-            }
-            .stageGrain(.paper, alpha: dark ? 0.22 : 0.32)
+        StageColor(rgb: dark ? Self.night : WidgetInk.paperLight).color
+            .stageGrain(.paper, alpha: dark ? 0.22 : 0.30)
     }
-}
 
-/// A seasonal painting growing out of the bottom-leading corner.
-struct WidgetSeasonArt: View {
-    let month: Int
-    let side: CGFloat
-
-    var body: some View {
-        if let image = WidgetArt.season(month, pixels: Int(side * 3)) {
-            Image(decorative: image, scale: 1)
-                .resizable()
-                .widgetAccentedRenderingMode(.accentedDesaturated)
-                .frame(width: side, height: side)
-                .accessibilityHidden(true)
-        }
+    private static var night: UInt32 {
+        if #available(iOS 26, *) { WidgetInk.paperDarkUnderGlass } else { WidgetInk.paperDark }
     }
 }
 
 // MARK: - Page curl
 
-/// The corner of a page turned up at the top-trailing corner. `radius` is the widget's corner radius:
-/// the flap is the reflection of the rounded corner that was folded over.
+/// The corner of a page turned up at the top-trailing corner (Android `CalendarArt.drawCurl`'s colours).
+/// `radius` is the widget's corner radius: the flap is the reflection of the rounded corner folded over.
 struct WidgetCornerCurl: View {
     let size: CGFloat
     let radius: CGFloat
-    let hint: Color
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
-        let dark = scheme == .dark
+        if renderingMode == .fullColor { paper } else { glass }
+    }
+
+    /// In the tinted and clear looks the system draws everything in one colour by its opacity, so a
+    /// paper flap would come out as a solid white patch: here the flap is a veil, clearest at its tip,
+    /// with the fold and its edge drawn as lines.
+    private var glass: some View {
         ZStack {
-            // The next leaf, showing where the corner was lifted.
-            CurlUnder()
-                .fill(LinearGradient(colors: [WidgetPalette.paperDeep(dark).opacity(0.0),
-                                              hint.opacity(dark ? 0.55 : 0.38)],
-                                     startPoint: UnitPoint(x: 0.5, y: 0.5), endPoint: .topTrailing))
-                .background(CurlUnder().fill(WidgetPalette.paperDeep(dark)))
             CurlFlap(radius: radius)
-                .fill(LinearGradient(colors: [StageColor(rgb: dark ? 0x4A433C : 0xFFFDF7).color,
-                                              StageColor(rgb: dark ? 0x342E29 : 0xE6DAC4).color],
-                                     startPoint: UnitPoint(x: 0.5, y: 0.5), endPoint: .bottomLeading))
-                .shadow(color: .black.opacity(dark ? 0.45 : 0.24), radius: size * 0.07, x: -size * 0.05, y: size * 0.06)
+                .fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.22)],
+                                     startPoint: UnitPoint(x: 0.5, y: 0.5), endPoint: UnitPoint(x: 0.16, y: 0.84)))
+            CurlFlap(radius: radius)
+                .stroke(.white.opacity(0.7), lineWidth: 0.8)
+            Path { path in
+                path.move(to: CGPoint(x: size * 0.02, y: size * 0.02))
+                path.addLine(to: CGPoint(x: size * 0.98, y: size * 0.98))
+            }
+            .stroke(.white.opacity(0.95), lineWidth: 1.1)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var paper: some View {
+        let dark = scheme == .dark
+        let under = WidgetPalette.under(dark)
+        let back = WidgetPalette.paperBack(dark)
+        ZStack {
+            // The sheet under the corner, darker toward the fold where the curl shades it.
+            CurlUnder()
+                .fill(LinearGradient(colors: [StageColor(rgb: WidgetInk.mix(under, 0x000000, dark ? 0.25 : 0.18)).color,
+                                              StageColor(rgb: under).color],
+                                     startPoint: UnitPoint(x: 0.5, y: 0.5), endPoint: UnitPoint(x: 0.9, y: 0.1)))
+            // The flap: the back of the page, lit along the fold.
+            CurlFlap(radius: radius)
+                .fill(LinearGradient(stops: [
+                    .init(color: StageColor(rgb: WidgetInk.mix(back, 0xFFFFFF, 0.5)).color, location: 0),
+                    .init(color: StageColor(rgb: back).color, location: 0.35),
+                    .init(color: StageColor(rgb: WidgetInk.mix(back, 0x000000, dark ? 0.22 : 0.10)).color, location: 1)
+                ], startPoint: UnitPoint(x: 0.5, y: 0.5), endPoint: UnitPoint(x: 0.16, y: 0.84)))
+                .shadow(color: .black.opacity(dark ? 0.55 : 0.30), radius: size * 0.07, x: -size * 0.05, y: size * 0.07)
+            Path { path in
+                path.move(to: CGPoint(x: size * 0.04, y: size * 0.04))
+                path.addLine(to: CGPoint(x: size * 0.96, y: size * 0.96))
+            }
+            .stroke(.white.opacity(dark ? 0.19 : 0.69), lineWidth: 0.9)
+            CurlFlap(radius: radius)
+                .stroke(.black.opacity(dark ? 0.19 : 0.10), lineWidth: 0.6)
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -265,26 +286,12 @@ struct WidgetTurnButton<Label: View>: View {
     }
 }
 
-/// A small round chevron on a photo or a shelf.
-struct WidgetChevronChip: View {
-    let size: CGFloat
-
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: size * 0.42, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Circle().fill(.black.opacity(0.32)))
-            .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.75))
-            .widgetAccentable()
-    }
-}
-
 // MARK: - Turning a page in place
 
-/// The content of a page that is replaced in place (month, memory, shelf group). WidgetKit animates the swap
-/// between timeline entries; the leaf pushes in from the side it is turned from. On the simulator used for
-/// verification the Home Screen applied entry changes without animation, so the motion itself is unverified.
+/// The content of a page that is replaced in place (the memories). WidgetKit animates the swap between
+/// timeline entries; the leaf pushes in from the side it is turned from. (The calendar and the shelf turn
+/// without motion, as on Android: on the simulator the Home Screen often drew only the first frame of the
+/// push until the next tap, which left two pages overlapping; the motion itself is unverified on a device.)
 struct WidgetTurningLeaf<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let identity: String
@@ -309,7 +316,7 @@ struct WidgetTurningLeaf<Content: View>: View {
 
 // MARK: - Blank page
 
-/// No photos to show (or no access yet): a quiet page with the season's painting and one line.
+/// No photos to show (or no access yet): a quiet page with one line.
 struct WidgetBlankPage: View {
     let needsPermission: Bool
     let today: MemoryCalendarDate
@@ -318,27 +325,19 @@ struct WidgetBlankPage: View {
 
     var body: some View {
         let dark = scheme == .dark
-        GeometryReader { proxy in
-            let side = min(proxy.size.width, proxy.size.height) * (family == .systemSmall ? 0.62 : 0.72)
-            ZStack(alignment: .topLeading) {
-                WidgetSeasonArt(month: today.month, side: side)
-                    .offset(x: -side * 0.08, y: proxy.size.height - side * 0.9)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: "FliPhoto")
-                        .widgetType(StageType.numeral(size: family == .systemSmall ? 22 : 28))
-                        .foregroundStyle(WidgetPalette.ink(dark))
-                    (needsPermission ? Text("打开 FliPhoto 允许访问照片") : Text("打开 FliPhoto 查看照片"))
-                        .widgetType(StageType.title(size: family == .systemSmall ? 12 : 13))
-                        .foregroundStyle(WidgetPalette.inkSoft(dark))
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .widgetAccentable()
-                .frame(maxWidth: family == .systemSmall ? .infinity : proxy.size.width * 0.62, alignment: .leading)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: family == .systemSmall ? .leading : .trailing)
-            }
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: "FliPhoto")
+                .widgetType(StageType.numeral(size: family == .systemSmall ? 22 : 28))
+                .foregroundStyle(WidgetPalette.ink(dark))
+            (needsPermission ? Text("打开 FliPhoto 允许访问照片") : Text("打开 FliPhoto 查看照片"))
+                .widgetType(StageType.title(size: family == .systemSmall ? 12 : 13))
+                .foregroundStyle(WidgetPalette.inkSoft(dark))
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .widgetAccentable()
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .widgetURL(WidgetDeepLink.url(for: .home))
         .containerBackground(for: .widget) { WidgetPaper() }
     }

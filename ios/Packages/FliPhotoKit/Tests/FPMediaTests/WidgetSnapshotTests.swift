@@ -73,7 +73,7 @@ struct WidgetSnapshotTests {
         #expect(manifest.days.first?.kind == .onThisDay)
         #expect(!(manifest.days.first?.items.isEmpty ?? true))
 
-        #expect(manifest.months.map(\.month.id) == ["2026-10", "2026-11", "2026-12", "2027-1", "2027-2"])
+        #expect(manifest.months.map(\.month.id) == ["2026-9", "2026-10", "2026-11", "2026-12", "2027-1", "2027-2"])
         let december = try #require(manifest.months.first { $0.id == "2026-12" })
         #expect(december.spine == .iris)
         #expect(december.note == "A December note")
@@ -86,8 +86,13 @@ struct WidgetSnapshotTests {
         #expect(yearBook.spine == .iris)
         #expect(yearBook.photoCount == photos.filter { utc.year($0.date) == 2026 }.count)
         #expect(dayCover.imageFileName != yearCover.imageFileName)
+        // The month's cover is one of its day covers, read larger.
+        let monthCover = try #require(december.cover)
+        #expect(december.dayCovers.values.contains { $0.assetID == monthCover.assetID })
+        #expect(manifest.imageFileNames.contains(monthCover.imageFileName))
         for (thumbnail, edge, bytes) in [
             (dayCover, WidgetMemoryConfig.calendarThumbnailPixels, WidgetMemoryConfig.calendarJPEGBytes),
+            (monthCover, WidgetMemoryConfig.monthCoverPixels, WidgetMemoryConfig.monthCoverJPEGBytes),
             (yearCover, WidgetMemoryConfig.shelfThumbnailPixels, WidgetMemoryConfig.shelfJPEGBytes)
         ] {
             let url = store.imageURL(for: thumbnail.imageFileName)

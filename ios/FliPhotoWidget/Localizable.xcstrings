@@ -240,7 +240,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Return to the current month"
+            "value": "Back to this month"
           }
         },
         "zh-Hans": {
@@ -274,7 +274,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Next shelf of books"
+            "value": "Show more books"
           }
         },
         "zh-Hans": {
@@ -399,35 +399,6 @@
         }
       }
     },
-    "%lld 张照片": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld photo"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld photos"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 张照片"
-          }
-        }
-      }
-    },
     "翻页": {
       "extractionState": "manual",
       "localizations": {
@@ -522,13 +493,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Photos on %lld day"
+                  "value": "%lld day with photos"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Photos on %lld days"
+                  "value": "%lld days with photos"
                 }
               }
             }
@@ -538,23 +509,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 天有照片"
-          }
-        }
-      }
-    },
-    "本月": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本月"
           }
         }
       }
@@ -572,6 +526,72 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@，%2$lld 张照片"
+          }
+        }
+      }
+    },
+    "%lld 张": {
+      "comment": "Number of photos in a book, under its title on the bookshelf widget.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photo"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld photos"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 张"
+          }
+        }
+      }
+    },
+    "这个月还没有照片": {
+      "comment": "Calendar widget: the month has no photos.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No photos this month"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个月还没有照片"
+          }
+        }
+      }
+    },
+    "widget.backShort": {
+      "comment": "Calendar widget: short link back to the current month, under the month's name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回到本月"
           }
         }
       }

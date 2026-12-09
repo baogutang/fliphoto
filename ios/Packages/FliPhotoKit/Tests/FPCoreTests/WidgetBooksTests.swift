@@ -41,25 +41,34 @@ struct WidgetBooksTests {
             WidgetShelfBook(id: $0.id, title: $0.title, kind: $0.kind, year: $0.year, spine: .cobalt,
                             photoCount: $0.photos.count, cover: nil)
         }
-        #expect(WidgetShelfSelection.group(entries, capacity: 3, anchor: nil).map(\.id) == Array(entries.prefix(3).map(\.id)))
-        let next = WidgetShelfSelection.nextAnchor(entries, capacity: 3, anchor: nil)
+        // Fixed pages of three: the last one is short and the next book wraps to the first page.
+        #expect(WidgetShelfSelection.group(entries, slots: 3, anchor: nil).map(\.id) == Array(entries.prefix(3).map(\.id)))
+        let next = WidgetShelfSelection.nextAnchor(entries, slots: 3, anchor: nil)
         #expect(next == BookID.year(2026))
-        #expect(WidgetShelfSelection.group(entries, capacity: 3, anchor: next).map(\.id) == [BookID.favorites, BookID.year(2026), BookID.year(2025)])
-        #expect(WidgetShelfSelection.nextAnchor(entries, capacity: 3, anchor: next) == entries.first?.id)
-        #expect(WidgetShelfSelection.group(entries, capacity: 1, anchor: "removed").first?.id == entries.first?.id)
-        #expect(WidgetShelfSelection.nextAnchor(entries, capacity: 5, anchor: nil) == nil)
+        #expect(WidgetShelfSelection.next(entries, slots: 3, anchor: nil)?.id == BookID.year(2026))
+        #expect(WidgetShelfSelection.group(entries, slots: 3, anchor: next).map(\.id) == [BookID.year(2026), BookID.year(2025)])
+        #expect(WidgetShelfSelection.nextAnchor(entries, slots: 3, anchor: next) == entries.first?.id)
+        // Any book of a page shows that page; a book that is gone shows the first.
+        #expect(WidgetShelfSelection.group(entries, slots: 3, anchor: BookID.year(2025)).map(\.id) == [BookID.year(2026), BookID.year(2025)])
+        #expect(WidgetShelfSelection.group(entries, slots: 1, anchor: "removed").first?.id == entries.first?.id)
+        #expect(WidgetShelfSelection.nextAnchor(entries, slots: 5, anchor: nil) == nil)
+        #expect(WidgetShelfSelection.next(entries, slots: 5, anchor: nil) == nil)
     }
 
     @Test func manifestVersionsAndBookContentRoundTrip() throws {
         let month = try #require(WidgetMonth(year: 2026, month: 12))
         let page = WidgetCalendarPage(month: month, spine: .iris, note: "First snow",
-                                      dayCovers: [9: WidgetThumbnail(assetID: "asset", imageFileName: "day.jpg")])
+                                      dayCovers: [9: WidgetThumbnail(assetID: "asset", imageFileName: "day.jpg")],
+                                      cover: WidgetThumbnail(assetID: "asset", imageFileName: "cover.jpg"))
         let book = WidgetShelfBook(id: BookID.year(2026), title: "2026", kind: .year, year: 2026, spine: .iris,
                                    photoCount: 47, cover: WidgetThumbnail(assetID: "asset", imageFileName: "book.jpg"))
         let instant = Date(timeIntervalSince1970: 1_800_000_000)
         let manifest = WidgetMemoryManifest(generatedAt: instant, access: .limited, days: [], months: [page], shelf: [book])
         #expect(try WidgetMemoryManifest.decoded(from: manifest.encoded()) == manifest)
-        #expect(manifest.imageFileNames == ["day.jpg", "book.jpg"])
+        #expect(manifest.imageFileNames == ["day.jpg", "cover.jpg", "book.jpg"])
+        // A page written before the month cover existed still reads.
+        let older = #"{"month":{"year":2026,"month":12},"spine":"iris","dayCovers":{}}"#
+        #expect(try JSONDecoder().decode(WidgetCalendarPage.self, from: Data(older.utf8)).cover == nil)
         #expect(!manifest.hasSameContent(as: WidgetMemoryManifest(generatedAt: instant, access: .limited, days: [])))
 
         let legacyJSON = #"{"version":1,"generatedAt":"2026-12-09T00:00:00Z","access":"authorized","isDemo":false,"days":[{"date":"2026-12-09","kind":"monthFallback","items":[]}]}"#

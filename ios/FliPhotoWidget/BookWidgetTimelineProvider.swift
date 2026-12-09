@@ -33,6 +33,8 @@ struct WidgetCalendarScene: Sendable {
     let page: WidgetCalendarPage
     let grid: WidgetMonthGrid
     let photos: [Int: DayPhoto]
+    /// The month's cover photo for the column (shown where the column has room for it).
+    let cover: WidgetArtwork?
     let previous: WidgetMonth?
     let next: WidgetMonth?
 }
@@ -44,10 +46,15 @@ struct WidgetShelfScene: Sendable {
         let artwork: WidgetArtwork?
     }
 
+    /// The books of this page, and the first of the next page, peeking in at the right edge.
     let books: [Book]
-    let nextID: String?
-    /// A small decode of the first cover, blurred behind the shelf.
-    let backdrop: WidgetArtwork?
+    let next: Book?
+    /// Books on a full page (a short last page stands where a full one does).
+    let slots: Int
+
+    func row(in size: CGSize) -> WidgetShelfLayout.Row {
+        WidgetShelfLayout.Row(width: size.width, height: size.height, count: books.count, slots: slots, withNext: next != nil)
+    }
 }
 
 struct BookWidgetEntry: TimelineEntry, Sendable {
@@ -76,27 +83,21 @@ struct WidgetCanvas: Sendable {
 
     var full: CGSize { pixels(points) }
 
-    /// One calendar day cell: the grid takes about 70% of the width and, in most months, five rows under the
-    /// weekday header (a six-row month gets shorter cells, which only scale the photo down).
-    var calendarCell: CGSize {
-        let width = points.width * (family == .systemExtraLarge ? 0.75 : 0.70) / 7
-        let chrome: CGFloat = family == .systemMedium ? 44 : family == .systemExtraLarge ? 74 : 61
-        return pixels(CGSize(width: width, height: (points.height - chrome) / 5))
-    }
-
     /// A print behind the memory: only a strip shows, but at the full height.
     var stackCard: CGSize { pixels(CGSize(width: 64, height: points.height)) }
 
-    /// One standing book's cover.
-    var shelfCover: CGSize {
-        switch family {
-        case .systemSmall: full
-        case .systemLarge: pixels(CGSize(width: points.width * 0.31, height: points.height * 0.43))
-        default: pixels(CGSize(width: points.width * 0.24, height: points.height * 0.84))
-        }
+    /// The calendar page of `month` as this widget lays it out (to read its photos at their cells' and the
+    /// cover's size).
+    func calendar(_ page: WidgetCalendarPage, today: MemoryCalendarDate) -> CalendarPageLayout {
+        CalendarPageLayout(size: points, month: page.month, isCurrent: page.month == WidgetMonth(date: today),
+                           photoDays: max(1, page.dayCovers.count), withCover: true, note: page.note)
     }
 
-    static let backdrop = CGSize(width: 120, height: 120)
+    /// The shelf's books per page and where they stand, for a shelf of `total` books.
+    func shelf(total: Int, count: Int, withNext: Bool) -> (slots: Int, row: WidgetShelfLayout.Row) {
+        let slots = WidgetShelfLayout.slots(width: points.width, height: points.height, total: total)
+        return (slots, WidgetShelfLayout.Row(width: points.width, height: points.height, count: count, slots: slots, withNext: withNext))
+    }
 }
 
 struct BookWidgetTimelineProvider: TimelineProvider, Sendable {
@@ -168,17 +169,22 @@ struct BookWidgetTimelineProvider: TimelineProvider, Sendable {
                 ?? pages.first { $0.month == current }
                 ?? WidgetCalendarPage(month: current, spine: .meadow)
             backward = selection?.backward ?? false
-            let visibleIDs = snapshot.visibleIDs(page.dayCovers.values.map(\.assetID))
-            let cell = canvas.calendarCell
+            let visibleIDs = snapshot.visibleIDs(page.dayCovers.values.map(\.assetID) + [page.cover?.assetID].compactMap { $0 })
+            let layout = canvas.calendar(page, today: today)
+            let cell = canvas.pixels(layout.cellSize)
             let photos = page.dayCovers.compactMapValues { thumbnail -> WidgetCalendarScene.DayPhoto? in
                 guard visibleIDs?.contains(thumbnail.assetID) != false,
                       let artwork = snapshot.artwork(thumbnail.imageFileName, fill: cell) else { return nil }
                 return WidgetCalendarScene.DayPhoto(assetID: thumbnail.assetID, artwork: artwork)
             }
+            let cover = page.cover.flatMap { thumbnail -> WidgetArtwork? in
+                guard let slot = layout.slot, !photos.isEmpty, visibleIDs?.contains(thumbnail.assetID) != false else { return nil }
+                return snapshot.artwork(thumbnail.imageFileName, fill: canvas.pixels(slot.size))
+            }
             let previous = pages.first { $0.month.shifted(by: 1) == page.month }?.month
             let next = pages.first { page.month.shifted(by: 1) == $0.month }?.month
             scene = .calendar(WidgetCalendarScene(page: page, grid: WidgetMonthGrid(month: page.month, calendar: calendar),
-                                                  photos: photos, previous: previous, next: next))
+                                                  photos: photos, cover: cover, previous: previous, next: next))
         case .album, .memories:
             let channel: WidgetPageChannel = kind == .album ? .album : .memories
             let selection = preview ? nil : WidgetPageSelection.read(channel)
@@ -230,29 +236,28 @@ struct BookWidgetTimelineProvider: TimelineProvider, Sendable {
             backward = anchor != nil && (selection?.backward ?? false)
             scene = .memories(WidgetMemoryScene(kind: match, photos: photos, nextID: photos.dropFirst().first?.id))
         case .shelf:
-            let channel = WidgetPageChannel.shelf(for: family)
-            let selection = preview ? nil : WidgetPageSelection.read(channel)
+            let selection = preview ? nil : WidgetPageSelection.read(.shelf(for: family))
             let shelf = manifest?.shelf ?? []
-            let group = WidgetShelfSelection.group(shelf, capacity: channel.shelfCapacity, anchor: selection?.anchor)
+            let slots = WidgetShelfLayout.slots(width: canvas.points.width, height: canvas.points.height, total: shelf.count)
+            let group = WidgetShelfSelection.group(shelf, slots: slots, anchor: selection?.anchor)
             guard !group.isEmpty else {
                 if preview { return WidgetBookSamples.entry(kind, canvas: canvas, now: now) }
                 return BookWidgetEntry(date: now, today: today, scene: .blank(needsPermission: false))
             }
-            let visibleIDs = snapshot.visibleIDs(group.compactMap { $0.cover?.assetID })
+            let following = WidgetShelfSelection.next(shelf, slots: slots, anchor: selection?.anchor)
+            let row = canvas.shelf(total: shelf.count, count: group.count, withNext: following != nil).row
+            let coverPixels = canvas.pixels(CGSize(width: row.bookWidth, height: row.bookHeight))
+            let visibleIDs = snapshot.visibleIDs((group + [following].compactMap { $0 }).compactMap { $0.cover?.assetID })
             let showCount = access == .authorized || manifest?.access == .limited
-            let books = group.map { original in
+            func resolve(_ original: WidgetShelfBook) -> WidgetShelfScene.Book {
                 let reference = original.cover.flatMap { visibleIDs?.contains($0.assetID) != false ? $0 : nil }
                 let book = WidgetShelfBook(id: original.id, title: original.title, kind: original.kind, year: original.year,
                                            spine: original.spine, photoCount: showCount ? original.photoCount : nil,
                                            cover: reference)
-                let artwork = reference.flatMap { snapshot.artwork($0.imageFileName, fill: canvas.shelfCover) }
+                let artwork = reference.flatMap { snapshot.artwork($0.imageFileName, fill: coverPixels) }
                 return WidgetShelfScene.Book(book: book, artwork: artwork)
             }
-            let backdrop = family == .systemSmall ? nil : books.lazy.compactMap(\.book.cover).first.flatMap {
-                snapshot.artwork($0.imageFileName, fill: WidgetCanvas.backdrop)
-            }
-            let next = WidgetShelfSelection.nextAnchor(shelf, capacity: channel.shelfCapacity, anchor: selection?.anchor)
-            scene = .shelf(WidgetShelfScene(books: books, nextID: next, backdrop: backdrop))
+            scene = .shelf(WidgetShelfScene(books: group.map(resolve), next: following.map(resolve), slots: slots))
         }
 
         return BookWidgetEntry(date: now, today: today, scene: scene, backward: backward, canTurn: !preview)
