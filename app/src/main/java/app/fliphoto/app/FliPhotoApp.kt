@@ -1,5 +1,6 @@
 package app.fliphoto.app
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.OnBackPressedDispatcherOwner
@@ -39,7 +40,9 @@ import app.fliphoto.stage.LocalizedFormats
 import app.fliphoto.stage.rememberLocalizedFormats
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -242,8 +245,67 @@ private suspend fun runTransit(app: AppState, t: Transit, formats: LocalizedForm
             app.curtain.close()
         }
         Motion.Flight -> if (t.opening) openBook(app, t) else closeBook(app, t)
+        Motion.Burst -> runBurst(app, t)
     }
 }
+
+/**
+ * The book bursting into its month grid ([Transit.opening]) or the grid collapsing into the book.
+ * A back press during the burst cancels this and runs it again with the transit closing: the burst
+ * then turns round where it is ([BookBurstMotion.reverse]).
+ */
+private suspend fun runBurst(app: AppState, t: Transit) {
+    val burst = app.burst
+    val route = t.over as Route.BookGrid
+    val bookPort = app.bookBurstPort(route.bookId)
+    val gridPort = app.gridBurstPort(route)
+    val tablet = app.context.resources.configuration.smallestScreenWidthDp >= 600
+    val reduced = !ValueAnimator.areAnimatorsEnabled()
+    if (t.opening) {
+        if (!burst.running) burst.armOpen(bookPort.snapshot(), bookPort, gridPort)
+        // The grid lays out on its second frame; the book holds still until then.
+        val grid = withTimeoutOrNull(BURST_WAIT_MS) {
+            snapshotFlow { gridPort.snapshot() }.filterNotNull().first()
+        }
+        val book = bookPort.snapshot()
+        val flying = !reduced && grid != null && book?.month != null && burst.startOpen(book, grid, app.context, tablet)
+        if (!flying) {
+            if (PerfTrace.ENABLED) PerfTrace.note("burst open fades: reduced=$reduced grid=${grid != null} month=${book?.month != null}")
+            burst.startSoftOpen()
+        }
+        burst.runFrames("open")
+        burst.reset()
+    } else if (burst.running && burst.opening) {
+        burst.reverse()
+        burst.runFrames("reverse")
+        burst.reset()
+    } else {
+        if (!burst.running) burst.armClose(bookPort, gridPort)
+        val grid = gridPort.snapshot()
+        // Scrolled to another month: the book turns to it first, so the photos fly to their days.
+        val top = grid?.topMonth()
+        var onMonth = top != null
+        if (top != null) {
+            val month = bookPort.snapshot()?.month
+            if (month == null || month.year != top.first || month.month != top.second) {
+                onMonth = bookPort.turnTo(top.first, top.second)
+                awaitFrames(1)
+            }
+        }
+        val book = bookPort.snapshot()
+        val flying = !reduced && onMonth && grid != null && book != null &&
+            burst.startClose(book, grid, app.context, tablet)
+        if (!flying) {
+            if (PerfTrace.ENABLED) PerfTrace.note("burst close fades: reduced=$reduced month=$onMonth grid=${grid != null} book=${book != null}")
+            burst.startSoftClose()
+        }
+        burst.runFrames("close")
+        burst.reset()
+    }
+}
+
+/** Longest the burst waits for the grid's first layout before it falls back to a fade. */
+private const val BURST_WAIT_MS = 160L
 
 private suspend fun awaitFrames(n: Int) = repeat(n) { withFrameNanos { } }
 
@@ -361,7 +423,10 @@ private fun RouteHost(app: AppState) {
             }
         }
         BookFlightProxy(app.flight, app.store)
+        BookBurstLayer(app.burst)
         if (t != null) InputBlocker()
+        // While the book bursts, its button (and the grid's collapse button) turn it round.
+        if (t != null && t.motion == Motion.Burst && t.opening) BurstReverseTargets { nav.pop() }
     }
 }
 

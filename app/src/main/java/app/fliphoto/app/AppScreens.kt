@@ -6,6 +6,9 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -20,9 +23,12 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import app.fliphoto.R
+import app.fliphoto.book.BookEntrance
 import app.fliphoto.book.BookScreen
 import app.fliphoto.book.rememberBookState
 import app.fliphoto.cleanup.CleanupCategory
@@ -48,6 +54,7 @@ import app.fliphoto.stage.animateStageRotation
 import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.stats.TrashInfoPage
 import app.fliphoto.studio.YearbookStudioScreen
+import app.fliphoto.timeline.GridBurstPort
 import app.fliphoto.timeline.TimelineScreen
 import java.time.YearMonth
 import kotlinx.coroutines.launch
@@ -59,6 +66,7 @@ internal fun RouteContent(route: Route, app: AppState) {
         is Route.Book -> BookRoute(route, app)
         is Route.Wheel -> WheelRoute(route, app)
         Route.Timeline -> TimelineRoute(app)
+        is Route.BookGrid -> BookGridRoute(route, app)
         Route.Settings -> SettingsRoute(app)
         is Route.Cleanup -> CleanupRoute(route, app)
         is Route.CleanupGroups -> CleanupGroupsRoute(route, app)
@@ -138,6 +146,20 @@ private fun BookRoute(route: Route.Book, app: AppState) {
         val t = nav.transit
         if (t == null || t.over != route) app.flight.progress.snapTo(1f)
     }
+    // The flight in from the wheel, and the burst into the month grid and back.
+    val burstPort = remember(book.id) { app.bookBurstPort(book.id) }
+    val entrance = remember(app, burstPort) {
+        val flight = app.flight
+        val burst = app.burst
+        BookEntrance(
+            bookLayer = {
+                flight.applyBook(this)
+                burst.applyShell(this, burstPort)
+            },
+            backdropAlpha = { flight.entrance.backdropAlpha() },
+            chromeAlpha = { flight.entrance.chromeAlpha() * burst.shellAlpha(burstPort) },
+        )
+    }
     Box(
         Modifier
             .fillMaxSize()
@@ -160,12 +182,13 @@ private fun BookRoute(route: Route.Book, app: AppState) {
             onOpenDay = { month, day, _ ->
                 nav.push(Route.Wheel(WheelScope(book.id, month.year, month.month, day)))
             },
-            onOpenAllPhotos = { nav.push(Route.Timeline) },
+            onOpenAllPhotos = { app.burstOpen(book, state.currentPage) },
             // A month of the book, or the whole book: the kinds of cleanup in it.
             onCleanMonth = { month ->
                 nav.push(Route.Cleanup(CleanupScope.forBook(book.id, book.kind, book.year, month?.year, month?.month)))
             },
-            entrance = app.flight.entrance,
+            entrance = entrance,
+            burstPort = burstPort,
         )
     }
 }
@@ -347,6 +370,61 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
 
 @Composable
 private fun TimelineRoute(app: AppState) {
+    PhotoGrid(app, Route.Timeline, app.library.items, onBack = { app.nav.pop() })
+}
+
+/**
+ * A book spread out as its month grid. A year book opens onto the whole library, any other book
+ * shows only its own photos (the current members of a book the user edits).
+ */
+@Composable
+private fun BookGridRoute(route: Route.BookGrid, app: AppState) {
+    val shelf = app.shelf ?: return Waiting()
+    val book = shelf.firstOrNull { it.id == route.bookId } ?: return Gone(app)
+    val items = app.library.items
+    // Read here so the grid follows changes to favourites and edited books.
+    val favorites = app.store.favoriteIds.keys.toSet()
+    val custom = app.store.customBooks.toList()
+    val photos = remember(items, book, favorites, custom) {
+        if (book.kind == BookKind.YEAR && book.year != null) {
+            items
+        } else {
+            val members = app.bookMembers(book.id).orEmpty()
+            items.filter { it.id in members }
+        }
+    }
+    val port = remember(route) { app.gridBurstPort(route) }
+    DisposableEffect(route) {
+        onDispose {
+            // Gone without its collapse (the stack was reset): nothing stays hidden or lifted.
+            app.burst.detach(port)
+            app.forgetGridBurstPort(route)
+        }
+    }
+    PhotoGrid(
+        app = app,
+        route = route,
+        photos = photos,
+        onBack = { app.burstClose(route) },
+        focus = route.year to route.month,
+        burst = port,
+        backIcon = Icons.Rounded.AutoStories,
+        backLabel = stringResource(R.string.book_collapse_grid),
+    )
+}
+
+/** The month grid with the photo detail rising over it. */
+@Composable
+private fun PhotoGrid(
+    app: AppState,
+    route: Route,
+    photos: List<Photo>,
+    onBack: () -> Unit,
+    focus: Pair<Int, Int>? = null,
+    burst: GridBurstPort? = null,
+    backIcon: ImageVector = Icons.Rounded.ChevronLeft,
+    backLabel: String = stringResource(R.string.cleanup_back),
+) {
     var opened by remember { mutableStateOf<Photo?>(null) }
     val accessible = opened?.takeIf { it.id in app.library.accessibleIds }
     SideEffect {
@@ -356,9 +434,15 @@ private fun TimelineRoute(app: AppState) {
     DisposableEffect(Unit) { onDispose { app.detailNight = false } }
     Box(Modifier.fillMaxSize()) {
         TimelineScreen(
-            photos = app.library.items,
-            onBack = { app.nav.pop() },
+            photos = photos,
+            onBack = onBack,
             onOpenPhoto = { opened = it },
+            store = app.store,
+            focus = focus,
+            burst = burst,
+            backIcon = backIcon,
+            backLabel = backLabel,
+            keysActive = app.nav.top == route && accessible == null,
         )
         accessible?.let { photo ->
             DetailOverlay(

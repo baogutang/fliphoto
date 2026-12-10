@@ -65,6 +65,10 @@
     <string name="close">Close</string>
     <string name="save">Save</string>
     <string name="all_photos">All photos</string>
+    <string name="book_expand_grid">Spread out as a grid</string>
+    <string name="book_collapse_grid">Back to the book</string>
+    <string name="grid_zoom_in">Zoom in</string>
+    <string name="grid_zoom_out">Zoom out</string>
     <string name="favorite">Favorite</string>
     <string name="favorites">Favorites</string>
     <string name="unfavorite">Remove favorite</string>

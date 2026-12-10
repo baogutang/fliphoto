@@ -88,6 +88,16 @@ class AtelierStore(context: Context) {
         prefs.edit().putBoolean("cleanup_mark_tip_seen", true).apply()
     }
 
+    /** Zoom level of the photo grid (an L-number of `GridZoom`: 0 = largest photos), kept between visits. */
+    var gridZoomLevel by mutableStateOf(prefs.getInt("grid_zoom_level", 3))
+        private set
+
+    fun saveGridZoomLevel(level: Int) {
+        if (level == gridZoomLevel) return
+        gridZoomLevel = level
+        prefs.edit().putInt("grid_zoom_level", level).apply()
+    }
+
     /** Photos the user picked as a day cover or as a book cover. */
     fun chosenCoverIds(): Set<Long> {
         val out = HashSet<Long>(dayCovers.values)
