@@ -601,8 +601,8 @@ internal class CardStage(
 
     /** Detail 留着: close, then turn to the next photo. */
     fun keepFromDetail() {
-        if (phase != DetailPhase.Open) return
-        if (decisions) lifted?.let { onDecided(it.photo) }
+        if (!decisions || phase != DetailPhase.Open) return
+        lifted?.let { onDecided(it.photo) }
         closeDetail(After.Next)
     }
 

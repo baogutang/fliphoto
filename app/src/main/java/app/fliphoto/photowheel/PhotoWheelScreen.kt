@@ -191,7 +191,9 @@ fun PhotoWheelScreen(
     val entryCount = Snapshot.withoutReadObservation { model.entries.size }
     val wheel = rememberWheelState(itemCount = entryCount)
     val zoom = rememberZoomableState()
-    val stage = remember(model, wheel) { CardStage(scope, wheel, model, deleteQueue, haptics, sounds, zoom) }
+    val stage = remember(model, wheel) {
+        CardStage(scope, wheel, model, deleteQueue, haptics, sounds, zoom).also { it.decisions = mode.decides }
+    }
     val decor = rememberWheelDecor()
     val currentOnDecided by rememberUpdatedState(onDecided)
     val currentOnUndone by rememberUpdatedState(onUndone)
@@ -916,11 +918,16 @@ private fun DetailLayer(
                     }
                 },
                 onShare = { if (stage.phase == DetailPhase.Open) sharePhoto(context, photo) },
-                onKeep = {
-                    if (stage.phase == DetailPhase.Open) {
-                        haptics.tapClick()
-                        stage.keepFromDetail()
+                // Viewing: no "留着" (nothing to keep it from).
+                onKeep = if (stage.decisions) {
+                    {
+                        if (stage.phase == DetailPhase.Open) {
+                            haptics.tapClick()
+                            stage.keepFromDetail()
+                        }
                     }
+                } else {
+                    null
                 },
                 // Cleaning: picks it, like a right swipe. Viewing: deletes this one photo now,
                 // through the system confirmation.

@@ -43,7 +43,8 @@ import kotlin.math.roundToInt
  * Favourite and day-cover are written straight to [store]. [onDelete] is a toggle: the caller puts the
  * photo into its delete queue (or takes it out again); [isMarkedForDelete] makes the button read
  * "撤销删除". [onDismiss] is called after the closing motion has finished. With [pickWording]
- * (opened from cleanup, where it only picks) that button reads "待删" / "取消待删".
+ * (opened from cleanup, where it only picks) that button reads "待删" / "取消待删". Without
+ * [onKeep] (only looking, e.g. from the timeline) there is no "留着".
  */
 @Composable
 fun PhotoDetailScreen(
@@ -52,7 +53,7 @@ fun PhotoDetailScreen(
     haptics: HapticEngine,
     isMarkedForDelete: Boolean,
     onDismiss: () -> Unit,
-    onKeep: () -> Unit,
+    onKeep: (() -> Unit)?,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     pickWording: Boolean = false,
@@ -158,9 +159,11 @@ fun PhotoDetailScreen(
                         haptics.tapClick()
                     },
                     onShare = { sharePhoto(context, photo) },
-                    onKeep = {
-                        haptics.tapClick()
-                        onKeep()
+                    onKeep = onKeep?.let { keep ->
+                        {
+                            haptics.tapClick()
+                            keep()
+                        }
                     },
                     onDelete = {
                         if (isMarkedForDelete) haptics.tapClick() else haptics.bookThud(heavy = true)

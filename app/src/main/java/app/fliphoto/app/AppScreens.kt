@@ -395,7 +395,8 @@ private fun DetailOverlay(photo: Photo, app: AppState, onClosed: () -> Unit) {
             haptics = app.haptics,
             isMarkedForDelete = false,
             onDismiss = onClosed,
-            onKeep = { sink() },
+            // Only looking: no "留着", 删除 deletes this one photo through the system dialog.
+            onKeep = null,
             onDelete = {
                 app.deleteFromTimeline(photo, ::sink)
             },
