@@ -30,7 +30,7 @@ public struct PhotoWheelScreen: View {
     let sensory: Sensory
     let similar: any SimilarIndexing
     let onBack: () -> Void
-    let onCommitDeletes: () -> Void
+    let onReview: () -> Void
     let navigation: PhotoWheelNavigation?
 
     @Environment(\.stageOrientation) private var orientation
@@ -40,12 +40,12 @@ public struct PhotoWheelScreen: View {
     @State private var order: PhotoWheelOrder = .recommended
     @State private var sortExpanded = false
     @State private var orderedSizes: [String: Int64] = [:]
-    @State private var pendingExpanded = false
-    @State private var measuredPending: Set<String>?
     @State private var similarityResult: [String: SimilarGroup] = [:]
 
+    /// Marks made here only pick: [onReview] opens the review page, where they are moved to Recently
+    /// Deleted together. Leaving never deletes anything.
     public init(request: PhotoWheelRequest, store: AtelierStore, media: MediaServices, sensory: Sensory,
-                similar: any SimilarIndexing, onBack: @escaping () -> Void, onCommitDeletes: @escaping () -> Void,
+                similar: any SimilarIndexing, onBack: @escaping () -> Void, onReview: @escaping () -> Void,
                 navigation: PhotoWheelNavigation? = nil) {
         self.request = request
         self.store = store
@@ -53,7 +53,7 @@ public struct PhotoWheelScreen: View {
         self.sensory = sensory
         self.similar = similar
         self.onBack = onBack
-        self.onCommitDeletes = onCommitDeletes
+        self.onReview = onReview
         self.navigation = navigation
     }
 
@@ -117,7 +117,7 @@ public struct PhotoWheelScreen: View {
             let sizes = await media.sizes.resolveKnown(request.items.map(\.id))
             if !Task.isCancelled { orderedSizes = sizes }
         }
-        .onAppear { [navigation, controls, media, onBack, onCommitDeletes] in
+        .onAppear { [navigation, controls, onBack] in
             navigation?.back = { [weak controls] in
                 guard let controls else { return }
                 if sortExpanded { sortExpanded = false; return }
@@ -126,7 +126,7 @@ public struct PhotoWheelScreen: View {
                     return
                 }
                 guard controls.engine?.handleDetailBack() != true else { return }
-                Self.leave(controls, queue: media.deleteQueue, onBack: onBack, onCommitDeletes: onCommitDeletes)
+                Self.leave(controls, onBack: onBack)
             }
             navigation?.onStep = { [weak controls] delta in
                 guard !sortExpanded, let controls, controls.comparison == nil else { return }
@@ -142,35 +142,21 @@ public struct PhotoWheelScreen: View {
             navigation?.onStep = nil
             navigation?.onActivate = nil
         }
-        .onChange(of: queue.count) { old, count in
-            if count == 0 { pendingExpanded = false }
-            if count > old, !reduceMotion { controls.pulse() }
-        }
-        .task(id: queue.pendingIDs) {
-            let ids = queue.pendingIDs
-            guard !ids.isEmpty else { measuredPending = nil; return }
-            if queue.isSizing { _ = await media.sizes.resolveAll(Array(ids)) }
-            if !Task.isCancelled, queue.pendingIDs == ids { measuredPending = ids }
-        }
-        .task(id: controls.shouldAutoLeave && queue.isEmpty) {
-            guard controls.shouldAutoLeave, controls.comparison == nil, queue.isEmpty else { return }
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled, controls.shouldAutoLeave, controls.comparison == nil, queue.isEmpty else { return }
-            leave()
-        }
     }
 
     private func leave() {
-        Self.leave(controls, queue: media.deleteQueue, onBack: onBack, onCommitDeletes: onCommitDeletes)
+        Self.leave(controls, onBack: onBack)
     }
 
-    private static func leave(_ controls: PhotoWheelControls, queue: DeleteQueue,
-                              onBack: () -> Void, onCommitDeletes: () -> Void) {
-        guard !controls.didLeave else { return }
-        controls.didLeave = true
+    /// Leaving only goes back; with picks left the app asks first (nothing is deleted here).
+    private static func leave(_ controls: PhotoWheelControls, onBack: () -> Void) {
         controls.engine?.prepareToLeave()
-        if !queue.isEmpty { onCommitDeletes() }
         onBack()
+    }
+
+    private func review() {
+        controls.engine?.prepareToLeave()
+        onReview()
     }
 
     private func chrome(_ layout: StageLayout) -> some View {
@@ -211,22 +197,24 @@ public struct PhotoWheelScreen: View {
 
             Spacer()
             if controls.empty {
-                Text("没有可浏览的照片", bundle: .module)
-                    .foregroundStyle(Stage.night.inkSoft)
-                    .multilineTextAlignment(.center)
-                    .rotationEffect(.radians(orientation.contentRotation))
-                    .allowsHitTesting(false)
+                Group {
+                    if controls.cleared { Text("这里已经清理完了", bundle: .module) }
+                    else { Text("没有可浏览的照片", bundle: .module) }
+                }
+                .stageScaledText(StageType.title(size: 17), color: Stage.night.inkSoft, maximumScale: 1.6)
+                .multilineTextAlignment(.center)
+                .rotationEffect(.radians(orientation.contentRotation))
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("wheel.empty")
             }
             Spacer()
 
-            if !media.deleteQueue.isEmpty {
-                if orientation.isLandscape {
-                    RotatedPendingControls {
-                        pendingControls.rotationEffect(.radians(orientation.contentRotation))
-                    }
-                } else {
-                    pendingControls.frame(maxWidth: width)
+            if orientation.isLandscape {
+                RotatedPendingControls {
+                    bottomControls(maxWidth: safe.height).rotationEffect(.radians(orientation.contentRotation))
                 }
+            } else {
+                bottomControls(maxWidth: width)
             }
         }
         .frame(width: width, height: safe.height)
@@ -278,70 +266,61 @@ public struct PhotoWheelScreen: View {
         }
     }
 
-    private var pendingControls: some View {
-        VStack(spacing: 4) {
-            if pendingExpanded {
-                StagePill(Text("撤销上一项", bundle: .module), systemImage: "arrow.uturn.backward") {
-                    controls.engine?.undo()
-                }
-                .accessibilityIdentifier("wheel.undo")
-                .disabled(media.deleter.isCommitting)
-                StagePill(Text("移到最近删除", bundle: .module), systemImage: "trash",
-                          fill: Stage.delete) {
-                    controls.engine?.finishPendingFlight()
-                    pendingExpanded = false
-                    onCommitDeletes()
-                }
-                    .accessibilityIdentifier("wheel.commit")
-                    .accessibilityHint(Text("30 天内可在系统相册恢复", bundle: .module))
-                    .disabled(media.deleter.isCommitting)
-            }
-            StagePill(pendingTitle, systemImage: pendingExpanded ? "chevron.down" : "trash", allowsWrapping: true) {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: Motion.transitionMin)) { pendingExpanded.toggle() }
-            }
-            .accessibilityIdentifier("wheel.trash")
-            .scaleEffect(reduceMotion ? 1 : controls.pillScale)
-            .animation(reduceMotion ? nil : Stage.Motion.pressAnimation, value: controls.pillScale)
-        }
-    }
-
-    private var pendingTitle: Text {
+    /// The first-time tip, 留着 / 待删 (the swipes as buttons) and the review bar.
+    private func bottomControls(maxWidth: CGFloat) -> some View {
         let queue = media.deleteQueue
-        let bytes = queue.pendingBytes
-        if queue.isSizing {
-            if bytes > 0 {
-                return Text("待删 \(queue.count) 项 · 将腾出至少 \(StageFormat.bytes(bytes, decimal: true))", bundle: .module)
+        let undoable = controls.ownMarks.contains { queue.contains($0) }
+        return VStack(spacing: 10) {
+            if !controls.empty {
+                HStack(spacing: 14) {
+                    StagePill(Text("留着", bundle: .module), systemImage: "checkmark", height: 48, minWidth: 128) {
+                        controls.engine?.keepSelected()
+                    }
+                    .accessibilityIdentifier("wheel.keep")
+                    StagePill(Text("待删", bundle: .module).foregroundStyle(StageColor.white.color), systemImage: "trash",
+                              fill: Stage.delete, ink: .white,
+                              height: 48, minWidth: 128) {
+                        controls.engine?.deleteSelected()
+                    }
+                    .accessibilityIdentifier("wheel.mark")
+                }
+                .overlay(alignment: .top) {
+                    // The first-time tip: seen once shown, gone after four seconds or at the next touch.
+                    CleanupPassingTip(show: !controls.detailVisible && controls.comparison == nil && !store.wheelTipSeen,
+                                      onShown: { store.markWheelTipSeen() },
+                                      text: Text("左滑留着，右滑待删，也可以点下面的按钮。", bundle: .module),
+                                      announcement: wheelString("左滑留着，右滑待删，也可以点下面的按钮。"),
+                                      ink: Stage.night.ink, fill: Stage.night.chromeFill, identifier: "wheel.tip")
+                }
             }
-            if measuredPending == queue.pendingIDs {
-                return Text("待删 \(queue.count) 项 · 大小未知", bundle: .module)
+            CleanupReviewBar(count: queue.count, bytes: queue.pendingBytes, active: !controls.detailVisible,
+                             tipSeen: store.markTipSeen, onTipShown: { store.markMarkTipSeen() },
+                             onReview: { review() }) {
+                if undoable {
+                    StageIconButton(systemImage: "arrow.uturn.backward", label: Text("撤销上一项", bundle: .module),
+                                    size: 48) {
+                        controls.engine?.undo()
+                    }
+                    .accessibilityIdentifier("wheel.undo")
+                }
             }
-            return Text("待删 \(queue.count) 项 · 正在计算可腾出空间", bundle: .module)
         }
-        return Text("待删 \(queue.count) 项 · 将腾出 \(StageFormat.bytes(bytes, decimal: true))", bundle: .module)
+        .frame(maxWidth: maxWidth)
     }
 }
 
 @MainActor @Observable
 final class PhotoWheelControls {
     @ObservationIgnored weak var engine: PhotoWheelController?
-    @ObservationIgnored var didLeave = false
     let comparisonNavigation = PhotoDetailNavigation()
     var safeInsets: StageInsets?
     var detailVisible = false
     var comparison: WheelComparison?
     var empty = false
-    var shouldAutoLeave = false
-    var pillScale: CGFloat = 1
-    @ObservationIgnored private var pulseTask: Task<Void, Never>?
-
-    func pulse() {
-        pulseTask?.cancel()
-        pillScale = 1.08
-        pulseTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(100))
-            if !Task.isCancelled { self?.pillScale = 1 }
-        }
-    }
+    /// Everything here has been marked: the wheel says so and waits (nothing is sent anywhere).
+    var cleared = false
+    /// Marks made on this wheel, oldest first: "撤销上一项" takes back only these.
+    var ownMarks: [String] = []
 }
 
 /// Report the rotated dimensions to the parent so expanded controls stay inside the safe area.

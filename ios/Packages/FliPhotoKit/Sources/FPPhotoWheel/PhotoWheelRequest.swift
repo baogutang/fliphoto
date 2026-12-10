@@ -24,6 +24,15 @@ public struct PhotoWheelRequest: Hashable, Sendable {
     }
 }
 
+extension PhotoWheelRequest {
+    /// Where marks made on this wheel are listed on the review page: the cleanup kind it was opened
+    /// for, else one by one (a book, a month, a widget day).
+    public var cleanupSource: CleanupSource {
+        if case .cleanupCategory(let category) = deleteSession { return CleanupSource(category) }
+        return .oneByOne
+    }
+}
+
 /// The photo wheel's sort choices. Date breaks score and size ties, newest first.
 public enum PhotoWheelOrder: String, Sendable, Hashable, CaseIterable {
     case recommended, newestFirst, largestFirst
@@ -42,10 +51,23 @@ public enum PhotoWheelOrder: String, Sendable, Hashable, CaseIterable {
         return score
     }
 
-    /// Stable for equal dates and equal priority. Unknown sizes come after known sizes.
+    /// Stable for equal dates and equal priority. Unknown sizes come after known sizes. In the
+    /// recommended order the members of one similar group stay together, best shot first
+    /// (``CleanupRules/recommendedOrder(_:id:group:score:newerFirst:)``).
     public func sorted(_ items: [Photo], sizes: [String: Int64] = [:],
                        groups: [String: SimilarGroup] = [:]) -> [Photo] {
-        items.enumerated().map { offset, photo in
+        if self == .recommended {
+            let offsets = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            return CleanupRules.recommendedOrder(
+                items, id: { $0.id }, group: { groups[$0] },
+                score: { Self.recommendationScore(for: $0, byteSize: sizes[$0.id], group: groups[$0.id]) },
+                newerFirst: { a, b in
+                    if a.date != b.date { return a.date > b.date }
+                    return (offsets[a.id] ?? 0) < (offsets[b.id] ?? 0)
+                }
+            )
+        }
+        return items.enumerated().map { offset, photo in
             let size = sizes[photo.id]
             let rank: Int64 = switch self {
             case .recommended: Int64(Self.recommendationScore(for: photo, byteSize: size, group: groups[photo.id]))

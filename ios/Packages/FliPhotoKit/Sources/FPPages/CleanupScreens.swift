@@ -4,21 +4,29 @@ import FPMedia
 import FPStage
 import SwiftUI
 
+/// The six kinds of cleanup. Each row shows its count; similar photos and bursts also say how many
+/// groups there are and how much the suggestion would free. Nothing is picked here.
 public struct CleanupCategoryScreen: View {
     let media: MediaServices
-    let similar: any SimilarIndexing
+    let catalog: CleanupCatalog
+    let store: AtelierStore
+    let active: Bool
     let onBack: () -> Void
     let onSelect: (CleanupCategory, [Photo]) -> Void
+    let onReview: () -> Void
 
     @State private var measured: [String: Int64]?
-    @State private var similarIDs: Set<String>?
 
-    public init(media: MediaServices, similar: any SimilarIndexing, onBack: @escaping () -> Void,
-                onSelect: @escaping (CleanupCategory, [Photo]) -> Void) {
+    public init(media: MediaServices, catalog: CleanupCatalog, store: AtelierStore, active: Bool,
+                onBack: @escaping () -> Void, onSelect: @escaping (CleanupCategory, [Photo]) -> Void,
+                onReview: @escaping () -> Void) {
         self.media = media
-        self.similar = similar
+        self.catalog = catalog
+        self.store = store
+        self.active = active
         self.onBack = onBack
         self.onSelect = onSelect
+        self.onReview = onReview
     }
 
     public static func title(for category: CleanupCategory) -> String {
@@ -34,32 +42,50 @@ public struct CleanupCategoryScreen: View {
 
     public var body: some View {
         let items = media.library.items
-        CleanupPaperPage(title: Text("清理", bundle: .module), backIdentifier: "cleanup.back", onBack: onBack) {
-            VStack(spacing: 0) {
-                ForEach(CleanupCategory.allCases, id: \.self) { category in
-                    let matches = items.filter {
-                        category.matches($0, byteSize: measured?[$0.id], isSimilar: similarIDs?.contains($0.id) == true)
+        let queue = media.deleteQueue
+        ZStack(alignment: .bottom) {
+            CleanupPaperPage(title: Text("清理", bundle: .module), backIdentifier: "cleanup.back", onBack: onBack) {
+                VStack(spacing: 0) {
+                    ForEach(CleanupCategory.allCases, id: \.self) { category in
+                        let grouped = category == .similar || category == .bursts ? catalog.grouped(category) : nil
+                        let matches: [Photo] = switch category {
+                        case .similar, .bursts: grouped?.groups.flatMap(\.photos) ?? []
+                        default: items.filter { category.matches($0, byteSize: measured?[$0.id]) }
+                        }
+                        let counting = !items.isEmpty && (((category == .similar || category == .bursts) && grouped == nil)
+                            || (category == .largeFiles && measured == nil))
+                        row(category, items: matches, grouped: grouped, counting: counting)
+                        if category != .bursts { Divider().accessibilityHidden(true) }
                     }
-                    let counting = !items.isEmpty && ((category == .similar && similarIDs == nil)
-                        || (category == .largeFiles && measured == nil))
-                    row(category, items: matches, counting: counting)
-                    if category != .bursts { Divider().accessibilityHidden(true) }
                 }
+                Color.clear.frame(height: queue.isEmpty ? 0 : 72).accessibilityHidden(true)
             }
+            CleanupReviewBar(count: queue.count, bytes: queue.pendingBytes, active: active,
+                             tipSeen: store.markTipSeen, onTipShown: { store.markMarkTipSeen() }, onReview: onReview)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 18)
+                .frame(maxWidth: 560)
         }
         .task(id: items) {
             measured = nil
             let sizes = await media.sizes.resolveKnown(items.map(\.id))
             if !Task.isCancelled { measured = sizes }
         }
-        .task(id: items) {
-            similarIDs = nil
-            let groups = await similar.groups(for: items) { _ in }
-            if !Task.isCancelled { similarIDs = Set(groups.flatMap(\.ids)) }
-        }
+        .task(id: media.library.revision) { catalog.prepare() }
     }
 
-    private func row(_ category: CleanupCategory, items: [Photo], counting: Bool) -> some View {
+    /// "共 N 组 · 建议清 M 张（约 X）" (the second half only when something is suggested).
+    private func groupSummary(_ grouped: GroupedCleanup) -> Text {
+        let groups = String(localized: "共 \(grouped.groups.count) 组", bundle: .module)
+        let count = grouped.suggested.count
+        guard count > 0 else { return Text(verbatim: groups) }
+        let bytes = CleanupRules.basketTotals(grouped.suggested.map { measured?[$0.id] ?? media.sizes.size(of: $0.id) }).bytes
+        let size = StageFormat.bytes(bytes, decimal: true)
+        let suggest = String(localized: "建议清 \(count) 张（约 \(size)）", bundle: .module)
+        return Text(verbatim: groups + " · " + suggest)
+    }
+
+    private func row(_ category: CleanupCategory, items: [Photo], grouped: GroupedCleanup?, counting: Bool) -> some View {
         let enabled = !counting && !items.isEmpty
         let lookup = measured
         let known = items.compactMap { lookup?[$0.id] }
@@ -78,6 +104,8 @@ public struct CleanupCategoryScreen: View {
                             } else {
                                 Text("0 项 · 没有符合条件的项目", bundle: .module)
                             }
+                        } else if let grouped {
+                            groupSummary(grouped)
                         } else {
                             Text("\(items.count) 项", bundle: .module)
                         }
@@ -85,7 +113,13 @@ public struct CleanupCategoryScreen: View {
                     .stageScaledText(StageType.body(size: 14), color: Stage.paper.inkSoft, maximumScale: 2)
                 }
                 Spacer(minLength: 0)
-                if enabled {
+                if enabled, grouped != nil {
+                    Text("\(items.count) 项", bundle: .module)
+                        .stageScaledText(StageType.body(size: 14), color: Stage.paper.inkSoft, maximumScale: 2)
+                    Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+                        .foregroundStyle(Stage.paper.inkSoft)
+                        .accessibilityHidden(true)
+                } else if enabled {
                     Group {
                         if lookup == nil {
                             Text("正在统计大小", bundle: .module)

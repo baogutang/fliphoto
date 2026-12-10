@@ -8,12 +8,6 @@
         "zh-Hans": { "stringUnit": { "state": "translated", "value": "切换详情控件" } }
       }
     },
-    "待删": {
-      "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Pending deletion" } },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "待删" } }
-      }
-    },
     "撤销": {
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Undo" } },
@@ -325,74 +319,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "待删 %lld 项"
-          }
-        }
-      }
-    },
-    "待删 %lld 项 · 大小未知": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld pending · Size unavailable"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待删 %lld 项 · 大小未知"
-          }
-        }
-      }
-    },
-    "待删 %lld 项 · 将腾出 %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld pending · Will free %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待删 %lld 项 · 将腾出 %@"
-          }
-        }
-      }
-    },
-    "待删 %lld 项 · 将腾出至少 %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld pending · Will free at least %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待删 %lld 项 · 将腾出至少 %@"
-          }
-        }
-      }
-    },
-    "待删 %lld 项 · 正在计算可腾出空间": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld pending · Calculating space"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待删 %lld 项 · 正在计算可腾出空间"
           }
         }
       }
@@ -1031,6 +957,54 @@
             "value": "还原两张照片大小"
           }
         }
+      }
+    },
+    "取消待删": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Unmark" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "取消待删" } }
+      }
+    },
+    "这里已经清理完了": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "All cleaned up" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "这里已经清理完了" } }
+      }
+    },
+    "左滑留着，右滑待删，也可以点下面的按钮。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Swipe left to keep, right to mark for deletion, or use the buttons below." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "左滑留着，右滑待删，也可以点下面的按钮。" } }
+      }
+    },
+    "最清晰": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Sharpest" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "最清晰" } }
+      }
+    },
+    "建议保留": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Suggested keep" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "建议保留" } }
+      }
+    },
+    "上一张": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Previous photo" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "上一张" } }
+      }
+    },
+    "下一张": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Next photo" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "下一张" } }
+      }
+    },
+    "待删": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "To delete" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "待删" } }
       }
     }
   },

@@ -48,7 +48,7 @@ public struct PhotoWheelLab: View {
             if let similar {
                 PhotoWheelScreen(request: request, store: store, media: media, sensory: sensory, similar: similar,
                                  onBack: { Self.log.info("onBack") },
-                                 onCommitDeletes: { Self.log.info("onCommitDeletes pending=\(media.deleteQueue.count)") })
+                                 onReview: { Self.log.info("onReview pending=\(media.deleteQueue.count)") })
             }
         }
         .environment(\.photoWheelDiagnostics, PhotoWheelDiagnostics(

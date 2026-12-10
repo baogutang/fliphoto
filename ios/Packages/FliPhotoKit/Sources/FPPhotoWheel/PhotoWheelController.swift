@@ -432,7 +432,7 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
             guard let self else { return }
             let empty = self.items.isEmpty
             self.controls.empty = empty
-            self.controls.shouldAutoLeave = empty && self.hasHadItems && self.phase == .idle
+            self.controls.cleared = empty && self.hasHadItems
             self.controls.detailVisible = self.phase == .opening || self.phase == .open || self.phase == .closing
         }
         refreshAccessibility()
@@ -668,7 +668,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
               media.library.photo(id: kept.id) != nil else { closeComparison(); return }
         media.deleteQueue.unmark(kept.id)
         guard !media.deleteQueue.contains(photo.id) else { return }
-        media.deleteQueue.mark(photo)
+        media.deleteQueue.mark(photo, source: dataset?.request.cleanupSource ?? .oneByOne)
+        controls.ownMarks.append(photo.id)
         sensory.sound.playDelete()
         sensory.haptics.bookThud(heavy: true)
     }
@@ -889,7 +890,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         guard let photo = lifted, let index = indices[photo.id], var next = dataset,
               media.library.reloadCount == 0 || media.library.photo(id: photo.id) != nil else { return }
         wheel.hiddenIndex = nil
-        media.deleteQueue.mark(photo)
+        media.deleteQueue.mark(photo, source: next.request.cleanupSource)
+        controls.ownMarks.append(photo.id)
         sensory.sound.playDelete()
         sensory.haptics.bookThud(heavy: true)
         next.pending = media.deleteQueue.pendingIDs
@@ -907,11 +909,32 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         }
     }
 
+    /// 留着: the left swipe as a button; the next photo comes up.
+    func keepSelected() {
+        guard phase == .idle, selectedPhoto != nil else { return }
+        sensory.haptics.wheelDetent(intensity: 0.7)
+        advance(to: wheel.nearestIndex + 1)
+    }
+
+    /// 待删: the right swipe as a button.
+    func deleteSelected() {
+        guard liftSelected() else { return }
+        deleteLifted(velocity: 0)
+    }
+
+    /// Takes back the last mark made on this wheel (marks made on other pages are left alone).
     func undo() {
         if phase == .deleting { finishPendingFlight() }
         guard phase == .idle || phase == .returning else { return }
         if phase == .returning { finishFlight() }
-        guard let restored = media.deleteQueue.undoLast(), var next = dataset else { return }
+        let queue = media.deleteQueue
+        var restored: Photo?
+        while restored == nil, let id = controls.ownMarks.popLast() {
+            guard queue.contains(id), let photo = queue.pending.last(where: { $0.id == id }) else { continue }
+            queue.unmark(id)
+            restored = photo
+        }
+        guard let restored, var next = dataset else { return }
         let indexBefore = wheel.nearestIndex
         let previousID = selectedPhoto?.id
         next.pending = media.deleteQueue.pendingIDs
@@ -952,7 +975,8 @@ final class PhotoWheelController: UIViewController, OrbitalWheelDataSource, Orbi
         guard phase == .idle, items.indices.contains(index), index == wheel.nearestIndex, liftSelected(), let photo = lifted,
               let start = currentPose else { return }
         sensory.haptics.tapClick()
-        let controller = PhotoDetailController(photo: photo, store: store, media: media, sensory: sensory)
+        // The wheel only picks: its detail's red button reads "待删".
+        let controller = PhotoDetailController(photo: photo, store: store, media: media, sensory: sensory, pickWording: true)
         if let poster = controller.mediaView.beginPosterFlight(with: prepared[photo.id]?.image) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)

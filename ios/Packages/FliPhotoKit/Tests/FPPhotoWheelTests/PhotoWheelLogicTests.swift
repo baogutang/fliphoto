@@ -191,8 +191,9 @@ struct CleanupOrderTests {
         let photos = [ordinary, big, similar, best, shot, long]
         #expect(PhotoWheelOrder.recommendationScore(for: best, byteSize: nil, group: group) == 0)
         #expect(PhotoWheelOrder.recommendationScore(for: long, byteSize: sizes[long.id], group: nil) == 3)
+        // The similar group stays together, ranked by its extra shot and led by its best shot.
         #expect(PhotoWheelOrder.recommended.sorted(photos, sizes: sizes, groups: groups).map(\.id) ==
-                ["similar", "shot", "long", "big", "best", "ordinary"])
+                ["best", "similar", "shot", "long", "big", "ordinary"])
         #expect(PhotoWheelOrder.largestFirst.sorted(photos, sizes: sizes).map(\.id) ==
                 ["long", "big", "shot", "best", "ordinary", "similar"])
         #expect(PhotoWheelOrder.newestFirst.sorted(photos).map(\.id) ==
