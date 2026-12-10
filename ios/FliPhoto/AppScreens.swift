@@ -19,12 +19,36 @@ enum Route {
     case cleanupStats
     case recentlyDeleted
     case coverPicker(String)
+    /// Page A: similar photos or bursts by group.
+    case cleanupGroups(CleanupCategory)
+    /// Page B: screenshots, long videos or large files.
+    case cleanupGrid(CleanupCategory)
+    /// Page C: review the picks, the only place that deletes.
+    case cleanupBasket
+    /// A photo held on a cleanup page: its red button picks (where: the source).
+    case cleanupPhoto(String, CleanupSource)
+    /// A whole group side by side: category, the group's id and its photos when opened.
+    case cleanupCompare(CleanupCategory, String, [String])
 
     var isNight: Bool {
         switch self {
-        case .photoWheel, .detail: true
+        case .photoWheel, .detail, .cleanupPhoto, .cleanupCompare: true
         default: false
         }
+    }
+
+    /// Pages where picks are made or reviewed: moving between them keeps the picks; leaving them
+    /// with anything still pending asks first (review or discard).
+    var isCleanupWork: Bool {
+        switch self {
+        case .photoWheel, .cleanup, .cleanupGroups, .cleanupGrid, .cleanupBasket, .cleanupPhoto, .cleanupCompare: true
+        default: false
+        }
+    }
+
+    var isCleanupBasket: Bool {
+        if case .cleanupBasket = self { return true }
+        return false
     }
 
     var bookID: String? {
@@ -32,28 +56,16 @@ enum Route {
         return nil
     }
 
-    var deleteSession: DeleteSession? {
-        switch self {
-        case .photoWheel(let request, _): request.deleteSession
-        case .detail: .timelineDetail
-        default: nil
-        }
-    }
-
-    @MainActor func deleteScopeIDs(in model: AppModel) -> Set<String> {
-        switch self {
-        case .photoWheel(let request, _): Set(currentWheelRequest(request, in: model).items.map(\.id))
-        case .detail(let id): [id]
-        default: []
-        }
-    }
-
     @MainActor func isAvailable(in model: AppModel) -> Bool {
         switch self {
         case .book(let id), .coverPicker(let id):
             model.books.contains { $0.id == id }
-        case .detail(let id):
+        case .detail(let id), .cleanupPhoto(let id, _):
             model.media.library.photo(id: id) != nil
+        case .cleanupCompare(let category, let groupID, let ids):
+            // A group that changed under the comparison (a photo deleted elsewhere or no longer
+            // accessible, groups being worked out again) closes it, back to the group page.
+            model.compareGroup(category, groupID: groupID, ids: ids) != nil
         default:
             true
         }
@@ -158,27 +170,19 @@ struct AppScreen: View {
         case .photoWheel(let request, _):
             PhotoWheelScreen(request: currentWheelRequest(request, in: model),
                              store: model.store, media: model.media, sensory: model.sensory,
-                             similar: model.similar, onBack: back,
-                             onCommitDeletes: { model.commitDeletes(in: route) },
+                             similar: model.similar, onBack: back, onReview: openReview,
                              navigation: wheelNavigation)
         case .timeline:
             TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails, onBack: back,
                            onOpenPhoto: { photo, _ in push(.detail(photo.id)) })
         case .detail(let id):
             if let photo = model.media.library.photo(id: id) {
+                // The timeline's own delete: this one photo, straight to the system confirmation,
+                // without touching the cleanup picks.
                 PhotoDetailScreen(photo: photo, store: model.store, media: model.media, sensory: model.sensory,
-                                  isMarkedForDelete: model.media.deleteQueue.contains(id),
-                                  onDismiss: back, onKeep: {
-                                      model.media.deleteQueue.unmark(id)
-                                      back()
-                                  },
-                                  onDelete: {
-                                      if model.media.deleteQueue.contains(id) { model.media.deleteQueue.unmark(id) }
-                                      else {
-                                          model.media.deleteQueue.mark(photo)
-                                          model.commitDeletes(in: route)
-                                      }
-                                  }, commitsDeletion: true, navigation: entry?.detailNavigation)
+                                  isMarkedForDelete: false, onDismiss: back, onKeep: back,
+                                  onDelete: { model.deleteNow(photo) },
+                                  commitsDeletion: true, navigation: entry?.detailNavigation)
             } else { unavailable }
         case .settings:
             SettingsScreen(store: model.store, library: model.media.library, thumbnails: model.media.thumbnails,
@@ -186,9 +190,66 @@ struct AppScreen: View {
                            onOpenCleanupStats: { push(.cleanupStats) },
                            onOpenRecentlyDeleted: { push(.recentlyDeleted) })
         case .cleanup:
-            CleanupCategoryScreen(media: model.media, similar: model.similar, onBack: back) { category, photos in
-                openWheel(photos, title: CleanupCategoryScreen.title(for: category), session: .cleanupCategory(category))
-            }
+            CleanupCategoryScreen(media: model.media, catalog: model.catalog, store: model.store, active: isTop,
+                                  onBack: back, onSelect: { category, photos in
+                switch category {
+                case .similar, .bursts:
+                    model.catalog.resetBatch(for: category)
+                    push(.cleanupGroups(category))
+                case .screenshots, .longVideos, .largeFiles:
+                    push(.cleanupGrid(category))
+                case .all:
+                    openWheel(photos, title: CleanupCategoryScreen.title(for: category), session: .cleanupCategory(category))
+                }
+            }, onReview: openReview)
+        case .cleanupGroups(let category):
+            CleanupGroupsScreen(category: category, catalog: model.catalog, store: model.store, media: model.media,
+                                active: isTop, onBack: back, onReview: openReview,
+                                onCompare: { group in push(.cleanupCompare(category, group.id, group.photos.map(\.id))) },
+                                onPreview: { photo in push(.cleanupPhoto(photo.id, CleanupSource(category))) })
+        case .cleanupGrid(let category):
+            CleanupGridScreen(category: category, store: model.store, media: model.media, active: isTop,
+                              onBack: back, onReview: openReview,
+                              onPreview: { photo in push(.cleanupPhoto(photo.id, CleanupSource(category))) })
+        case .cleanupBasket:
+            CleanupBasketScreen(store: model.store, media: model.media, onBack: back,
+                                onCommit: { model.commitPicks() },
+                                onPreview: { photo, source in push(.cleanupPhoto(photo.id, source)) },
+                                onTouched: { model.catalog.touched($0) })
+        case .cleanupPhoto(let id, let source):
+            if let photo = model.media.library.photo(id: id) {
+                // Touch and hold on a cleanup page: 留着 takes the photo out of the picks, 待删 /
+                // 取消待删 puts it in or takes it out; nothing is deleted here.
+                let queue = model.media.deleteQueue
+                PhotoDetailScreen(photo: photo, store: model.store, media: model.media, sensory: model.sensory,
+                                  isMarkedForDelete: queue.contains(id), onDismiss: back,
+                                  onKeep: {
+                                      model.catalog.touched(id)
+                                      queue.unmark(id)
+                                      back()
+                                  },
+                                  onDelete: {
+                                      model.catalog.touched(id)
+                                      if queue.contains(id) { queue.unmark(id) } else { queue.mark(photo, source: source) }
+                                      back()
+                                  },
+                                  pickWording: true, navigation: entry?.detailNavigation)
+            } else { unavailable }
+        case .cleanupCompare(let category, let groupID, let ids):
+            if let group = model.compareGroup(category, groupID: groupID, ids: ids) {
+                let queue = model.media.deleteQueue
+                GroupCompareScreen(photos: group.photos, bestID: group.group.bestID,
+                                   bestIsSharpest: group.group.bestIsSharpest,
+                                   title: category == .bursts ? Text("对比连拍照片") : Text("对比相似照片"),
+                                   media: model.media, navigation: entry?.detailNavigation,
+                                   onToggle: { photo in
+                                       model.catalog.touched(photo.id)
+                                       if queue.contains(photo.id) { queue.unmark(photo.id) }
+                                       else { queue.mark(photo, source: CleanupSource(category)) }
+                                   },
+                                   onBack: back)
+                    .task(id: model.media.library.revision) { model.catalog.prepare() }
+            } else { unavailable }
         case .cleanupStats:
             CleanupStatsScreen(store: model.store, photos: model.media.library.items, onBack: back,
                                onStart: { push(.cleanup) }) { month, photos in
@@ -213,6 +274,11 @@ struct AppScreen: View {
     }
 
     private func back() { if let entry { host?.pop(from: entry) } }
+
+    /// This page is the one on top (passing tips show only there).
+    private var isTop: Bool { entry.map { model.topRoute == ObjectIdentifier($0) } ?? true }
+
+    private func openReview() { if let entry { host?.openReview(from: entry) } }
 
     private func push(_ route: Route, from pose: WheelItemPose? = nil) {
         if let entry { host?.push(route, from: entry, position: pose) }

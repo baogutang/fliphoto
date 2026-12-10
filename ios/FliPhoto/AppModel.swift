@@ -1,6 +1,7 @@
 import FPBook
 import FPCore
 import FPMedia
+import FPPages
 import FPPhotoWheel
 import FPSensory
 import FPStage
@@ -25,9 +26,11 @@ final class AppModel {
     let orientation: StageOrientationController
     let home = HomeWheelState()
     let similar: any SimilarIndexing
+    let catalog: CleanupCatalog
     var nightStage = false
     var deleteFailed = false
-    private(set) var restoredPendingCount = 0
+    /// The route entry on top of the stack (cleanup tips show only there).
+    var topRoute: ObjectIdentifier?
     var pendingDeepLink: WidgetDeepLink.Destination?
     private(set) var refreshingAccess = false
 
@@ -43,7 +46,6 @@ final class AppModel {
     @ObservationIgnored private var widgetDayObservation: WidgetDayObservation?
     @ObservationIgnored private var widgetSyncTask: Task<Void, Never>?
     @ObservationIgnored private let widgetPublication = WidgetSnapshotPublication()
-    @ObservationIgnored private var restoredPendingNotice: Task<Void, Never>?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -63,6 +65,7 @@ final class AppModel {
         self.sensory = sensory
         orientation = StageOrientationController(forced: options.orient.flatMap(StageOrientation.init(launchValue:)))
         similar = demo ? DemoSimilarIndex() : VisionSimilarIndex(thumbnails: media.thumbnails)
+        catalog = CleanupCatalog(media: media, similar: similar, store: store)
         _ = StageType.registerFonts()
 
         sensoryWatch = ObservationWatch({
@@ -225,32 +228,23 @@ final class AppModel {
         return state
     }
 
-    func enterDeleteSession(for route: Route) {
-        guard let session = route.deleteSession else { return }
-        let restored = media.deleteQueue.enter(session)
-        let outOfScope = media.deleteQueue.isEmpty ? 0
-            : media.deleter.restoreOutOfScopeMarks(route.deleteScopeIDs(in: self))
-        showRestoredMarks(restored + outOfScope)
-    }
-
-    private func showRestoredMarks(_ count: Int) {
-        guard count > 0 else { return }
-        restoredPendingNotice?.cancel()
-        restoredPendingCount += count
-        restoredPendingNotice = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled { self?.restoredPendingCount = 0 }
+    /// The review page's main button: every pick goes to the system confirmation, in batches.
+    /// Picks no longer in the library are dropped first (the review page says so).
+    func commitPicks() {
+        guard !media.deleter.running, !media.deleteQueue.isEmpty else { return }
+        Task {
+            await media.deleter.commitPicks()
+            guard let report = media.deleter.report else { return }
+            Self.log.info("moved \(report.moved) items, \(report.movedBytes) bytes, left \(report.left), dropped \(report.dropped), cancelled \(report.cancelled)")
         }
     }
 
-    func commitDeletes(in route: Route) {
-        guard let session = route.deleteSession, media.deleteQueue.session == session,
-              !media.deleteQueue.isEmpty, !media.deleter.isCommitting else { return }
+    /// Delete from the timeline detail: this one photo, straight to the system confirmation.
+    func deleteNow(_ photo: Photo) {
+        guard !media.deleter.isCommitting, !media.deleter.running else { return }
         Task {
             do {
-                if let result = try await media.deleter.commit(
-                    session: session, scopeIDs: { route.deleteScopeIDs(in: self) }, onRestored: showRestoredMarks
-                ) {
+                if let result = try await media.deleter.commitNow([photo]) {
                     Self.log.info("deleted \(result.count) items, \(result.bytes) bytes")
                 }
             } catch {
@@ -258,6 +252,17 @@ final class AppModel {
                 Self.log.error("delete failed: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    /// The group a comparison shows, while it is still the same group with every photo in the
+    /// library and the groups are not being worked out again.
+    func compareGroup(_ category: CleanupCategory, groupID: String, ids: [String]) -> SuggestedGroup? {
+        guard !catalog.isGrouping,
+              let group = catalog.grouped(category)?.groups.first(where: { $0.id == groupID }),
+              group.photos.map(\.id) == ids else { return nil }
+        let library = media.library
+        guard library.reloadCount == 0 || group.photos.allSatisfy({ library.photo(id: $0.id) != nil }) else { return nil }
+        return group
     }
 
     func adopt(_ scene: UIWindowScene) {
