@@ -1,0 +1,36 @@
+FliPhoto turns your photo library into calendar books you flip like paper, and helps you tidy it up along the way. It works fully offline: it has no network permission and never uploads your photos.
+
+<b>Flip through your years</b>
+• Every year becomes a hardcover monthly calendar book on a wheel of books. The first book is "On This Day".
+• Pages follow your finger: hold one mid-turn, let it settle back, or flick through several months.
+• Each day's square holds a photo from that date.
+• Pick a cover photo and a spine color for each book.
+
+<b>See a whole year at a glance</b>
+• Open a book and it bursts into a month-by-month photo grid.
+• Pinch to zoom between six densities, from big thumbnails up to the whole year on one screen.
+
+<b>Clean up, on your terms</b>
+• Scope a cleanup to one month, one year or one book.
+• Categories: similar photos, screenshots, long videos, large files and bursts.
+• Compare similar shots side by side and keep the sharpest.
+• Drag a photo right to queue it for removal; undo any time and see how much space you will free.
+• Nothing is deleted until you confirm. Photos go to the system Trash, where you can recover them for 30 days.
+• A year-by-month heatmap shows how much space your cleanups have freed.
+
+<b>More</b>
+• Photo detail with pinch zoom, capture info and inline video.
+• A fast timeline of your whole library.
+• Home screen widgets: Photo Calendar, On This Day (wide and small) and Bookshelf.
+• Annual keepsakes: export a year's book as a poster or a video to your gallery.
+• Optional paper sounds and haptics, both can be turned off. Works in landscape. English and Simplified Chinese.
+
+<b>Private by design</b>
+• No INTERNET permission, no accounts, no ads, no analytics.
+• Similar-photo grouping runs on your device.
+• Works with "selected photos" access on Android 14 and later.
+
+FliPhoto is free software under GPL-3.0. It is still version 0.9.x on the way to 1.0. Requires Android 11 or newer. An iOS / iPadOS version (iOS 18+) lives in the same repository; it is released as an unsigned IPA that you sign yourself.
+
+Website: https://fliphoto.baogutang.top
+Source: https://github.com/baogutang/fliphoto

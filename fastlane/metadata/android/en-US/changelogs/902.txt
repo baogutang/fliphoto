@@ -1,0 +1,3 @@
+- Clean up photos scoped to a month, a year or a book: similar photos, screenshots, long videos, large files, bursts. Nothing is deleted until you confirm.
+- Opening a book now bursts into a month-by-month photo grid.
+- Pinch to zoom the grid between six densities, up to a whole year at a glance.
