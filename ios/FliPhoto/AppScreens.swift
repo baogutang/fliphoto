@@ -15,20 +15,21 @@ enum Route {
     case timeline
     case detail(String)
     case settings
-    case cleanup
+    /// The kinds of cleanup in a scope: the whole library, a month, a year or a book.
+    case cleanup(CleanupScope)
     case cleanupStats
     case recentlyDeleted
     case coverPicker(String)
-    /// Page A: similar photos or bursts by group.
-    case cleanupGroups(CleanupCategory)
-    /// Page B: screenshots, long videos or large files.
-    case cleanupGrid(CleanupCategory)
+    /// Page A: similar photos or bursts by group, within a scope.
+    case cleanupGroups(CleanupCategory, CleanupScope)
+    /// Page B: screenshots, long videos or large files, within a scope.
+    case cleanupGrid(CleanupCategory, CleanupScope)
     /// Page C: review the picks, the only place that deletes.
     case cleanupBasket
     /// A photo held on a cleanup page: its red button picks (where: the source).
     case cleanupPhoto(String, CleanupSource)
-    /// A whole group side by side: category, the group's id and its photos when opened.
-    case cleanupCompare(CleanupCategory, String, [String])
+    /// A whole group side by side: category, scope, the group's id and its photos when opened.
+    case cleanupCompare(CleanupCategory, CleanupScope, String, [String])
 
     var isNight: Bool {
         switch self {
@@ -44,6 +45,14 @@ enum Route {
         case .photoWheel, .cleanup, .cleanupGroups, .cleanupGrid, .cleanupBasket, .cleanupPhoto, .cleanupCompare: true
         default: false
         }
+    }
+
+    /// Leaving this page with picks pending asks first. A wheel opened only to look at photos (a
+    /// day of the calendar) picks nothing, so leaving it never asks; it still counts as a cleanup
+    /// page for the review page above it.
+    var asksBeforeLeaving: Bool {
+        if case .photoWheel(let request, _) = self { return request.mode.decides }
+        return isCleanupWork
     }
 
     var isCleanupBasket: Bool {
@@ -62,10 +71,13 @@ enum Route {
             model.books.contains { $0.id == id }
         case .detail(let id), .cleanupPhoto(let id, _):
             model.media.library.photo(id: id) != nil
-        case .cleanupCompare(let category, let groupID, let ids):
+        case .cleanup(let scope), .cleanupGroups(_, let scope), .cleanupGrid(_, let scope):
+            // A book scope whose book is gone (all its photos deleted, the book removed).
+            scope.bookID.map { id in model.books.contains { $0.id == id } } ?? true
+        case .cleanupCompare(let category, let scope, let groupID, let ids):
             // A group that changed under the comparison (a photo deleted elsewhere or no longer
             // accessible, groups being worked out again) closes it, back to the group page.
-            model.compareGroup(category, groupID: groupID, ids: ids) != nil
+            model.compareGroup(category, scope: scope, groupID: groupID, ids: ids) != nil
         default:
             true
         }
@@ -84,6 +96,8 @@ private func currentWheelRequest(_ request: PhotoWheelRequest, in model: AppMode
     case .bookMonth(let id, let month, _):
         // Opening a day positions the wheel within the entire month.
         current.items = model.books.first { $0.id == id }?.months.first { $0.monthKey == month }?.photos ?? []
+    case .cleanupScope(let scope):
+        current.items = model.scopePhotos(scope) ?? []
     default:
         let calendar = PhotoCalendar.current
         current.items = request.items.compactMap { original in
@@ -93,8 +107,6 @@ private func currentWheelRequest(_ request: PhotoWheelRequest, in model: AppMode
                 // The Similar entry supplies the results of its scan as the request's items.
                 guard category.matches(photo, byteSize: model.media.sizes.size(of: photo.id),
                                        isSimilar: category == .similar) else { return nil }
-            case .cleanupStats(let month):
-                guard CleaningMonth(photo.date, calendar: calendar).key == month else { return nil }
             case .widgetDay(let year, let month, _):
                 let date = calendar.ymd(photo.date)
                 guard date.year == year, date.month == month else { return nil }
@@ -148,7 +160,7 @@ struct AppScreen: View {
                                 onOpenBook: { book, pose in push(.book(book.id), from: pose) },
                                 onPickCover: { book in push(.coverPicker(book.id)) },
                                 onOpenTimeline: { push(.timeline) }, onOpenSettings: { push(.settings) },
-                                onOpenCleanup: { push(.cleanup) })
+                                onOpenCleanup: { push(.cleanup(.all)) })
             }
         case .book(let id):
             if let index = model.books.firstIndex(where: { $0.id == id }) {
@@ -160,17 +172,24 @@ struct AppScreen: View {
                            },
                            onOpenAllPhotos: { openBookPhotos(book) },
                            onCleanMonth: { month in
-                               if let month { openMonth(month, session: .bookMonth(bookID: id, month: month.monthKey, day: nil)) }
-                               else { openBookPhotos(book) }
+                               // A month of the book, or on the cover the whole book: its kinds of cleanup.
+                               push(.cleanup(CleanupScope.forBook(id: book.id, kind: book.kind, bookYear: book.year,
+                                                                  monthYear: month?.year, month: month?.month)))
                            },
                            onSpreadPlaced: { rect in if let entry { host?.spreadPlaced(rect, for: entry) } },
                            showsBackdrop: false,
                            onInteraction: { host?.bookTouched(id) })
             } else { unavailable }
         case .photoWheel(let request, _):
+            // Cleaning, every 留着 / 待删 counts toward its book's (or the library's) progress;
+            // viewing, the detail's delete moves that one photo to Recently Deleted.
+            let progressKey = request.deleteSession.progressKey
             PhotoWheelScreen(request: currentWheelRequest(request, in: model),
                              store: model.store, media: model.media, sensory: model.sensory,
                              similar: model.similar, onBack: back, onReview: openReview,
+                             onDecided: { photo in if let progressKey { model.progress.record(progressKey, photo: photo) } },
+                             onUndone: { photo in if let progressKey { model.progress.forget(progressKey, photo: photo) } },
+                             onDeleteNow: { photo in model.deleteNow(photo) },
                              navigation: wheelNavigation)
         case .timeline:
             TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails, onBack: back,
@@ -179,36 +198,46 @@ struct AppScreen: View {
             if let photo = model.media.library.photo(id: id) {
                 // The timeline's own delete: this one photo, straight to the system confirmation,
                 // without touching the cleanup picks.
+                // Only looking: no 留着.
                 PhotoDetailScreen(photo: photo, store: model.store, media: model.media, sensory: model.sensory,
                                   isMarkedForDelete: false, onDismiss: back, onKeep: back,
                                   onDelete: { model.deleteNow(photo) },
-                                  commitsDeletion: true, navigation: entry?.detailNavigation)
+                                  commitsDeletion: true, offersKeep: false, navigation: entry?.detailNavigation)
             } else { unavailable }
         case .settings:
             SettingsScreen(store: model.store, library: model.media.library, thumbnails: model.media.thumbnails,
                            appVersion: model.appVersion, onBack: back, onManageLimitedAccess: model.presentLimitedPicker,
                            onOpenCleanupStats: { push(.cleanupStats) },
                            onOpenRecentlyDeleted: { push(.recentlyDeleted) })
-        case .cleanup:
-            CleanupCategoryScreen(media: model.media, catalog: model.catalog, store: model.store, active: isTop,
-                                  onBack: back, onSelect: { category, photos in
-                switch category {
-                case .similar, .bursts:
-                    model.catalog.resetBatch(for: category)
-                    push(.cleanupGroups(category))
-                case .screenshots, .longVideos, .largeFiles:
-                    push(.cleanupGrid(category))
-                case .all:
-                    openWheel(photos, title: CleanupCategoryScreen.title(for: category), session: .cleanupCategory(category))
-                }
-            }, onReview: openReview)
-        case .cleanupGroups(let category):
-            CleanupGroupsScreen(category: category, catalog: model.catalog, store: model.store, media: model.media,
-                                active: isTop, onBack: back, onReview: openReview,
-                                onCompare: { group in push(.cleanupCompare(category, group.id, group.photos.map(\.id))) },
+        case .cleanup(let scope):
+            if let photos = model.scopePhotos(scope) {
+                CleanupCategoryScreen(media: model.media, catalog: model.catalog, store: model.store, scope: scope,
+                                      scopePhotos: scope.isAll ? nil : photos, bookTitle: model.bookTitle(scope),
+                                      progress: model.progress, active: isTop, onBack: back,
+                                      onSelect: { category, photos in
+                    switch category {
+                    case .similar, .bursts:
+                        model.catalog.resetBatch(for: category, in: scope)
+                        push(.cleanupGroups(category, scope))
+                    case .screenshots, .longVideos, .largeFiles:
+                        push(.cleanupGrid(category, scope))
+                    case .all:
+                        openWheel(photos, title: CleanupCategoryScreen.title(for: category), session: .cleanupCategory(category))
+                    }
+                }, onOneByOne: { fromStart in openScopeWheel(scope, fromStart: fromStart) }, onReview: openReview)
+            } else { unavailable }
+        case .cleanupGroups(let category, let scope):
+            CleanupGroupsScreen(category: category, scope: scope, scopePhotos: model.scopePhotos(scope) ?? [],
+                                bookTitle: model.bookTitle(scope), catalog: model.catalog, store: model.store,
+                                media: model.media, active: isTop, onBack: back, onReview: openReview,
+                                onCompare: { group in
+                                    push(.cleanupCompare(category, scope, group.id, group.photos.map(\.id)))
+                                },
                                 onPreview: { photo in push(.cleanupPhoto(photo.id, CleanupSource(category))) })
-        case .cleanupGrid(let category):
-            CleanupGridScreen(category: category, store: model.store, media: model.media, active: isTop,
+        case .cleanupGrid(let category, let scope):
+            CleanupGridScreen(category: category, scope: scope,
+                              scopePhotos: scope.isAll ? nil : model.scopePhotos(scope) ?? [],
+                              bookTitle: model.bookTitle(scope), store: model.store, media: model.media, active: isTop,
                               onBack: back, onReview: openReview,
                               onPreview: { photo in push(.cleanupPhoto(photo.id, CleanupSource(category))) })
         case .cleanupBasket:
@@ -235,8 +264,8 @@ struct AppScreen: View {
                                   },
                                   pickWording: true, navigation: entry?.detailNavigation)
             } else { unavailable }
-        case .cleanupCompare(let category, let groupID, let ids):
-            if let group = model.compareGroup(category, groupID: groupID, ids: ids) {
+        case .cleanupCompare(let category, let scope, let groupID, let ids):
+            if let group = model.compareGroup(category, scope: scope, groupID: groupID, ids: ids) {
                 let queue = model.media.deleteQueue
                 GroupCompareScreen(photos: group.photos, bestID: group.group.bestID,
                                    bestIsSharpest: group.group.bestIsSharpest,
@@ -251,10 +280,10 @@ struct AppScreen: View {
                     .task(id: model.media.library.revision) { model.catalog.prepare() }
             } else { unavailable }
         case .cleanupStats:
+            // A month of the record: that month's kinds of cleanup.
             CleanupStatsScreen(store: model.store, photos: model.media.library.items, onBack: back,
-                               onStart: { push(.cleanup) }) { month, photos in
-                let spread = BookShelf.monthSpread(year: month.year, month: month.month, photos: photos)
-                openMonth(spread, session: .cleanupStats(month: spread.monthKey))
+                               onStart: { push(.cleanup(.all)) }) { month, _ in
+                push(.cleanup(CleanupScope(year: month.year, month: month.month)))
             }
         case .recentlyDeleted:
             RecentlyDeletedScreen(onBack: back)
@@ -288,6 +317,15 @@ struct AppScreen: View {
                            monthKey: String? = nil, curtain: CurtainCopy? = nil, session: DeleteSession) {
         push(.photoWheel(PhotoWheelRequest(items: photos, startPhotoID: start, scopeTitle: title,
                                            monthKey: monthKey, deleteSession: session), curtain))
+    }
+
+    /// "逐张翻看本月" (or the year, or the book): the scope's photos one by one, starting on the
+    /// newest one neither looked at nor picked yet, or on the first with "从头再看一遍".
+    private func openScopeWheel(_ scope: CleanupScope, fromStart: Bool) {
+        let photos = model.scopePhotos(scope) ?? []
+        let start = fromStart ? nil : CleanupRules.firstUnseen(photos, seen: model.progress.ledger.seen(scope.progressKey),
+                                                               pending: model.media.deleteQueue.pendingIDs)?.id
+        openWheel(photos, start: start, title: model.wheelTitle(scope), session: .cleanupScope(scope))
     }
 
     private func openBookPhotos(_ book: BookCollection) {

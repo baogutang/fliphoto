@@ -273,7 +273,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     func pop(from entry: RouteEntry, force: Bool = false) {
         guard motion == nil, stack.last === entry, stack.count > 1 else { return }
         let below = stack[stack.count - 2]
-        if !force, entry.route.isCleanupWork, !below.route.isCleanupWork, !model.media.deleteQueue.isEmpty {
+        if !force, entry.route.asksBeforeLeaving, !below.route.isCleanupWork, !model.media.deleteQueue.isEmpty {
             askBeforeLeaving(entry)
             return
         }

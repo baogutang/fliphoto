@@ -18,7 +18,7 @@ struct CleanupWorkPage<Header: View, Content: View, Footer: View>: View {
     var body: some View {
         PaperPage(upright: true) { layout in
             let gutter = layout.pagesGutter
-            let column = layout.pagesContentWidth
+            let column = layout.cleanupColumnWidth
             VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 8) {
                     PageBackButton(action: onBack)
@@ -28,6 +28,7 @@ struct CleanupWorkPage<Header: View, Content: View, Footer: View>: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier(backIdentifier.replacingOccurrences(of: ".back", with: ".title"))
                     header()
                 }
                 .padding(.horizontal, gutter)
@@ -47,6 +48,48 @@ struct CleanupWorkPage<Header: View, Content: View, Footer: View>: View {
             }
         }
         .accessibilityAction(.escape, onBack)
+    }
+}
+
+extension StageLayout {
+    /// An iPad (or any width that is not a phone's): the cleanup pages widen their column, enlarge
+    /// their thumbnails and keep their main buttons short.
+    var cleanupRegular: Bool { sizeClass != .phone }
+
+    /// The cleanup pages' column: the pages' reading width on a phone; on an iPad about 900–1000 pt,
+    /// at least 40 pt from each side.
+    var cleanupColumnWidth: CGFloat {
+        guard cleanupRegular else { return pagesContentWidth }
+        let margin: CGFloat = 40
+        let room: CGFloat = width - 2 * margin
+        let wide: CGFloat = max(room, pagesContentWidth)
+        return min(wide, 980)
+    }
+
+    /// How wide the thumbnails of a cleanup grid are kept ([CleanupRules.cellTarget(dense:regular:)]).
+    func cleanupCellTarget(dense: Bool) -> CGFloat { CleanupRules.cellTarget(dense: dense, regular: cleanupRegular) }
+
+    /// The width a cleanup grid lays its thumbnails out in.
+    var cleanupGridWidth: CGFloat { max(1, cleanupColumnWidth - 2 * pagesGutter) }
+}
+
+/// A page's main button (按建议勾选, 选中 30 天前的截图, 移到最近删除): the column's width on a phone, at
+/// most 420 pt elsewhere, lined up with the title.
+struct CleanupMainButton: ViewModifier {
+    var alignment: Alignment = .leading
+    @Environment(\.stageLayout) private var layout
+
+    func body(content: Content) -> some View {
+        let limit: CGFloat = layout.cleanupRegular ? 420 : .infinity
+        return content
+            .frame(maxWidth: limit)
+            .frame(maxWidth: .infinity, alignment: alignment)
+    }
+}
+
+extension View {
+    func cleanupMainButton(alignment: Alignment = .leading) -> some View {
+        modifier(CleanupMainButton(alignment: alignment))
     }
 }
 
@@ -110,6 +153,9 @@ enum CleanupText {
 /// user's from then on. A group with nothing left to keep turns its header red.
 public struct CleanupGroupsScreen: View {
     let category: CleanupCategory
+    let scope: CleanupScope
+    let scopePhotos: [Photo]
+    let bookTitle: String?
     let catalog: CleanupCatalog
     let store: AtelierStore
     let media: MediaServices
@@ -119,10 +165,16 @@ public struct CleanupGroupsScreen: View {
     let onCompare: (SuggestedGroup) -> Void
     let onPreview: (Photo) -> Void
 
-    public init(category: CleanupCategory, catalog: CleanupCatalog, store: AtelierStore, media: MediaServices,
+    /// [scope]: the whole library, or a month, a year or a book ([scopePhotos] its photos, [bookTitle]
+    /// its book's name) whose groups are cut down to it.
+    public init(category: CleanupCategory, scope: CleanupScope = .all, scopePhotos: [Photo] = [],
+                bookTitle: String? = nil, catalog: CleanupCatalog, store: AtelierStore, media: MediaServices,
                 active: Bool, onBack: @escaping () -> Void, onReview: @escaping () -> Void,
                 onCompare: @escaping (SuggestedGroup) -> Void, onPreview: @escaping (Photo) -> Void) {
         self.category = category
+        self.scope = scope
+        self.scopePhotos = scopePhotos
+        self.bookTitle = bookTitle
         self.catalog = catalog
         self.store = store
         self.media = media
@@ -138,8 +190,8 @@ public struct CleanupGroupsScreen: View {
     public var body: some View {
         let queue = media.deleteQueue
         let pending = queue.pendingIDs
-        let data = catalog.grouped(category)
-        CleanupWorkPage(title: Text(verbatim: CleanupCategoryScreen.title(for: category)),
+        let data = catalog.grouped(category, in: scope, photos: scopePhotos)
+        CleanupWorkPage(title: Text(verbatim: CleanupScopeText.kindTitle(category, scope: scope, bookTitle: bookTitle)),
                         backIdentifier: "groups.back", onBack: onBack) {
             if let data, !data.groups.isEmpty {
                 CleanupHint(Text("已为每组挑出建议保留的一张，点照片可以改。", bundle: .module))
@@ -177,7 +229,7 @@ public struct CleanupGroupsScreen: View {
 
     @ViewBuilder
     private func topButton(_ data: GroupedCleanup, pending: Set<String>) -> some View {
-        let batch = catalog.batch(for: category)
+        let batch = catalog.batch(for: category, in: scope)
         let picksNow = CleanupRules.suggestedPicks(data, pending: pending, favorites: favorites(data),
                                                    covers: catalog.coverIDs)
         let bytes = CleanupRules.basketTotals(picksNow.map { media.sizes.size(of: $0.id) }).bytes
@@ -185,20 +237,23 @@ public struct CleanupGroupsScreen: View {
             StageWidePill(Text("撤销按建议勾选", bundle: .module), fill: Stage.paper.chromeFill, ink: Stage.paper.ink) {
                 let queue = media.deleteQueue
                 queue.unmarkAll(batch.undo(pending: queue.pendingIDs))
-                catalog.setBatch(SuggestionBatch(), for: category)
+                catalog.setBatch(SuggestionBatch(), for: category, in: scope)
             }
             .stageChromeShadow(Stage.paper)
+            .cleanupMainButton()
             .accessibilityIdentifier("groups.adopt")
         } else if picksNow.isEmpty {
             StageWidePill(Text("建议删的都已勾选", bundle: .module), fill: Stage.paper.chromeFill, ink: Stage.paper.ink) {}
                 .opacity(0.45)
                 .disabled(true)
+                .cleanupMainButton()
                 .accessibilityIdentifier("groups.adopt")
         } else {
             StageWidePill(Text("按建议勾选（\(picksNow.count) 张 · 约 \(StageFormat.bytes(bytes, decimal: true))）", bundle: .module),
                           fill: Stage.keep, ink: StageColor.white) {
                 adopt(data)
             }
+            .cleanupMainButton()
             .accessibilityIdentifier("groups.adopt")
         }
     }
@@ -208,16 +263,16 @@ public struct CleanupGroupsScreen: View {
         let queue = media.deleteQueue
         let fresh = CleanupRules.suggestedPicks(data, pending: queue.pendingIDs, favorites: favorites(data),
                                                 covers: catalog.coverIDs)
-        let result = catalog.batch(for: category).adopt(fresh.map(\.id), pending: queue.pendingIDs)
+        let result = catalog.batch(for: category, in: scope).adopt(fresh.map(\.id), pending: queue.pendingIDs)
         let picked = Set(result.picks)
         queue.markAll(fresh.filter { picked.contains($0.id) }, source: source)
-        catalog.setBatch(result.batch, for: category)
+        catalog.setBatch(result.batch, for: category, in: scope)
     }
 
     private func grid(_ data: GroupedCleanup, pending: Set<String>, layout: StageLayout) -> some View {
         let suggested = data.suggested
         let open = suggested.contains { !pending.contains($0.id) }
-        let undoable = catalog.batch(for: category).undoable(pending: pending)
+        let undoable = catalog.batch(for: category, in: scope).undoable(pending: pending)
         // The suggestion counts as taken while the button's picks stand, or once all of it is picked.
         let adopted = undoable || (!suggested.isEmpty && !open)
         var keep: [String: KeepReason] = [:]
@@ -225,11 +280,9 @@ public struct CleanupGroupsScreen: View {
         let sections = data.groups.enumerated().map { index, group in
             PickGridSection(id: group.id, header: header(group, index: index, pending: pending), photos: group.photos)
         }
-        let gutter = layout.pagesGutter
-        let config = PickGridConfig(target: CleanupRules.groupCellTarget, minimumColumns: 3, allowsDragPick: false,
-                                    topInset: 4, bottomInset: 120, sectionSpacing: 14,
-                                    contentWidth: max(1, layout.pagesContentWidth - 2 * gutter),
-                                    identifier: "groups.grid")
+        let config = PickGridConfig(target: layout.cleanupCellTarget(dense: false), minimumColumns: 3,
+                                    allowsDragPick: false, topInset: 4, bottomInset: 120, sectionSpacing: 14,
+                                    contentWidth: layout.cleanupGridWidth, identifier: "groups.grid")
         let sizes = media.sizes
         return CleanupPickGrid(
             sections: sections, pending: pending, thumbnails: media.thumbnails, config: config,
@@ -302,6 +355,9 @@ public struct CleanupGroupsScreen: View {
 /// neither picks favourites.
 public struct CleanupGridScreen: View {
     let category: CleanupCategory
+    let scope: CleanupScope
+    let scopePhotos: [Photo]?
+    let bookTitle: String?
     let store: AtelierStore
     let media: MediaServices
     let active: Bool
@@ -312,9 +368,15 @@ public struct CleanupGridScreen: View {
     @State private var sections: [GridSection]?
     @State private var old: [Photo] = []
 
-    public init(category: CleanupCategory, store: AtelierStore, media: MediaServices, active: Bool,
+    /// [scope]: the whole library ([scopePhotos] nil), or a month, a year or a book with its photos.
+    /// Within one month the screenshots' quick pick takes the whole month instead of the 30-day rule.
+    public init(category: CleanupCategory, scope: CleanupScope = .all, scopePhotos: [Photo]? = nil,
+                bookTitle: String? = nil, store: AtelierStore, media: MediaServices, active: Bool,
                 onBack: @escaping () -> Void, onReview: @escaping () -> Void, onPreview: @escaping (Photo) -> Void) {
         self.category = category
+        self.scope = scope
+        self.scopePhotos = scopePhotos
+        self.bookTitle = bookTitle
         self.store = store
         self.media = media
         self.active = active
@@ -329,7 +391,7 @@ public struct CleanupGridScreen: View {
     public var body: some View {
         let queue = media.deleteQueue
         let pending = queue.pendingIDs
-        CleanupWorkPage(title: Text(verbatim: CleanupCategoryScreen.title(for: category)),
+        CleanupWorkPage(title: Text(verbatim: CleanupScopeText.kindTitle(category, scope: scope, bookTitle: bookTitle)),
                         backIdentifier: "grid.back", onBack: onBack) {
             if let sections, !sections.isEmpty {
                 let tip = String(localized: "点一下勾选，按住看大图，按住后拖动可以连续勾选。", bundle: .module)
@@ -352,12 +414,19 @@ public struct CleanupGridScreen: View {
             CleanupReviewBar(count: queue.count, bytes: queue.pendingBytes, active: active,
                              tipSeen: store.markTipSeen, onTipShown: { store.markMarkTipSeen() }, onReview: onReview)
         }
-        .task(id: media.library.revision) { await load() }
+        .task(id: LoadKey(revision: media.library.revision, scope: scope, count: scopePhotos?.count)) { await load() }
+    }
+
+    private struct LoadKey: Hashable {
+        let revision: Int
+        let scope: CleanupScope
+        let count: Int?
     }
 
     private func load() async {
-        let items = media.library.items
+        let items = scopePhotos ?? media.library.items
         let category = category
+        let scope = scope
         let candidates: [Photo] = switch category {
         case .screenshots, .longVideos: items.filter { category.matches($0) }
         default: items
@@ -367,7 +436,7 @@ public struct CleanupGridScreen: View {
         let made = await Task.detached(priority: .userInitiated) {
             let matched = candidates.filter { category.matches($0, byteSize: sizes[$0.id]) }
             let sections = CleanupRules.gridSections(category, items: matched, sizes: sizes)
-            let old = category == .screenshots ? CleanupRules.oldScreenshots(matched, now: Date()) : []
+            let old = category == .screenshots ? CleanupRules.screenshotQuickPicks(matched, scope: scope, now: Date()) : []
             return (sections, old)
         }.value
         guard !Task.isCancelled else { return }
@@ -375,25 +444,34 @@ public struct CleanupGridScreen: View {
         old = made.1
     }
 
+    /// The screenshots' quick pick: older than 30 days, or within one month the whole month.
     @ViewBuilder
     private func oldButton(pending: Set<String>) -> some View {
         let allPicked = !old.isEmpty && old.allSatisfy { pending.contains($0.id) }
+        let month = scope.isMonth
         if old.isEmpty {
-            StageWidePill(Text("没有 30 天前的截图", bundle: .module), fill: Stage.paper.chromeFill, ink: Stage.paper.ink) {}
+            StageWidePill(month ? Text("本月的截图都已收藏", bundle: .module) : Text("没有 30 天前的截图", bundle: .module),
+                          fill: Stage.paper.chromeFill, ink: Stage.paper.ink) {}
                 .opacity(0.45)
                 .disabled(true)
+                .cleanupMainButton()
                 .accessibilityIdentifier("grid.old")
         } else if allPicked {
-            StageWidePill(Text("取消选中 30 天前的截图", bundle: .module), fill: Stage.paper.chromeFill, ink: Stage.paper.ink) {
+            StageWidePill(month ? Text("取消选中本月截图", bundle: .module) : Text("取消选中 30 天前的截图", bundle: .module),
+                          fill: Stage.paper.chromeFill, ink: Stage.paper.ink) {
                 media.deleteQueue.unmarkAll(Set(old.map(\.id)))
             }
             .stageChromeShadow(Stage.paper)
+            .cleanupMainButton()
             .accessibilityIdentifier("grid.old")
         } else {
-            StageWidePill(Text("选中 30 天前的截图（\(old.count) 张）", bundle: .module), fill: Stage.keep, ink: StageColor.white) {
+            StageWidePill(month ? Text("选中本月截图（跳过收藏）", bundle: .module)
+                                : Text("选中 30 天前的截图（\(old.count) 张）", bundle: .module),
+                          fill: Stage.keep, ink: StageColor.white) {
                 let library = media.library
                 media.deleteQueue.markAll(old.filter { !(library.photo(id: $0.id) ?? $0).isFavorite }, source: source)
             }
+            .cleanupMainButton()
             .accessibilityIdentifier("grid.old")
         }
     }
@@ -401,11 +479,10 @@ public struct CleanupGridScreen: View {
     private func isFavorite(_ photo: Photo) -> Bool { (media.library.photo(id: photo.id) ?? photo).isFavorite }
 
     private func grid(_ sections: [GridSection], pending: Set<String>, layout: StageLayout) -> some View {
-        let gutter = layout.pagesGutter
         let config = PickGridConfig(
-            target: screenshots ? CleanupRules.denseCellTarget : CleanupRules.groupCellTarget,
-            minimumColumns: screenshots ? 4 : 3, allowsDragPick: true, topInset: 8, bottomInset: 120,
-            sectionSpacing: 6, contentWidth: max(1, layout.pagesContentWidth - 2 * gutter), identifier: "grid.grid")
+            target: layout.cleanupCellTarget(dense: screenshots),
+            minimumColumns: screenshots && !layout.cleanupRegular ? 4 : 3, allowsDragPick: true, topInset: 8,
+            bottomInset: 120, sectionSpacing: 6, contentWidth: layout.cleanupGridWidth, identifier: "grid.grid")
         let gridSections = sections.enumerated().map { index, section in
             PickGridSection(id: section.month?.key ?? "all-\(index)",
                             header: section.month.map { monthHeader($0, photos: section.photos, pending: pending) },
@@ -642,10 +719,10 @@ public struct CleanupBasketScreen: View {
     }
 
     private func grid(_ shown: [Photo], pending: Set<String>, layout: StageLayout, running: Bool) -> some View {
-        let gutter = layout.pagesGutter
-        let config = PickGridConfig(target: CleanupRules.denseCellTarget, minimumColumns: 4, allowsDragPick: false,
+        let config = PickGridConfig(target: layout.cleanupCellTarget(dense: true),
+                                    minimumColumns: layout.cleanupRegular ? 3 : 4, allowsDragPick: false,
                                     topInset: 4, bottomInset: 210, sectionSpacing: 6,
-                                    contentWidth: max(1, layout.pagesContentWidth - 2 * gutter), identifier: "review.grid")
+                                    contentWidth: layout.cleanupGridWidth, identifier: "review.grid")
         let grouped = CleanupRules.basketSections(shown) { source(of: $0) }
         let sections = grouped.map { section in
             let inSection = section.items.filter { pending.contains($0.id) }.count
@@ -710,6 +787,7 @@ public struct CleanupBasketScreen: View {
                     if !running { onCommit() }
                 }
                 .opacity(running ? 0.45 : 1)
+                .cleanupMainButton(alignment: .center)
                 .accessibilityIdentifier("review.move")
                 .accessibilityHint(Text("30 天内可在系统相册恢复", bundle: .module))
                 Button {
