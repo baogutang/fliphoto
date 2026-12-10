@@ -47,7 +47,8 @@ final class BookEngineView: UIView, BookEngine {
 
     private let state: BookState
     private let sensory: Sensory
-    private let cache: SpreadCache
+    let thumbnails: ThumbnailLoader
+    let cache: SpreadCache
     private let renderer = BookRenderer()
     private let flightLayer = CALayer()
     private let title = UILabel()
@@ -90,6 +91,7 @@ final class BookEngineView: UIView, BookEngine {
     init(state: BookState, thumbnails: ThumbnailLoader, sensory: Sensory) {
         self.state = state
         self.sensory = sensory
+        self.thumbnails = thumbnails
         self.cache = SpreadCache(thumbnails: thumbnails)
         settledPage = state.currentPage
         super.init(frame: .zero)
@@ -368,6 +370,7 @@ final class BookEngineView: UIView, BookEngine {
     }
 
     private func stopWork() {
+        clearLift()
         driver.stop()
         stopAutoplay()
         preparation?.cancel()
@@ -990,6 +993,86 @@ extension BookEngineView {
         element.accessibilityTraits = traits
         element.action = action
         return element
+    }
+}
+
+// MARK: Burst into the grid
+
+extension BookEngineView {
+    /// Where every photo of the open month sits on screen, for the burst into the grid.
+    func burstSnapshot() -> BookBurstSnapshot? {
+        guard let config, let window, config.layout.geometry.unit > 0, !turn.isBusy, touch == nil else { return nil }
+        let g = config.layout.geometry
+        let pose = config.layout.pose(angle: displayedAngle)
+        let page = turn.page
+        let spread = convert(pose.restingBounds, to: window)
+        guard let month = config.content.month(at: page) else {
+            return BookBurstSnapshot(page: page, month: nil, spreadBounds: spread, cells: [])
+        }
+        let grid = CalendarGrid(geometry: g)
+        let raster = cache.photoSpread(for: page)
+        let rasterScale: CGFloat = raster.map { CGFloat($0.left.width) / CGFloat(g.h) } ?? config.displayScale
+        let line = max(1 / max(rasterScale, 1), 0.0021 * g.unit)
+        let sideways = abs(sin(pose.angle)) > 0.5
+        var cells: [BookBurstCell] = []
+        for cover in config.content.covers(for: month) {
+            let flat = grid.cell(day: cover.day, in: month).insetBy(dx: line / 2, dy: line / 2)
+            let rect = convert(pose.flatBounds(flat), to: window)
+            let size = sideways ? CGSize(width: rect.height, height: rect.width) : rect.size
+            let face = raster.flatMap { Self.crop($0, flat: flat, half: g.h, scale: rasterScale) }
+            cells.append(BookBurstCell(photo: cover.photo, day: cover.day, count: cover.count,
+                                       center: CGPoint(x: rect.midX, y: rect.midY), size: size, angle: pose.angle,
+                                       image: thumbnails.bestFitCached(cover.photo.id), face: face))
+        }
+        return BookBurstSnapshot(page: page, month: month, spreadBounds: spread, cells: cells)
+    }
+
+    /// Whether the open spread already shows its photos.
+    var showsPhotos: Bool {
+        guard let config, config.content.month(at: turn.page) != nil else { return true }
+        return cache.photoSpread(for: turn.page) != nil
+    }
+
+    /// Empty slots where the photos of [days] were, until ``clearLift()``.
+    func lift(days: Set<Int>) {
+        guard let config, let month = config.content.month(at: turn.page) else { return }
+        let grid = CalendarGrid(geometry: config.layout.geometry)
+        let rects = days.sorted().map { grid.cell(day: $0, in: month) }
+        let color = Stage.pageFront.mixed(with: Stage.monthColor(month.month), 0.07).cgColor
+        renderer.setHoles(rects, page: turn.page, color: color)
+    }
+
+    func clearLift() {
+        renderer.setHoles([], page: turn.page, color: Stage.pageFront.cgColor)
+    }
+
+    /// The pixels of one cell as the page shows them (date, badge and all). Cells across the
+    /// spine have no single half to crop from.
+    private static func crop(_ spread: BookSpread, flat: CGRect, half: Double, scale: CGFloat) -> CGImage? {
+        let h = CGFloat(half)
+        let right = flat.minX >= h
+        if right || flat.maxX <= h {
+            let image = right ? spread.right : spread.left
+            let x = (right ? flat.minX - h : flat.minX) * scale
+            let pixels = CGRect(x: x, y: flat.minY * scale, width: flat.width * scale, height: flat.height * scale).integral
+            return image.cropping(to: pixels)
+        }
+        // Across the spine (the Thursday column): the two halves, side by side in one small bitmap.
+        let width = Int((flat.width * scale).rounded())
+        let height = Int((flat.height * scale).rounded())
+        let leftWidth = (h - flat.minX) * scale
+        let top = flat.minY * scale
+        let leftPart = CGRect(x: flat.minX * scale, y: top, width: leftWidth, height: CGFloat(height)).integral
+        let rightPart = CGRect(x: 0, y: top, width: CGFloat(width) - leftWidth, height: CGFloat(height)).integral
+        guard width > 0, height > 0, let left = spread.left.cropping(to: leftPart), let right = spread.right.cropping(to: rightPart),
+              let space = spread.left.colorSpace,
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        context.interpolationQuality = .none
+        context.draw(left, in: CGRect(x: 0, y: 0, width: CGFloat(left.width), height: CGFloat(height)))
+        context.draw(right, in: CGRect(x: CGFloat(left.width), y: 0, width: CGFloat(right.width), height: CGFloat(height)))
+        return context.makeImage()
     }
 }
 

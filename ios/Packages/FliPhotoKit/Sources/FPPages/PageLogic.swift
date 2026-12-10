@@ -10,6 +10,11 @@ struct PhotoMonth: Hashable, Sendable {
         year = parts.year
         month = parts.month
     }
+
+    init(year: Int, month: Int) {
+        self.year = year
+        self.month = month
+    }
 }
 
 struct CoverDraft {

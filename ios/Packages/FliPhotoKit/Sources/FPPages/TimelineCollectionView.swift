@@ -32,6 +32,15 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
     private var thumbnails: ThumbnailLoader?
     private var reloadCells = false
     private var onOpenPhoto: ((Photo, CGRect) -> Void)?
+    /// Month whose header is pinned to the top once the album is first laid out (burst landing).
+    private var focus: PhotoMonth?
+    private(set) var landedOnFocus = false
+    private var itemIndex: [String: IndexPath] = [:]
+    private var hiddenIDs: Set<String> = []
+    private var pinnedHeaderHeight: CGFloat = 0
+    weak var navigation: TimelineNavigation?
+    private var fling: (velocity: CGFloat, elapsed: Double)?
+    private lazy var flingDriver = DisplayLinkDriver { [weak self] frame in self?.stepFling(frame.delta) ?? false }
 
     private let collection = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewFlowLayout())
     private let handle = TimelineScrollHandle()
@@ -82,19 +91,28 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
 
     required init?(coder: NSCoder) { nil }
 
-    func update(photos: [Photo], thumbnails: ThumbnailLoader, textScale: CGFloat, onOpenPhoto: @escaping (Photo, CGRect) -> Void) {
+    func update(photos: [Photo], thumbnails: ThumbnailLoader, textScale: CGFloat, focus: PhotoMonth? = nil,
+                onOpenPhoto: @escaping (Photo, CGRect) -> Void) {
         self.onOpenPhoto = onOpenPhoto
+        if !landedOnFocus, self.focus == nil, let focus { self.focus = focus }
         if input != photos {
             input = photos
             grouping?.cancel()
             pendingAlbum = nil
-            grouping = Task { [weak self] in
-                let job = Task.detached(priority: .userInitiated) { TimelineAlbum(photos) }
-                let album = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
-                guard let self, !Task.isCancelled else { return }
-                self.grouping = nil
-                self.pendingAlbum = album
-                self.setNeedsLayout()
+            if self.focus != nil, !landedOnFocus, photos.count <= Self.synchronousGroupingLimit {
+                // The burst needs its landing cells in the first frame; a library this size
+                // groups in a few milliseconds.
+                pendingAlbum = TimelineAlbum(photos)
+                setNeedsLayout()
+            } else {
+                grouping = Task { [weak self] in
+                    let job = Task.detached(priority: .userInitiated) { TimelineAlbum(photos) }
+                    let album = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+                    guard let self, !Task.isCancelled else { return }
+                    self.grouping = nil
+                    self.pendingAlbum = album
+                    self.setNeedsLayout()
+                }
             }
         }
         if self.thumbnails !== thumbnails {
@@ -125,7 +143,12 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
             installedWidth = bounds.width
             installedTextScale = textScale
             installLayout(reloading: changedItems)
-            if let oldAnchor, let index = album.indices[oldAnchor.month] {
+            if let focus, !landedOnFocus, !album.sections.isEmpty {
+                self.focus = nil
+                landedOnFocus = true
+                jump(to: geometry.monthStarts[sectionIndex(nearest: focus)])
+                collection.layoutIfNeeded()
+            } else if let oldAnchor, let index = album.indices[oldAnchor.month] {
                 let offset = geometry.monthStarts[index] + geometry.monthHeight(at: index) * oldAnchor.progress
                 jump(to: offset)
             }
@@ -146,6 +169,8 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
     func tearDown() {
         grouping?.cancel()
         grouping = nil
+        flingDriver.stop()
+        fling = nil
         endSeek()
         collection.stopScrollingAndZooming()
         for case let cell as TimelineCell in collection.visibleCells { cell.tile.clear() }
@@ -178,6 +203,12 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
         }
         bubbleFontChanged(bubbleFont)
         displayedMonth = nil
+        var index: [String: IndexPath] = [:]
+        for (section, entry) in album.sections.enumerated() {
+            for (item, photo) in entry.photos.enumerated() { index[photo.id] = IndexPath(item: item, section: section) }
+        }
+        itemIndex = index
+        pinnedHeaderHeight = headingHeight
         geometry = TimelineGeometry(width: bounds.width, columns: TimelineGeometry.columns(for: bounds.width),
                                     headerHeight: headingHeight, counts: album.sections.map { $0.photos.count })
 
@@ -229,6 +260,7 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
         cell.configure(photo, thumbnails: thumbnails) { [weak self] cell in
             self?.open(cell)
         }
+        cell.tile.alpha = hiddenIDs.contains(photo.id) ? Self.standInAlpha : 1
         return cell
     }
 
@@ -239,7 +271,9 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         // UICollectionView can display a retained cell again without asking for it from the data source.
         guard let cell = cell as? TimelineCell, let thumbnails else { return }
-        cell.tile.configure(album.sections[indexPath.section].photos[indexPath.item], thumbnails: thumbnails)
+        let photo = album.sections[indexPath.section].photos[indexPath.item]
+        cell.tile.configure(photo, thumbnails: thumbnails)
+        cell.tile.alpha = hiddenIDs.contains(photo.id) ? Self.standInAlpha : 1
     }
 
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String,
@@ -267,6 +301,19 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if !installingLayout { updateHandle() }
     }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        flingDriver.stop()
+        fling = nil
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { reportSettledMonth() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { reportSettledMonth() }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { reportSettledMonth() }
 
     private var maxOffset: CGFloat { max(0, collection.contentSize.height - collection.bounds.height) }
     private var track: CGFloat { max(0, bounds.height - handle.bounds.height - 12) }
@@ -339,7 +386,7 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
     }
 
     private func endSeek() {
-        if dragStart != nil { seekDriver.stop() }
+        if dragStart != nil { seekDriver.stop(); reportSettledMonth() }
         dragStart = nil
         pendingProgress = nil
         bubble.isHidden = true
@@ -360,6 +407,173 @@ final class TimelineCollectionView: UIView, UICollectionViewDataSource, UICollec
         displayedMonth = index
         handle.accessibilityValue = titles[index].string
     }
+}
+
+// MARK: Burst landing and collapse
+
+extension TimelineCollectionView {
+    static let synchronousGroupingLimit = 30_000
+    /// A cell under its flying copy: invisible, but still drawn, so taking over costs nothing.
+    static let standInAlpha: CGFloat = 0.004
+
+    private func sectionIndex(nearest month: PhotoMonth) -> Int {
+        if let index = album.indices[month] { return index }
+        // Sections run newest first: the first one not newer than [month].
+        let key = month.year * 12 + month.month
+        return album.sections.firstIndex { $0.month.year * 12 + $0.month.month <= key } ?? max(0, album.sections.count - 1)
+    }
+
+    /// The month in view: the one of the topmost row that shows whole below the pinned header
+    /// (the pinned header's month when its rows have all slid under it).
+    var topMonth: PhotoMonth? {
+        guard !album.sections.isEmpty else { return nil }
+        let viewport = cellViewport
+        let first = collection.indexPathsForVisibleItems.sorted().first { path in
+            guard let frame = collection.layoutAttributesForItem(at: path)?.frame else { return false }
+            let shown = frame.intersection(viewport)
+            return !shown.isNull && shown.height >= 0.8 * frame.height
+        }
+        if let first, album.sections.indices.contains(first.section) { return album.sections[first.section].month }
+        guard let index = geometry.monthIndex(at: collection.contentOffset.y + 1) else { return nil }
+        return album.sections[min(index, album.sections.count - 1)].month
+    }
+
+    private func reportSettledMonth() {
+        guard let month = topMonth else { return }
+        navigation?.onSettledMonth?(month.year, month.month)
+    }
+
+    /// Cell frames of [ids] in [space] (laid out or not; nil entries are photos not in the grid).
+    func frames(for ids: [String], in space: UIView) -> [String: CGRect] {
+        var result: [String: CGRect] = [:]
+        for id in ids {
+            guard let path = itemIndex[id], let attributes = collection.layoutAttributesForItem(at: path) else { continue }
+            result[id] = collection.convert(attributes.frame, to: space)
+        }
+        return result
+    }
+
+    /// Where cells show: the grid's viewport below the pinned month header.
+    var cellViewport: CGRect {
+        let bounds = collection.bounds
+        let header = min(pinnedHeaderHeight, bounds.height)
+        return CGRect(x: bounds.minX, y: bounds.minY + header, width: bounds.width, height: bounds.height - header)
+    }
+
+    /// Cells (almost) wholly in view, top to bottom.
+    func visibleItems(in space: UIView) -> [TimelineVisibleItem] {
+        let viewport = cellViewport
+        return collection.indexPathsForVisibleItems.sorted().compactMap { path in
+            guard let cell = collection.cellForItem(at: path) as? TimelineCell, let photo = cell.photo else { return nil }
+            let shown = cell.frame.intersection(viewport)
+            guard !shown.isNull, shown.height >= 0.8 * cell.frame.height else { return nil }
+            return TimelineVisibleItem(photo: photo, frame: collection.convert(cell.frame, to: space), image: cell.tile.image)
+        }
+    }
+
+    func visibleRect(in space: UIView) -> CGRect {
+        collection.convert(cellViewport, to: space)
+    }
+
+    func stopScrolling() {
+        flingDriver.stop()
+        fling = nil
+        collection.setContentOffset(collection.contentOffset, animated: false)
+    }
+
+    func setHidden(_ ids: Set<String>) {
+        let previous = hiddenIDs
+        hiddenIDs = ids
+        for case let cell as TimelineCell in collection.visibleCells {
+            guard let id = cell.photo?.id else { continue }
+            let hidden = ids.contains(id)
+            cell.tile.alpha = hidden ? Self.standInAlpha : 1
+            if !hidden, previous.contains(id) { cell.tile.fadeInBadge() }
+        }
+    }
+
+    func seed(_ images: [String: CGImage]) {
+        for case let cell as TimelineCell in collection.visibleCells {
+            if let id = cell.photo?.id, let image = images[id] { cell.tile.seed(image) }
+        }
+    }
+
+    /// Debug: a finger flick (a short drag, then UIScrollView's normal deceleration).
+    func debugFling(velocity: CGFloat) {
+        collection.stopScrollingAndZooming()
+        fling = (velocity, 0)
+        flingDriver.start()
+    }
+
+    private func stepFling(_ delta: Double) -> Bool {
+        guard var state = fling else { return false }
+        state.elapsed += delta
+        let drag = 0.12
+        let decay: CGFloat = state.elapsed < drag ? 1 : CGFloat(pow(0.998, (state.elapsed - drag) * 1000))
+        let speed = state.velocity * decay
+        let next = collection.contentOffset.y + speed * CGFloat(delta)
+        let clamped = min(max(next, 0), maxOffset)
+        collection.contentOffset = CGPoint(x: 0, y: clamped)
+        fling = state
+        if clamped != next || abs(speed) < 20 {
+            fling = nil
+            reportSettledMonth()
+            return false
+        }
+        return true
+    }
+}
+
+/// A grid cell on screen: what the collapse flies back into the book.
+public struct TimelineVisibleItem {
+    public let photo: Photo
+    /// In the coordinate space that was asked for.
+    public let frame: CGRect
+    /// The thumbnail the cell shows (already decoded).
+    public let image: CGImage?
+}
+
+/// Talks to the grid of an expanded book: where its cells are, which month is on top.
+@MainActor
+public final class TimelineNavigation {
+    weak var grid: TimelineCollectionView?
+    /// Called when scrolling comes to rest, with the month pinned at the top.
+    public var onSettledMonth: ((_ year: Int, _ month: Int) -> Void)?
+    /// The collapse button, in window coordinates, once laid out.
+    public internal(set) var collapseButtonFrame: CGRect?
+
+    public init() {}
+
+    /// True once the album is laid out with the focus month on top.
+    public var isReady: Bool { grid?.landedOnFocus == true }
+
+    public var topMonth: (year: Int, month: Int)? {
+        grid?.topMonth.map { ($0.year, $0.month) }
+    }
+
+    public func frames(for ids: [String], in space: UIView) -> [String: CGRect] {
+        grid?.frames(for: ids, in: space) ?? [:]
+    }
+
+    public func visibleItems(in space: UIView) -> [TimelineVisibleItem] {
+        grid?.visibleItems(in: space) ?? []
+    }
+
+    /// Hides the cells of [ids] while their flying copies stand in for them.
+    public func hide(_ ids: Set<String>) { grid?.setHidden(ids) }
+
+    /// Gives cells that have no thumbnail yet the flying copy's image.
+    public func seed(_ images: [String: CGImage]) { grid?.seed(images) }
+
+    /// The part of [space] where grid cells show (below the pinned month header).
+    public func visibleRect(in space: UIView) -> CGRect? {
+        grid?.visibleRect(in: space)
+    }
+
+    /// Stops a fling where it is (the grid is about to fold back into the book).
+    public func stopScrolling() { grid?.stopScrolling() }
+
+    public func debugFling(velocity: CGFloat) { grid?.debugFling(velocity: velocity) }
 }
 
 private final class TimelineCell: UICollectionViewCell {

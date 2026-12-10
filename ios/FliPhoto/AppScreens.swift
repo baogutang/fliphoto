@@ -13,6 +13,8 @@ enum Route {
     case book(String)
     case photoWheel(PhotoWheelRequest, CurtainCopy?)
     case timeline
+    /// A book burst into the ordinary month grid ([focus]: the month that was open).
+    case bookGrid(String, focus: GridFocus?)
     case detail(String)
     case settings
     case cleanup
@@ -50,7 +52,7 @@ enum Route {
 
     @MainActor func isAvailable(in model: AppModel) -> Bool {
         switch self {
-        case .book(let id), .coverPicker(let id):
+        case .book(let id), .coverPicker(let id), .bookGrid(let id, _):
             model.books.contains { $0.id == id }
         case .detail(let id):
             model.media.library.photo(id: id) != nil
@@ -92,6 +94,27 @@ private func currentWheelRequest(_ request: PhotoWheelRequest, in model: AppMode
         }
     }
     return current
+}
+
+struct GridFocus: Hashable {
+    let year: Int
+    let month: Int
+
+    /// The month open at [page], or the newest month with photos when the book is closed.
+    static func of(_ book: BookCollection, page: Int) -> GridFocus? {
+        let month = book.months.indices.contains(page - 1) ? book.months[page - 1]
+            : book.months.filter { !$0.isEmpty }.max { ($0.year, $0.month) < ($1.year, $1.month) }
+        return month.map { GridFocus(year: $0.year, month: $0.month) }
+    }
+
+    /// The page of [book] showing this month, or the nearest month the book has.
+    func page(in book: BookCollection) -> Int? {
+        let key = year * 12 + month
+        let nearest = book.months.indices.min { a, b in
+            abs(book.months[a].year * 12 + book.months[a].month - key) < abs(book.months[b].year * 12 + book.months[b].month - key)
+        }
+        return nearest.map { $0 + 1 }
+    }
 }
 
 struct CurtainCopy {
@@ -146,7 +169,9 @@ struct AppScreen: View {
                            onOpenDay: { month, day, _ in
                                openMonth(month, day: day, session: .bookMonth(bookID: id, month: month.monthKey, day: day))
                            },
-                           onOpenAllPhotos: { openBookPhotos(book) },
+                           onOpenAllPhotos: {
+                               push(.bookGrid(id, focus: GridFocus.of(book, page: model.bookState(for: id).currentPage)))
+                           },
                            onCleanMonth: { month in
                                if let month { openMonth(month, session: .bookMonth(bookID: id, month: month.monthKey, day: nil)) }
                                else { openBookPhotos(book) }
@@ -164,6 +189,14 @@ struct AppScreen: View {
         case .timeline:
             TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails, onBack: back,
                            onOpenPhoto: { photo, _ in push(.detail(photo.id)) })
+        case .bookGrid(let id, let focus):
+            if let book = model.books.first(where: { $0.id == id }) {
+                // A year book opens onto the whole timeline; other books show only their photos.
+                TimelineScreen(photos: book.isYearBook ? model.media.library.items : book.photos,
+                               thumbnails: model.media.thumbnails, title: book.isYearBook ? nil : book.title,
+                               focus: focus.map { ($0.year, $0.month) }, navigation: entry?.timelineNavigation,
+                               onBack: back, onOpenPhoto: { photo, _ in push(.detail(photo.id)) })
+            } else { unavailable }
         case .detail(let id):
             if let photo = model.media.library.photo(id: id) {
                 PhotoDetailScreen(photo: photo, store: model.store, media: model.media, sensory: model.sensory,

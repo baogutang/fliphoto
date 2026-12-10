@@ -59,6 +59,12 @@
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "设置" } }
       }
     },
+    "收回成书" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Collapse into Book" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "收回成书" } }
+      }
+    },
     "正在读取相册" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Loading Photo Library" } },

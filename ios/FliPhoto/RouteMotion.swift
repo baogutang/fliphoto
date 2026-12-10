@@ -5,7 +5,7 @@ import UIKit
 
 @MainActor
 final class RouteMotion {
-    enum Style { case push, fade, book, curtain }
+    enum Style { case push, fade, book, curtain, burst, softFade }
 
     let under: RouteEntry
     let over: RouteEntry
@@ -15,6 +15,9 @@ final class RouteMotion {
     var progress: Double
     var flight: BookFlight?
     var curtain: RouteCurtain?
+    var burst: BurstFlight?
+    /// Waiting for the book to show its photos before the collapse starts.
+    var preparing = false
     var mountingWheel = false
     var playedClose = false
 
@@ -43,6 +46,10 @@ final class RouteMotion {
         guard opening else { return }
         opening = false
         if style == .curtain { return }
+        if style == .burst {
+            burst?.reverse()
+            return
+        }
         target = 0
         let velocity = style == .book && progress < 1 ? spring.velocity(at: elapsed) : 0
         start = progress
@@ -54,6 +61,13 @@ final class RouteMotion {
     /// Curtain progress is measured on the same timeline in both directions. The hold has no
     /// moving layers and can be skipped on the way back.
     func advance(by delta: Double) {
+        if style == .burst {
+            if let burst, !preparing {
+                burst.advance(by: delta)
+                progress = burst.progress
+            }
+            return
+        }
         if style == .curtain {
             if opening {
                 progress = min(1, progress + delta)
@@ -70,6 +84,7 @@ final class RouteMotion {
     }
 
     var isComplete: Bool {
+        if style == .burst { return burst?.isComplete ?? false }
         if style == .curtain { return opening ? progress == 1 : progress == 0 }
         return elapsed >= duration
     }
@@ -80,6 +95,8 @@ final class RouteMotion {
         case .fade: Motion.transitionMin
         case .push: 0.30
         case .curtain: 1
+        case .burst: 0.40
+        case .softFade: 0.18
         }
     }
 

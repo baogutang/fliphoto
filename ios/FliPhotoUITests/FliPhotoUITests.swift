@@ -510,6 +510,24 @@ final class FliPhotoUITests: FliPhotoUITestCase {
 
     // MARK: - 9. Landscape Layout & Non-Overlapping Controls
 
+    /// The book's expand button bursts the month into the grid; the grid's collapse button
+    /// (the same path as Escape and the edge swipe) brings it back into the book.
+    func testBookBurstsIntoGridAndCollapsesBack() {
+        launchDemo(screen: "burst", extraArguments: ["-month", "6"])
+        let expand = waitForElement("book.allphotos", timeout: 12)
+        waitForCondition(description: "expand button is hittable") { expand.isHittable }
+
+        for round in 1...2 {
+            expand.tap()
+            let collapse = waitForElement("timeline.collapse")
+            waitForCondition(description: "grid is up after burst \(round)") { collapse.isHittable && !expand.isHittable }
+            collapse.tap()
+            waitForCondition(description: "collapse \(round) returns to the book") { expand.isHittable && !collapse.exists }
+        }
+        attachScreenshot(named: "burst_collapsed_back")
+        assertRunningForeground()
+    }
+
     func testLandscapeBookAndPhotoWheelControls() {
         addTeardownBlock {
             XCUIDevice.shared.orientation = .portrait

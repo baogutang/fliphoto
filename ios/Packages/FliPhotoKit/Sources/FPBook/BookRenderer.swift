@@ -82,6 +82,7 @@ final class BookRenderer {
     private let ground = CALayer()
     private let boards = Pair()
     private var pages: [Int: Pair] = [:]
+    private var holes: [CALayer] = []
     private var geometry = BookGeometry(unit: 1, center: .zero)
     private var cover = Stage.pageFront.cgColor
     private var stamp = 0
@@ -168,6 +169,40 @@ final class BookRenderer {
             pair.right.layer.contents = spread?.right
         }
         CATransaction.commit()
+    }
+
+    /// Empty slots over [rects] (flat spread coordinates) of [page]: the photos that left the page
+    /// for the grid. They ride on the page faces, so they keep the page's perspective. An empty
+    /// list removes them.
+    func setHoles(_ rects: [CGRect], page: Int, color: CGColor) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for hole in holes { hole.removeFromSuperlayer() }
+        holes.removeAll()
+        if let pair = pages[page] {
+            let h = CGFloat(geometry.h)
+            for rect in rects {
+                if rect.minX < h {
+                    let part = CGRect(x: rect.minX, y: rect.minY, width: min(rect.maxX, h) - rect.minX, height: rect.height)
+                    holes.append(addHole(part, to: pair.left.layer, color: color))
+                }
+                if rect.maxX > h {
+                    let start = max(rect.minX, h)
+                    let part = CGRect(x: start - h, y: rect.minY, width: rect.maxX - start, height: rect.height)
+                    holes.append(addHole(part, to: pair.right.layer, color: color))
+                }
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func addHole(_ frame: CGRect, to face: CALayer, color: CGColor) -> CALayer {
+        let hole = CALayer()
+        hole.frame = frame
+        hole.backgroundColor = color
+        // Under the face's dim, shadow and highlight layers.
+        face.insertSublayer(hole, at: 0)
+        return hole
     }
 
     func render(_ turn: BookTurn, pose: BookPose, reduced: Bool, fadeFrom: Int?, fadeProgress: Double) {
