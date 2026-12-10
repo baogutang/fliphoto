@@ -82,6 +82,14 @@ Tap a book and it lifts off the wheel to the center of the stage, opening straig
   <img src="docs/media/flip.gif" alt="Real-time paper page-turning animation in FliPhoto" width="260">
 </p>
 
+### From book to grid
+
+One tap on the grid button and the month bursts open: every photo flies out of its day cell into a month-by-month grid, and one tap on the book button gathers them back. Pinch the grid to move between six densities, from one photo per row down to whole months at a glance; iPad also follows trackpad pinch and ⌘+ / ⌘−.
+
+<p align="center">
+  <img src="docs/media/burst.gif" alt="A month book bursting into the photo grid and gathering back in FliPhoto" width="300">
+</p>
+
 ### The photo wheel and cleanup
 
 Tap a day, a month, or your whole library to enter a pure-black photo wheel built for fast browsing and calm decluttering:
