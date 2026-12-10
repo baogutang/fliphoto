@@ -47,6 +47,15 @@ object BurstTuning {
     const val MAX_PROXIES = 20
 
     /**
+     * Several photos leaving one day cell: each after the one before by [FAN_STAGGER] (up to
+     * [FAN_RANKS] of them), from a point fanned [FAN_NEAR] … [FAN_FAR] of the cell round it.
+     */
+    const val FAN_STAGGER = 0.010f
+    const val FAN_RANKS = 4
+    const val FAN_NEAR = 0.10f
+    const val FAN_FAR = 0.22f
+
+    /**
      * Cells that do not fly fade in row by row, top to bottom, between [REVEAL_FROM] and
      * [REVEAL_TO]; each one takes [REVEAL_FADE].
      */
@@ -483,3 +492,57 @@ object BurstQuad {
         return floatArrayOf(l, t, r, b)
     }
 }
+
+/** A photo that flies in a burst: its cell among those in view, and its turn to leave its day cell. */
+class BurstPick(
+    /** Index into the cells in view handed to [BurstSelect.open]. */
+    val index: Int,
+    /** 0 for the day's cover (it leaves first, from where the page shows it); 1, 2, … for the others. */
+    val rank: Int,
+)
+
+/** Which photos fly when the book bursts. */
+object BurstSelect {
+    /**
+     * Chosen from the grid's side: the cells in view after the burst, in reading order, up to [max].
+     * [days] holds each cell's day on the open page, or −1 for a cell that cannot fly (its day is not
+     * on the page, or no image of it is in memory); [covers] whether the cell is its day's cover.
+     * The photos of one day get ranks in reading order after its cover.
+     */
+    fun open(days: IntArray, covers: BooleanArray, max: Int = BurstTuning.MAX_PROXIES): List<BurstPick> {
+        val out = ArrayList<BurstPick>(min(max, days.size))
+        val taken = HashMap<Int, Int>()
+        for (i in days.indices) {
+            if (out.size >= max) break
+            val day = days[i]
+            if (day < 0) continue
+            val rank = if (covers[i]) 0 else (taken[day] ?: 0) + 1
+            if (!covers[i]) taken[day] = rank
+            out += BurstPick(i, rank)
+        }
+        return out
+    }
+}
+
+/** Photos leaving one day cell fan out from it instead of leaving as one stacked tile. */
+object BurstFan {
+    /** The golden angle: successive photos spread round the cell without lining up. */
+    private const val GOLDEN = 2.3999632f
+
+    /**
+     * Where the photo of [rank] starts, as a fraction of its day cell (dx along the cell's width, dy
+     * along its height): the cover in place, every other one a little way round it, no two alike.
+     */
+    fun offset(rank: Int): FloatArray {
+        if (rank <= 0) return floatArrayOf(0f, 0f)
+        val k = rank - 1
+        val r = BurstTuning.FAN_NEAR +
+            (BurstTuning.FAN_FAR - BurstTuning.FAN_NEAR) * min(k, BurstTuning.FAN_RANKS) / BurstTuning.FAN_RANKS
+        val a = -PI.toFloat() / 2f + k * GOLDEN
+        return floatArrayOf(r * cos(a), r * sin(a))
+    }
+
+    /** How long after its day's cover the photo of [rank] leaves (s). */
+    fun delay(rank: Int): Float = BurstTuning.FAN_STAGGER * min(max(rank, 0), BurstTuning.FAN_RANKS)
+}
+

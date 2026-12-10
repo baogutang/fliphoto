@@ -112,6 +112,113 @@ class BurstMathTest {
         }
     }
 
+    /** Days of the visible grid cells of a month, newest first, [perDay] photos a day (cover first). */
+    private fun cellsOf(perDay: IntArray, firstDay: Int): Pair<IntArray, BooleanArray> {
+        val days = ArrayList<Int>()
+        val covers = ArrayList<Boolean>()
+        for ((k, n) in perDay.withIndex()) {
+            for (j in 0 until n) {
+                days += firstDay - k
+                covers += j == 0
+            }
+        }
+        return days.toIntArray() to covers.toBooleanArray()
+    }
+
+    @Test
+    fun aDenseMonthFliesTwentyInReadingOrder() {
+        // 36 cells in view, 4–5 photos a day: the first 20 fly, in reading order.
+        val (days, covers) = cellsOf(intArrayOf(5, 4, 5, 4, 5, 4, 5, 4), 30)
+        val picks = BurstSelect.open(days.copyOf(36), covers.copyOf(36))
+        assertEquals(BurstTuning.MAX_PROXIES, picks.size)
+        assertEquals((0 until 20).toList(), picks.map { it.index })
+    }
+
+    @Test
+    fun aSparseMonthFliesAllItsPhotos() {
+        // 8 photos of the month in view among cells of the month before (−1) and one not in
+        // memory yet (−1): every photo that can fly does, nothing else.
+        val days = intArrayOf(12, 12, 9, 7, 7, 7, 3, 1, -1, -1, -1)
+        val covers = booleanArrayOf(true, false, true, false, true, false, true, true, false, false, false)
+        val picks = BurstSelect.open(days, covers)
+        assertEquals((0 until 8).toList(), picks.map { it.index })
+        val withGap = intArrayOf(12, -1, 9, 7)
+        assertEquals(listOf(0, 2, 3), BurstSelect.open(withGap, BooleanArray(4) { it != 1 }).map { it.index })
+    }
+
+    @Test
+    fun photosOfOneDayFanOutFromDistinctPointsOneAfterAnother() {
+        // Day 7: the cover second in reading order, three more photos.
+        val days = intArrayOf(7, 7, 7, 7, 6)
+        val covers = booleanArrayOf(false, true, false, false, true)
+        val picks = BurstSelect.open(days, covers)
+        assertEquals(listOf(1, 0, 2, 3, 0), picks.map { it.rank })
+        val ranks = picks.filter { days[it.index] == 7 }.map { it.rank }
+        val offsets = ranks.map { BurstFan.offset(it) }
+        assertEquals(0f, offsets[1][0], 0f)
+        assertEquals(0f, offsets[1][1], 0f)
+        for (a in offsets.indices) {
+            val r = hypot(offsets[a][0], offsets[a][1])
+            assertTrue(r <= BurstTuning.FAN_FAR + 1e-4f)
+            for (b in offsets.indices) {
+                if (a == b) continue
+                val d = hypot(offsets[a][0] - offsets[b][0], offsets[a][1] - offsets[b][1])
+                assertTrue("ranks ${ranks[a]}/${ranks[b]} start $d apart", d > 0.05f)
+            }
+        }
+        // Many photos of one day: still no two from the same point.
+        val many = (0..12).map { BurstFan.offset(it) }
+        for (a in many.indices) for (b in a + 1 until many.size) {
+            assertTrue(hypot(many[a][0] - many[b][0], many[a][1] - many[b][1]) > 0.02f)
+        }
+        assertEquals(0f, BurstFan.delay(0), 0f)
+        for (k in 1..8) assertTrue(BurstFan.delay(k) >= BurstFan.delay(k - 1))
+        assertTrue(BurstFan.delay(1) > 0f)
+        assertTrue(BurstFan.delay(20) <= 0.05f)
+    }
+
+    @Test
+    fun aDenseMonthStillBarelyOverlapsAtTheEnd() {
+        // 20 photos from 5 days of a 30-day month, fanned starts, later photos of a day leaving
+        // later but landing with their row: in the last 100 ms of any flight no photo overlaps
+        // another by more than 15% of a cell.
+        val (book, _) = month(30)
+        val (days, covers) = cellsOf(intArrayOf(4, 3, 5, 4, 4), 30)
+        val picks = BurstSelect.open(days, covers)
+        assertEquals(20, picks.size)
+        val starts = ArrayList<BurstPose>()
+        val ends = ArrayList<BurstPose>()
+        val delays = ArrayList<Float>()
+        for ((n, pick) in picks.withIndex()) {
+            val home = book[days[pick.index] - 1]
+            val o = BurstFan.offset(pick.rank)
+            starts += home.copy(cx = home.cx + o[0] * home.w, cy = home.cy + o[1] * home.h)
+            ends += BurstPose(133f + 268f * (n % 4), 363f + 268f * (n / 4), 266f, 266f, 0f)
+            delays += BurstFan.delay(pick.rank)
+        }
+        val fit = BurstFit.of(starts.indices.map { floatArrayOf(starts[it].cx, starts[it].cy, ends[it].cx, ends[it].cy) }, cx, cy)
+        val reach = starts.maxOf { hypot(it.cx - cx - fit.sourceX, it.cy - cy - fit.sourceY) }
+        val longest = starts.indices.maxOf { hypot(ends[it].cx - starts[it].cx, ends[it].cy - starts[it].cy) }
+        val ps = starts.indices.map { BurstPath(starts[it], ends[it], cx, cy, fit, 1000f, reach, longest) }
+        val last = (ends.size - 1) / 4
+        val arrive = ends.indices.map { BurstSchedule.flight(BurstTuning.PHONE_FLIGHT, (it / 4) / last.toFloat()) }
+        fun progress(i: Int, t: Float) = BurstEase.clamp01((t - delays[i]) / (arrive[i] - delays[i]))
+        val cell = 266f * 266f
+        for (i in ps.indices) {
+            var t = arrive[i] - 0.10f
+            while (t <= arrive[i] + 1e-4f) {
+                val a = ps[i].sample(progress(i, t))
+                for (j in ps.indices) {
+                    if (j == i) continue
+                    val b = ps[j].sample(progress(j, t))
+                    val o = BurstQuad.overlap(a.pose, a.scale, b.pose, b.scale)
+                    assertTrue("t=$t $i/$j overlap ${o / cell}", o <= 0.15f * cell)
+                }
+                t += 0.005f
+            }
+        }
+    }
+
     @Test
     fun aPhotoWithNoCellOnScreenFliesOutAndAway() {
         val (book, _) = month(5)

@@ -40,11 +40,13 @@ import app.fliphoto.book.BookBurstSnapshot
 import app.fliphoto.burst.BurstClock
 import app.fliphoto.burst.BurstCurve
 import app.fliphoto.burst.BurstEase
+import app.fliphoto.burst.BurstFan
 import app.fliphoto.burst.BurstFit
 import app.fliphoto.burst.BurstPath
 import app.fliphoto.burst.BurstPose
 import app.fliphoto.burst.BurstQuad
 import app.fliphoto.burst.BurstSchedule
+import app.fliphoto.burst.BurstSelect
 import app.fliphoto.burst.BurstTuning
 import app.fliphoto.burst.BurstTween
 import app.fliphoto.picker.peekThumb
@@ -54,6 +56,8 @@ import app.fliphoto.timeline.gridThumbSteps
 import app.fliphoto.book.BookBurstPort
 import java.util.Calendar
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -62,7 +66,8 @@ import kotlin.math.max
  * (option R: radial kick, arc to the cell, rows landing as a wave).
  *
  * Only photos the reader can see take part: up to [BurstTuning.MAX_PROXIES] flying copies drawn
- * from images already in memory (the thumbnail the page drew, the one a grid cell shows). Each copy
+ * from images already in memory (the thumbnail the page drew, the one a grid cell shows), chosen
+ * from the grid cells in view; several photos of one day fan out of its cell one after another. Each copy
  * follows a fixed [BurstPath] from its day cell (progress 0) to its grid cell (progress 1); the burst
  * runs it forwards, the collapse backwards, and an interruption turns it round where it is.
  *
@@ -121,6 +126,10 @@ class BookBurstMotion {
         val book: BurstPose,
         val bookQuad: FloatArray,
         val grid: BurstPose,
+        /** Its turn among the photos leaving one day cell (0: the cover). */
+        val rank: Int = 0,
+        /** The day cell itself (where [book] is, but for the fan). */
+        val home: BurstPose = book,
     ) {
         lateinit var path: BurstPath
         var clock: BurstClock = BurstClock.Forward(0f, 1f)
@@ -152,33 +161,67 @@ class BookBurstMotion {
         running = true
     }
 
-    /** Burst: copies of the page's photos whose grid cells are in view fly to them. */
-    fun startOpen(book: BookBurstSnapshot, grid: GridLayoutSnapshot, tablet: Boolean): Boolean {
+    /**
+     * Burst: the grid's cells in view, in reading order and up to [BurstTuning.MAX_PROXIES], fly
+     * from the day cells of their photos; several from one day fan out of it one after another. A
+     * cell whose day is not on the page, or whose image is not in memory yet, fades in instead.
+     */
+    fun startOpen(book: BookBurstSnapshot, grid: GridLayoutSnapshot, context: Context, tablet: Boolean): Boolean {
         startNanos = -1L
+        val month = book.month ?: return false
         flight = BurstSchedule.base(tablet)
-        val rects = HashMap<Long, FloatArray>()
-        val visible = grid.visibleIndices()
-        for (i in visible) grid.photoAt(i)?.let { rects[it.id] = grid.rectOf(i) }
+        val cells = book.cells.associateBy { it.day }
         val top = grid.visibleTop
         val bottom = grid.visibleBottom
-        // The newest days land at the top of the month in the grid: they are the ones in view.
-        val cells = book.cells
-            .filter { c ->
-                val r = rects[c.photo.id]
-                c.image != null && r != null && r[1] + r[3] / 2f in top..bottom
+        val visible = grid.visibleIndices()
+        val cal = Calendar.getInstance()
+        val shown = ArrayList<Int>()
+        val days = ArrayList<Int>()
+        val covers = ArrayList<Boolean>()
+        val images = ArrayList<ImageBitmap?>()
+        for (i in visible) {
+            val photo = grid.photoAt(i) ?: continue
+            val r = grid.rectOf(i)
+            if (r[1] + r[3] / 2f !in top..bottom) continue
+            cal.timeInMillis = photo.dateMillis
+            val inMonth = cal.get(Calendar.YEAR) == month.year && cal.get(Calendar.MONTH) + 1 == month.month
+            val cell = if (inMonth) cells[cal.get(Calendar.DAY_OF_MONTH)] else null
+            val cover = cell != null && cell.photo.id == photo.id
+            // Never decoded here: the page's own bitmap for a cover, else what the grid has in memory.
+            val image = when {
+                cell == null -> null
+                cover && cell.image != null -> cell.image
+                else -> peekThumb(context, photo, grid.thumbSize)
+                    ?: gridThumbSteps.reversed().firstNotNullOfOrNull { peekThumb(context, photo, it) }
             }
-            .sortedByDescending { it.day }
-            .take(BurstTuning.MAX_PROXIES)
-        proxies = cells.map { c ->
-            val r = rects.getValue(c.photo.id)
-            Proxy(c.photo.id, c.day, true, c.image!!, poseOf(c.quad), c.quad, BurstPose(r[0] + r[2] / 2f, r[1] + r[3] / 2f, r[2], r[3]))
+            shown += i
+            days += if (image != null) cell!!.day else -1
+            covers += cover
+            images += image
+        }
+        val picks = BurstSelect.open(days.toIntArray(), covers.toBooleanArray())
+        proxies = picks.map { pick ->
+            val i = shown[pick.index]
+            val cell = cells.getValue(days[pick.index])
+            val r = grid.rectOf(i)
+            val home = poseOf(cell.quad)
+            val quad = fanned(cell.quad, home, BurstFan.offset(pick.rank))
+            Proxy(
+                grid.photoAt(i)!!.id, cell.day, covers[pick.index], images[pick.index]!!,
+                if (pick.rank == 0) home else poseOf(quad), quad,
+                BurstPose(r[0] + r[2] / 2f, r[1] + r[3] / 2f, r[2], r[3]),
+                pick.rank, home,
+            )
         }
         if (proxies.isEmpty()) return false
         spreadX = book.centerX
         spreadY = book.centerY
         plan(book.spread)
         for (p in proxies) {
-            p.clock = BurstClock.Forward(0f, durationOf(p))
+            // Later photos of a day leave a little later and land on time with their row.
+            val delay = BurstFan.delay(p.rank)
+            p.clock = BurstClock.Forward(delay, durationOf(p) - delay)
+            if (p.rank > 0) p.opacity = BurstTween(0f, 1f, delay, FAN_IN, BurstCurve.EaseOut)
             flying[p.id] = p
         }
         // The cells that do not fly fade in row by row, top to bottom.
@@ -188,7 +231,7 @@ class BookBurstMotion {
             val r = grid.rectOf(i)
             schedule[key] = BurstSchedule.revealStart((r[1] - top) / max(1f, bottom - top))
         }
-        bookPort?.lifted = proxies.map { it.day }.toSet()
+        bookPort?.lifted = proxies.filter { it.cover }.map { it.day }.toSet()
         shellAlpha = BurstTween(1f, 0f, 0f, BurstTuning.SHELL_FADE, BurstCurve.EaseOut)
         shellScale = BurstTween(1f, BurstTuning.SHELL_GROWTH, 0f, 0.16f, BurstCurve.EaseOut)
         gridBg = BurstTween(0f, 1f, BurstTuning.SHELL_FADE, 0.18f, BurstCurve.Smooth)
@@ -198,6 +241,16 @@ class BookBurstMotion {
         resolved = true
         time = 0f
         return true
+    }
+
+    /** [quad] moved by [offset] (fractions of the cell along its own axes, from [BurstFan]). */
+    private fun fanned(quad: FloatArray, cell: BurstPose, offset: FloatArray): FloatArray {
+        if (offset[0] == 0f && offset[1] == 0f) return quad
+        val c = cos(cell.angle)
+        val sn = sin(cell.angle)
+        val ox = offset[0] * cell.w * c - offset[1] * cell.h * sn
+        val oy = offset[0] * cell.w * sn + offset[1] * cell.h * c
+        return FloatArray(8) { k -> quad[k] + if (k % 2 == 0) ox else oy }
     }
 
     /** Reduced motion, or nothing to fly: the book fades out, the grid fades in, growing slightly. */
@@ -325,6 +378,8 @@ class BookBurstMotion {
         var arrival = now
         for (p in proxies) {
             val progress = p.clock.progress(now)
+            // One still waiting under its day's cover slips back under it.
+            if (progress <= 0f && p.rank > 0) p.opacity.retarget(0f, now, 0f, FAN_IN, BurstCurve.EaseIn)
             val rate = p.clock.rate(now)
             val turn = BurstClock.reverse(now, progress, rate, flight)
             p.clock = turn
@@ -459,9 +514,10 @@ class BookBurstMotion {
         rowSpan = bottom - top
         for (p in proxies) {
             p.path = BurstPath(p.book, p.grid, spreadX, spreadY, fit, spread, reach, longest)
-            p.order = hypot(p.book.cx - mx, p.book.cy - my) / reach
+            p.order = hypot(p.home.cx - mx, p.home.cy - my) / reach
         }
-        proxies = proxies.sortedBy { it.order }
+        // Drawn nearest the centre last; of one day's photos, the cover on top.
+        proxies = proxies.sortedWith(compareBy<Proxy>({ it.order }, { -it.rank }))
     }
 
     private var rowTop = 0f
@@ -577,6 +633,9 @@ class BookBurstMotion {
     companion object {
         /** From this far along, a copy sits exactly on its grid cell and the cell takes over. */
         const val HANDOFF = 0.9f
+
+        /** A fanned photo comes out from under its day's cover over this (s). */
+        const val FAN_IN = 0.05f
 
         /** A frame interval above this (1.5 × 60 Hz) counts as a dropped frame in the stats. */
         const val LONG_FRAME_NS = 25_000_000L

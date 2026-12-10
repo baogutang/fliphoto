@@ -85,6 +85,9 @@ import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.stage.rememberStageTexture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import app.fliphoto.burst.BurstTuning
+import app.fliphoto.picker.prefetchThumb
+import app.fliphoto.timeline.savedGridThumbPx
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -435,6 +438,22 @@ fun BookScreen(
                     if (burstPort.turner === turn) burstPort.turner = null
                 }
             }
+            // Resting on a month, the grid thumbnails of its newest photos (the cells in view when
+            // it bursts) are fetched in the background, so they can fly without a decode mid-motion.
+            LaunchedEffect(burstPort, state, pages, store) {
+                snapshotFlow { state.currentPage }.collectLatest { page ->
+                    awaitIdle(state)
+                    delay(BURST_PREFETCH_IDLE_MS)
+                    val m = (pages.getOrNull(page) as? MonthModel)?.spread ?: return@collectLatest
+                    // The grid fills the same window as the book.
+                    val width = wPx.toInt()
+                    if (width <= 0) return@collectLatest
+                    val px = savedGridThumbPx(width, density, store.gridZoomLevel)
+                    m.photos.sortedByDescending { it.dateMillis }
+                        .take(BurstTuning.MAX_PROXIES)
+                        .forEach { prefetchThumb(context, it, px) }
+                }
+            }
         }
 
         // Autoplay: one page every 2.2 s until the last page, or until the stage is touched.
@@ -551,6 +570,9 @@ private fun SpreadRecorders(
  * Suspends until the book has been still for a moment: no leaf held or moving, no landing still
  * settling. Composing and recording spreads ahead is kept to these frames.
  */
+/** How long the book rests on a month before the burst's thumbnails are fetched. */
+private const val BURST_PREFETCH_IDLE_MS = 200L
+
 internal suspend fun awaitIdle(state: BookState) {
     while (true) {
         snapshotFlow { state.active.isEmpty() && state.liftSide == 0 && !state.settling && !state.holdIdle }.first { it }

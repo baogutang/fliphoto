@@ -77,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.R
@@ -119,6 +120,20 @@ private val CompactHeaderHeight = 30.dp
 internal val gridThumbSteps = intArrayOf(128, 192, 288, 432, 680)
 
 private fun thumbSize(cellPx: Int): Int = gridThumbSteps.firstOrNull { it >= cellPx * 0.95f } ?: gridThumbSteps.last()
+
+/**
+ * The size the grid asks its thumbnails at on a [widthPx] wide screen at the remembered zoom level
+ * [saved] (the same arithmetic as the grid's own layout), so others can fetch them ahead.
+ */
+internal fun savedGridThumbPx(widthPx: Int, density: Density, saved: Int): Int {
+    val widthDp = with(density) { widthPx.toDp().value }
+    val levels = GridZoom.levels(widthDp)
+    if (levels.isEmpty()) return gridThumbSteps.first()
+    val level = levels[GridZoom.positionOf(levels, widthDp, saved).coerceIn(0, levels.lastIndex)]
+    val cellDp = GridZoom.cellDp(widthDp, level.columns)
+    val gap = with(density) { GridZoom.gapDp(cellDp).dp.roundToPx() }
+    return thumbSize(maxOf(0, widthPx - gap * (level.columns - 1)) / level.columns)
+}
 
 /**
  * All photos by month: square cells, a month heading ("2026 年 8 月") that stays pinned under the

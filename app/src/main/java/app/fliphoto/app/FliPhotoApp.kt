@@ -268,7 +268,7 @@ private suspend fun runBurst(app: AppState, t: Transit) {
             snapshotFlow { gridPort.snapshot() }.filterNotNull().first()
         }
         val book = bookPort.snapshot()
-        val flying = !reduced && grid != null && book?.month != null && burst.startOpen(book, grid, tablet)
+        val flying = !reduced && grid != null && book?.month != null && burst.startOpen(book, grid, app.context, tablet)
         if (!flying) {
             if (PerfTrace.ENABLED) PerfTrace.note("burst open fades: reduced=$reduced grid=${grid != null} month=${book?.month != null}")
             burst.startSoftOpen()
