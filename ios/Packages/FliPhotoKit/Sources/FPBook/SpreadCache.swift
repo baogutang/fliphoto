@@ -69,6 +69,12 @@ final class SpreadCache {
 
     func ready(_ page: Int) -> Bool { entries[page]?.installed == true }
 
+    /// The installed spread of [page] once its photos are drawn in (nil before).
+    func photoSpread(for page: Int) -> BookSpread? {
+        guard let entry = entries[page], entry.installed, entry.hasPhotos else { return nil }
+        return entry.spread
+    }
+
     func reinstall(pages: Set<Int>) {
         for page in pages {
             if let entry = entries[page], entry.installed {

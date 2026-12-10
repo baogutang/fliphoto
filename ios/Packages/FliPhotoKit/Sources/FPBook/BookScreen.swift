@@ -14,7 +14,8 @@ import SwiftUI
 ///  - `onBack`: the back button (and, wired by F, the edge-swipe back).
 ///  - `onOpenDay(month, day, cellBounds)`: a day cell with photos was tapped; [cellBounds] is the
 ///    cell's bounding box with perspective applied.
-///  - `onOpenAllPhotos`: top-right button. `onCleanMonth(month)`: the 清理八月 pill (nil on the cover).
+///  - `onOpenAllPhotos`: top-right button (bursts the book into the photo grid).
+///    `onCleanMonth(month)`: the 清理八月 pill (nil on the cover).
 ///  - `onSpreadPlaced(bounds)`: the spread's resting bounds, after layout and after each rotation,
 ///    for the home → book transition.
 ///
@@ -173,7 +174,7 @@ private struct BookChrome: View {
                 }
                 .accessibilityIdentifier("book.back")
                 Spacer()
-                StageIconButton(systemImage: "photo.on.rectangle.angled", label: Text("全部照片", bundle: .module),
+                StageIconButton(systemImage: "square.grid.3x3", label: Text("展开成网格", bundle: .module),
                                 iconRotation: orientation.contentAngle) {
                     controls.engine?.stopAutoplay()
                     onOpenAllPhotos()

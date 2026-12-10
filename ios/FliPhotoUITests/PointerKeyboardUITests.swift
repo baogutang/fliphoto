@@ -108,7 +108,48 @@ final class PointerKeyboardUITests: FliPhotoUITestCase {
         assertRunningForeground()
     }
 
+    /// In the grid a trackpad swipe still scrolls, and ⌘= steps the zoom one level per press.
+    func testTrackpadScrollsTheGridAndCommandEqualsStepsItsZoom() {
+        launchDemo(screen: "burst", extraArguments: ["-month", "6"])
+        let expand = waitForElement("book.allphotos", timeout: 12)
+        waitForCondition(description: "expand button is hittable") { expand.isHittable }
+        expand.tap()
+        let collapse = waitForElement("timeline.collapse")
+        waitForCondition(description: "grid is up after the burst") { collapse.isHittable && !expand.isHittable }
+        let grid = waitForElement("timeline.grid")
+        pause(0.8)
+        guard let start = columns(of: grid) else {
+            XCTFail("The grid should say how many photos a row holds")
+            return
+        }
+
+        // A vertical trackpad swipe scrolls the grid (the month handle moves on).
+        let handle = element("timeline.handle")
+        let before = handle.value as? String
+        grid.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).scroll(byDeltaX: 0, deltaY: -900)
+        waitForCondition(description: "trackpad swipe scrolls the grid") { (handle.value as? String) != before }
+        XCTAssertEqual(columns(of: grid), start, "Scrolling must not change the zoom")
+        pause(0.8)
+
+        // ⌘= one level bigger (fewer photos in a row) per press. (⌘− never reaches the app on the
+        // simulator, like Escape, so it is left to the shared code path.)
+        app.typeKey("=", modifierFlags: .command)
+        waitForCondition(description: "⌘= puts fewer photos in a row") { (self.columns(of: grid) ?? Int.max) < start }
+        let bigger = columns(of: grid) ?? 0
+        pause(0.8)
+        XCTAssertEqual(columns(of: grid), bigger, "One press steps one level")
+        app.typeKey("=", modifierFlags: .command)
+        waitForCondition(description: "⌘= again goes one more level") { (self.columns(of: grid) ?? Int.max) < bigger }
+        attachScreenshot(named: "keys_grid_zoomed")
+        assertRunningForeground()
+    }
+
     // MARK: Helpers
+
+    private func columns(of grid: XCUIElement) -> Int? {
+        guard let value = grid.value as? String else { return nil }
+        return Int(value.filter(\.isNumber))
+    }
 
     private func pause(_ seconds: TimeInterval) {
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "pause")], timeout: seconds)

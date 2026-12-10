@@ -197,6 +197,16 @@ final class PhotoTileView: UIView {
     private let thumbnail = CALayer()
     private let videoDuration = UILabel()
     private let showsDuration: Bool
+    /// The grid hides badges on small cells and while it zooms.
+    private var badgeAlpha: CGFloat = 1
+
+    /// While the grid zooms the tile is scaled by a transform: it keeps the picture it has and
+    /// only asks for one (at [zoomPixels]) if it has none. Back to normal, it asks for its size.
+    var zoomPixels: CGSize? {
+        didSet {
+            if zoomPixels == nil, oldValue != nil { setNeedsLayout() }
+        }
+    }
 
     init(showsDuration: Bool = true) {
         self.showsDuration = showsDuration
@@ -226,6 +236,38 @@ final class PhotoTileView: UIView {
         videoDuration.text = photo.isVideo ? StageFormat.duration(photo.duration) : nil
         videoDuration.isHidden = !photo.isVideo || !showsDuration
         setNeedsLayout()
+    }
+
+    /// Fades the duration badge in: the tile has just taken over from a flying copy without one.
+    func fadeInBadge() {
+        guard !videoDuration.isHidden, badgeAlpha > 0 else { return }
+        videoDuration.alpha = 0
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+            self.videoDuration.alpha = self.badgeAlpha
+        }
+    }
+
+    /// Shows or hides the badges (at once).
+    func setBadgeAlpha(_ alpha: CGFloat) {
+        guard alpha != badgeAlpha else { return }
+        badgeAlpha = alpha
+        videoDuration.layer.removeAllAnimations()
+        videoDuration.alpha = alpha
+    }
+
+    /// The thumbnail on screen right now.
+    var image: CGImage? {
+        guard let contents = thumbnail.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { return nil }
+        return (contents as! CGImage)
+    }
+
+    /// Shows [image] (the same photo, already decoded elsewhere) until the tile's own delivery.
+    func seed(_ image: CGImage) {
+        guard thumbnail.contents == nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        thumbnail.contents = image
+        CATransaction.commit()
     }
 
     func clear() {
@@ -269,8 +311,9 @@ final class PhotoTileView: UIView {
             videoDuration.layer.cornerRadius = height / 2
         }
         guard window != nil, let photo, let thumbnails, !bounds.isEmpty else { return }
+        if zoomPixels != nil, thumbnail.contents != nil { return }
         let scale = max(1, traitCollection.displayScale)
-        let pixels = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        let pixels = zoomPixels ?? CGSize(width: bounds.width * scale, height: bounds.height * scale)
         let size = ThumbnailSize.bucket(for: pixels)
         guard size != bucket else { return }
         stopRequest()

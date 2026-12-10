@@ -16,7 +16,7 @@ struct DebugRouter: View {
 
     var body: some View {
         if ["home", "book", "wheel", "detail", "picker", "settings", "timeline", "cleanup", "stats", "compare", "trash",
-            "groups", "grid", "review"].contains(screen),
+            "groups", "grid", "review", "burst"].contains(screen),
            model.media.library.reloadCount == 0 {
             ProgressView()
                 .tint(screen == "wheel" || screen == "detail" || screen == "compare" ? .white : Stage.paper.ink.color)
@@ -65,6 +65,7 @@ struct DebugRouter: View {
         case "trash": RouteHost(model: model, initialRoute: .recentlyDeleted).ignoresSafeArea()
         case "settings": RouteHost(model: model, initialRoute: .settings).ignoresSafeArea()
         case "timeline": RouteHost(model: model, initialRoute: .timeline).ignoresSafeArea()
+        case "burst": burstHost
         // -screen groups [-category similar|bursts], -screen grid [-category screenshots|longVideos|largeFiles],
         // each (and -screen cleanup) with [-scope …]
         case "groups": RouteHost(model: model, initialRoute: .cleanupGroups(category(.similar), scope)).ignoresSafeArea()
@@ -77,6 +78,33 @@ struct DebugRouter: View {
         case "sound": SoundDebugScreen(sensory: x)
         default:
             Text(verbatim: "unknown -screen \(screen)").foregroundStyle(.red)
+        }
+    }
+}
+
+/// The book opens on the requested month once; afterwards it follows the grid like in the app.
+@MainActor private var burstStartPrepared = false
+
+@MainActor private func burstStartPage(_ state: BookState, page: Int) {
+    guard !burstStartPrepared else { return }
+    burstStartPrepared = true
+    state.snapTo(page)
+}
+
+extension DebugRouter {
+    /// `-screen burst [-book id] [-month 1...12]`: the app's book screen opened on a month, so
+    /// the burst into the grid (`-burstdemo`, `-burstslow`) can be filmed from a fixed start.
+    @ViewBuilder fileprivate var burstHost: some View {
+        let books = model.books
+        let book = model.options.string("book").flatMap { id in books.first { $0.id == id } }
+            ?? books.filter(\.isYearBook).max { $0.photos.count < $1.photos.count }
+        if let book {
+            let page = model.options.int("month").flatMap { month in book.months.firstIndex { $0.month == month } }
+                .map { $0 + 1 } ?? 1
+            let _ = burstStartPage(model.bookState(for: book.id), page: page)
+            RouteHost(model: model, initialRoute: .book(book.id)).ignoresSafeArea()
+        } else {
+            Text(verbatim: "no book for -screen burst").foregroundStyle(.red)
         }
     }
 }
