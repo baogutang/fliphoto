@@ -120,7 +120,7 @@
 
 ## 下载与安装
 
-所有发布版本均在打 tag 后由 GitHub Actions 自动构建，产物与校验文件 `SHA256SUMS.txt` 一并发布在 [GitHub Releases](https://github.com/baogutang/fliphoto/releases)（当前版本：`0.9.0`）。
+所有发布版本均在打 tag 后由 GitHub Actions 自动构建，产物与校验文件 `SHA256SUMS.txt` 一并发布在 [GitHub Releases](https://github.com/baogutang/fliphoto/releases)（当前版本：`0.9.2`）。
 
 - **Android（11 / API 30 及以上，现已可用）**  
   下载 `FliPhoto-<版本>-android.apk` 安装（同页也提供 `.aab`）。可用以下命令校验文件完整性：
@@ -175,7 +175,7 @@ fliphoto/
 
 ## 路线图
 
-- **1.0.0** — 打磨 Android 核心体验，迈向首个正式稳定版（当前为 `0.9.0`）。
+- **1.0.0** — 打磨 Android 核心体验，迈向首个正式稳定版（当前为 `0.9.2`）。
 - **iOS / iPadOS 正式可用** — 完成 iPhone 与 iPad Pro 原生版的日常可用状态。
 - **macOS** — 计划中。
 

@@ -191,11 +191,36 @@ struct CleanupOrderTests {
         let photos = [ordinary, big, similar, best, shot, long]
         #expect(PhotoWheelOrder.recommendationScore(for: best, byteSize: nil, group: group) == 0)
         #expect(PhotoWheelOrder.recommendationScore(for: long, byteSize: sizes[long.id], group: nil) == 3)
+        // The similar group stays together, ranked by its extra shot and led by its best shot.
         #expect(PhotoWheelOrder.recommended.sorted(photos, sizes: sizes, groups: groups).map(\.id) ==
-                ["similar", "shot", "long", "big", "best", "ordinary"])
+                ["best", "similar", "shot", "long", "big", "ordinary"])
         #expect(PhotoWheelOrder.largestFirst.sorted(photos, sizes: sizes).map(\.id) ==
                 ["long", "big", "shot", "best", "ordinary", "similar"])
         #expect(PhotoWheelOrder.newestFirst.sorted(photos).map(\.id) ==
                 ["best", "ordinary", "big", "long", "shot", "similar"])
+    }
+}
+
+@Suite struct WheelModeTests {
+    private func request(_ session: DeleteSession) -> PhotoWheelRequest {
+        PhotoWheelRequest(items: [], startPhotoID: nil, scopeTitle: "", deleteSession: session)
+    }
+
+    @Test func aDayOfTheCalendarOpensAViewingWheelAndTheCleanupEntriesACleaningOne() {
+        #expect(request(.bookMonth(bookID: "year:2026", month: "2026-1", day: 12)).mode == .view)
+        #expect(request(.book("year:2026")).mode == .view)
+        #expect(request(.widgetDay(year: 2026, month: 1, day: 12)).mode == .view)
+        #expect(request(.standalone).mode == .view)
+        #expect(request(.cleanupCategory(.all)).mode == .clean)
+        #expect(request(.cleanupScope(CleanupScope(year: 2026, month: 1))).mode == .clean)
+    }
+
+    @Test func viewingHasNoRecommendedOrderAndBothStartByDate() {
+        #expect(!WheelMode.view.decides)
+        #expect(WheelMode.clean.decides)
+        #expect(!WheelMode.view.orders.contains(.recommended))
+        #expect(WheelMode.clean.orders.contains(.recommended))
+        #expect(WheelMode.view.defaultOrder == .newestFirst)
+        #expect(WheelMode.clean.defaultOrder == .newestFirst)
     }
 }

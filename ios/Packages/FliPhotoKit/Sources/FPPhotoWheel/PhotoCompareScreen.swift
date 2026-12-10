@@ -160,6 +160,208 @@ public struct PhotoCompareScreen: View {
     }
 }
 
+/// A whole group side by side, two photos at a time (Android `GroupCompareScreen`): each pane steps
+/// through the group on its own (‹ ›, never onto the photo the other pane shows), zoom and pan stay
+/// in step across both panes and across steps, and each photo can be switched between 留着 and 待删
+/// right here through [onToggle].
+public struct GroupCompareScreen: View {
+    let photos: [Photo]
+    let bestID: String
+    let bestIsSharpest: Bool
+    let title: Text
+    let media: MediaServices
+    let navigation: PhotoDetailNavigation?
+    let onToggle: (Photo) -> Void
+    let onBack: () -> Void
+
+    @Environment(\.stageOrientation) private var orientation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var zoom = ComparisonZoom()
+    @State private var first: Int
+    @State private var second: Int
+
+    public init(photos: [Photo], bestID: String, bestIsSharpest: Bool, title: Text, media: MediaServices,
+                navigation: PhotoDetailNavigation? = nil, onToggle: @escaping (Photo) -> Void,
+                onBack: @escaping () -> Void) {
+        self.photos = photos
+        self.bestID = bestID
+        self.bestIsSharpest = bestIsSharpest
+        self.title = title
+        self.media = media
+        self.navigation = navigation
+        self.onToggle = onToggle
+        self.onBack = onBack
+        let start = photos.firstIndex { $0.id == bestID } ?? 0
+        _first = State(initialValue: start)
+        _second = State(initialValue: start == 0 ? min(1, max(0, photos.count - 1)) : 0)
+    }
+
+    public var body: some View {
+        GeometryReader { proxy in
+            let layout = StageLayout(size: proxy.size).rotated(for: orientation)
+            StageUpright(orientation) {
+                VStack(spacing: 8) {
+                    HStack(spacing: 10) {
+                        StageIconButton(systemImage: "chevron.backward", label: Text("返回", bundle: .module), action: requestBack)
+                            .accessibilityIdentifier("compare.back")
+                        title
+                            .stageScaledText(StageType.title(size: 20), color: Stage.night.ink, maximumScale: 2)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    if photos.count >= 2 {
+                        let a = photos[min(max(first, 0), photos.count - 1)]
+                        let b = photos[min(max(second, 0), photos.count - 1)]
+                        let sideBySide = Self.usesSideBySide(layout: layout)
+                        let panels = sideBySide ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 8))
+                        panels {
+                            pane(a, other: b, index: first, leading: true) { first = step(first, other: second, by: $0) }
+                            pane(b, other: a, index: second, leading: false) { second = step(second, other: first, by: $0) }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                    }
+                }
+                .frame(width: layout.width, height: layout.height, alignment: .top)
+            }
+        }
+        .background(Stage.night.bg.color.ignoresSafeArea())
+        .stageAtmosphere(Stage.night)
+        .accessibilityAction(.escape, requestBack)
+        .onAppear {
+            navigation?.back = { [weak zoom = zoom, onBack] in
+                guard let zoom else { return false }
+                if !zoom.resetZoomForBack() { onBack() }
+                return true
+            }
+        }
+        .onDisappear { navigation?.back = nil }
+        .task(id: photos.map(\.id)) { _ = await media.sizes.resolveKnown(photos.map(\.id)) }
+    }
+
+    private func requestBack() {
+        if !zoom.resetZoomForBack() { onBack() }
+    }
+
+    /// The next photo for a pane in direction [by], skipping the one the other pane shows.
+    private func step(_ from: Int, other: Int, by: Int) -> Int {
+        let count = photos.count
+        guard count > 2 else { return from }
+        var index = from
+        for _ in 0..<count {
+            index = (index + by + count) % count
+            if index != other { return index }
+        }
+        return from
+    }
+
+    private func pane(_ photo: Photo, other: Photo, index: Int, leading: Bool, move: @escaping (Int) -> Void) -> some View {
+        let pending = media.deleteQueue.contains(photo.id)
+        let size = media.sizes.size(of: photo.id)
+        let otherSize = media.sizes.size(of: other.id)
+        let larger = size.flatMap { bytes in otherSize.map { bytes > $0 } } == true
+        let date = photo.date.formatted(date: .abbreviated, time: .shortened)
+        let label = leading
+            ? String(localized: "第一张，\(date)", bundle: .module)
+            : String(localized: "第二张，\(date)", bundle: .module)
+        let slot = leading ? "first" : "second"
+        let canStep = photos.count > 2
+        return VStack(spacing: 4) {
+            ComparisonImage(photo: photo, media: media, zoom: zoom, leading: leading, label: label,
+                            reduceMotion: reduceMotion)
+                .id(photo.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(pending ? 0.45 : 1)
+                .overlay(alignment: .topTrailing) {
+                    if pending {
+                        Text("待删", bundle: .module)
+                            .font(.caption.bold())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Stage.delete.color, in: .capsule)
+                            .padding(6)
+                            .accessibilityIdentifier("compare.pending.\(slot)")
+                            .allowsHitTesting(false)
+                    }
+                }
+            HStack(spacing: 0) {
+                StageIconButton(systemImage: "chevron.left", label: Text("上一张", bundle: .module), size: 40) { move(-1) }
+                    .opacity(canStep ? 1 : 0.3)
+                    .disabled(!canStep)
+                    .accessibilityIdentifier("compare.previous.\(slot)")
+                VStack(spacing: 1) {
+                    Text(verbatim: footer(photo, index: index, size: size))
+                        .stageScaledText(StageType.body(size: 13), color: Stage.night.ink, maximumScale: 1.6)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    let tags = tags(photo, larger: larger)
+                    if !tags.isEmpty {
+                        Text(verbatim: tags)
+                            .stageScaledText(StageType.title(size: 12), color: Stage.night.ink, maximumScale: 1.6)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 2)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("compare.facts.\(slot)")
+                StageIconButton(systemImage: "chevron.right", label: Text("下一张", bundle: .module), size: 40) { move(1) }
+                    .opacity(canStep ? 1 : 0.3)
+                    .disabled(!canStep)
+                    .accessibilityIdentifier("compare.next.\(slot)")
+                HStack(spacing: 0) {
+                    segment(Text("留着", bundle: .module), selected: !pending, fill: StageColor.white, ink: Stage.night.bg,
+                            identifier: "compare.keep.\(slot)") { if pending { onToggle(photo) } }
+                    segment(Text("待删", bundle: .module), selected: pending, fill: Stage.delete, ink: StageColor.white,
+                            identifier: "compare.mark.\(slot)") { if !pending { onToggle(photo) } }
+                }
+                .background(Stage.night.chromeFill.color, in: .capsule)
+                .padding(.leading, 6)
+                .disabled(media.deleter.isCommitting)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func segment(_ text: Text, selected: Bool, fill: StageColor, ink: StageColor, identifier: String,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            text
+                .stageScaledText(StageType.title(size: 14), color: selected ? ink : Stage.night.inkSoft, maximumScale: 1.4)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(Capsule().fill(selected ? fill.color : Color.clear))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(StagePressStyle(pressedScale: 0.96))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func footer(_ photo: Photo, index: Int, size: Int64?) -> String {
+        let position = "\((index + 1).formatted()) / \(photos.count.formatted())"
+        guard let size else { return position }
+        return position + " · " + StageFormat.bytes(size, decimal: true)
+    }
+
+    private func tags(_ photo: Photo, larger: Bool) -> String {
+        var parts: [String] = []
+        if photo.id == bestID {
+            parts.append(bestIsSharpest ? wheelString("最清晰") : wheelString("建议保留"))
+        }
+        if larger { parts.append(wheelString("文件更大")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func usesSideBySide(layout: StageLayout) -> Bool {
+        layout.width > layout.height
+    }
+}
+
 private struct ComparisonImage: UIViewRepresentable {
     let photo: Photo
     let media: MediaServices

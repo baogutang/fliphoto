@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -146,6 +147,9 @@ internal fun overlayTextShadow(): Shadow {
  * Bottom row: favourite (round, filled when favourite), share (round), "留着" (dark pill) and
  * "删除" (red pill; "撤销删除" when [markedForDelete]). Everything is at least 48dp high.
  * [rotation] turns each button's content upright in landscape; the buttons stay where they are.
+ * With [pickWording] (cleanup, where the red pill only picks) it reads "待删" / "取消待删".
+ * Without [onKeep] (just looking at a photo, nothing to keep it from) there is no "留着": the
+ * other three sit together in the middle.
  */
 @Composable
 fun DetailActionBar(
@@ -153,14 +157,15 @@ fun DetailActionBar(
     markedForDelete: Boolean,
     onFavorite: () -> Unit,
     onShare: () -> Unit,
-    onKeep: () -> Unit,
+    onKeep: (() -> Unit)?,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     rotation: () -> Float = { 0f },
+    pickWording: Boolean = false,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StageIconButton(
@@ -180,26 +185,38 @@ fun DetailActionBar(
             size = BarHeight,
             iconRotation = rotation,
         )
+        if (onKeep != null) {
+            BarPill(
+                text = stringResource(R.string.keep),
+                icon = Icons.Outlined.Check,
+                fill = Stage.Keep,
+                onClick = onKeep,
+                rotation = rotation,
+                modifier = Modifier.weight(1f),
+            )
+        }
         BarPill(
-            text = stringResource(R.string.keep),
-            icon = Icons.Outlined.Check,
-            fill = Stage.Keep,
-            onClick = onKeep,
-            rotation = rotation,
-            modifier = Modifier.weight(1f),
-        )
-        BarPill(
-            text = if (markedForDelete) stringResource(R.string.undo_delete) else stringResource(R.string.delete),
+            text = stringResource(
+                when {
+                    pickWording && markedForDelete -> R.string.cleanup_unmark_button
+                    pickWording -> R.string.cleanup_mark_button
+                    markedForDelete -> R.string.undo_delete
+                    else -> R.string.delete
+                },
+            ),
             icon = if (markedForDelete) Icons.AutoMirrored.Outlined.Undo else Icons.Outlined.Delete,
             fill = if (markedForDelete) Night.chromeFill else Stage.Delete,
             onClick = onDelete,
             rotation = rotation,
-            modifier = Modifier.weight(1.15f),
+            modifier = if (onKeep != null) Modifier.weight(1.15f) else Modifier.width(LoneDeleteWidth),
         )
     }
 }
 
 private val BarHeight = 54.dp
+
+/** The red pill when it is the only one: as wide as it is beside "留着" on a typical phone. */
+private val LoneDeleteWidth = 140.dp
 
 /** Wide pill used only by the action bar (StagePill hugs its text; the bar wants equal-weight pills). */
 @Composable

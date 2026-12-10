@@ -21,7 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,6 +85,9 @@ import app.fliphoto.stage.rememberLocalizedFormats
 import app.fliphoto.stage.rememberStageTexture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import app.fliphoto.burst.BurstTuning
+import app.fliphoto.picker.prefetchThumb
+import app.fliphoto.timeline.savedGridThumbPx
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
@@ -142,6 +145,7 @@ fun BookScreen(
     onCleanMonth: (month: MonthSpread?) -> Unit,
     onSpreadPlaced: (spreadBoundsInRoot: Rect) -> Unit = {},
     entrance: BookEntrance? = null,
+    burstPort: BookBurstPort? = null,
     modifier: Modifier = Modifier,
 ) {
     BookDiagnostics.screenCompositions++
@@ -368,6 +372,8 @@ fun BookScreen(
                     BookDiagnostics.bookDraws++
                     with(renderer) {
                         drawBook(state, registry, pages, quality.floatValue, xform.fraction(rotation.value))
+                        val lifted = burstPort?.lifted
+                        if (!lifted.isNullOrEmpty()) drawLifted(state, pages, style, lifted)
                     }
                 },
         )
@@ -406,6 +412,48 @@ fun BookScreen(
         )
         LaunchedEffect(orientation, geom) {
             placed(xform.spreadBoundsInRoot(rootOffset.value, orientation.contentRotation))
+        }
+
+        // The burst into the month grid: the spread as it is now, and turning to a month at once.
+        if (burstPort != null) {
+            DisposableEffect(burstPort, state, pages, style, xform) {
+                val snap = {
+                    val m = (pages.getOrNull(state.currentPage) as? MonthModel)?.spread
+                    // The book screen fills the root from its origin (as the flight assumes too).
+                    // Not its measured offset: while covered by the grid it is moved out of the
+                    // window, and the collapse asks for its cells before it is placed back.
+                    burstSnapshot(m, geom, style, xform, Offset.Zero, store)
+                }
+                val turn: suspend (Int, Int) -> Boolean = turn@{ year, month ->
+                    val page = pages.indexOfFirst { it is MonthModel && it.spread.year == year && it.spread.month == month }
+                    if (page < 0) return@turn false
+                    if (page != state.currentPage || state.isFlipping) state.snapTo(page)
+                    withTimeoutOrNull(160L) { prefetchThumbnails(context, pages[page], style, store) }
+                    true
+                }
+                burstPort.snapshotter = snap
+                burstPort.turner = turn
+                onDispose {
+                    if (burstPort.snapshotter === snap) burstPort.snapshotter = null
+                    if (burstPort.turner === turn) burstPort.turner = null
+                }
+            }
+            // Resting on a month, the grid thumbnails of its newest photos (the cells in view when
+            // it bursts) are fetched in the background, so they can fly without a decode mid-motion.
+            LaunchedEffect(burstPort, state, pages, store) {
+                snapshotFlow { state.currentPage }.collectLatest { page ->
+                    awaitIdle(state)
+                    delay(BURST_PREFETCH_IDLE_MS)
+                    val m = (pages.getOrNull(page) as? MonthModel)?.spread ?: return@collectLatest
+                    // The grid fills the same window as the book.
+                    val width = wPx.toInt()
+                    if (width <= 0) return@collectLatest
+                    val px = savedGridThumbPx(width, density, store.gridZoomLevel)
+                    m.photos.sortedByDescending { it.dateMillis }
+                        .take(BurstTuning.MAX_PROXIES)
+                        .forEach { prefetchThumb(context, it, px) }
+                }
+            }
         }
 
         // Autoplay: one page every 2.2 s until the last page, or until the stage is touched.
@@ -448,8 +496,8 @@ fun BookScreen(
                 iconRotation = { rotation.value },
             )
             StageIconButton(
-                icon = Icons.Rounded.PhotoLibrary,
-                contentDescription = stringResource(R.string.all_photos),
+                icon = Icons.Rounded.GridView,
+                contentDescription = stringResource(R.string.book_expand_grid),
                 onClick = {
                     playing = false
                     onOpenAllPhotos()
@@ -472,7 +520,13 @@ fun BookScreen(
                 onClick = { playing = !playing },
                 iconRotation = { rotation.value },
             )
-            CleanPill(state, pages, rotation, xform) { month ->
+            // On the cover: the whole book, "清理 2026 年" or "清理《旅行》".
+            val wholeLabel = if (isYearBook) {
+                stringResource(R.string.clean_year, formats.digits(book.year ?: 0))
+            } else {
+                stringResource(R.string.clean_book, book.title)
+            }
+            CleanPill(state, pages, rotation, xform, wholeLabel) { month ->
                 playing = false
                 onCleanMonth(month)
             }
@@ -516,6 +570,9 @@ private fun SpreadRecorders(
  * Suspends until the book has been still for a moment: no leaf held or moving, no landing still
  * settling. Composing and recording spreads ahead is kept to these frames.
  */
+/** How long the book rests on a month before the burst's thumbnails are fetched. */
+private const val BURST_PREFETCH_IDLE_MS = 200L
+
 internal suspend fun awaitIdle(state: BookState) {
     while (true) {
         snapshotFlow { state.active.isEmpty() && state.liftSide == 0 && !state.settling && !state.holdIdle }.first { it }
@@ -534,6 +591,7 @@ private fun CleanPill(
     pages: List<PageModel>,
     rotation: State<Float>,
     xform: BookTransform,
+    wholeLabel: String,
     onClick: (MonthSpread?) -> Unit,
 ) {
     // The label follows the page once the book is still: relaying it out mid-turn costs a frame.
@@ -546,7 +604,7 @@ private fun CleanPill(
     val page = settled.coerceIn(0, pages.size - 1)
     val month = (pages.getOrNull(page) as? MonthModel)?.spread
     val formats = rememberLocalizedFormats()
-    val label = if (month == null) stringResource(R.string.clean_library)
+    val label = if (month == null) wholeLabel
     else stringResource(R.string.clean_month, formats.month(month.month))
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(

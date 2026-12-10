@@ -12,12 +12,20 @@ import android.view.Display
 import android.widget.Toast
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.fliphoto.R
+import app.fliphoto.book.BookBurstPort
+import app.fliphoto.timeline.GridBurstPort
 import app.fliphoto.book.BookState
 import app.fliphoto.cleanup.CleanupCatalog
+import app.fliphoto.cleanup.CleanupProgress
+import app.fliphoto.cleanup.CleanupScope
+import app.fliphoto.cleanup.ScopedCleanup
+import app.fliphoto.cleanup.GroupedCleanup
+import app.fliphoto.cleanup.PhotoGroup
 import app.fliphoto.cleanup.SimilarSelection
 import app.fliphoto.data.Photo
 import app.fliphoto.data.AtelierStore
@@ -31,7 +39,6 @@ import app.fliphoto.home.HomeWheelState
 import app.fliphoto.sensory.BookSoundEngine
 import app.fliphoto.sensory.HapticEngine
 import app.fliphoto.stage.StageOrientation
-import app.fliphoto.stage.LocalizedFormats
 import app.fliphoto.wheel.WheelItemPose
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -41,7 +48,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.abs
@@ -70,12 +76,75 @@ class AppState(
     val flight = BookFlight()
     val curtain = Curtain()
 
+    /** The open book bursting into its month grid and collapsing back. */
+    val burst = BookBurstMotion()
+    private val bookBurstPorts = HashMap<String, BookBurstPort>()
+    private val gridBurstPorts = HashMap<String, GridBurstPort>()
+
+    /** Where book [id] tells the burst about its open spread. */
+    internal fun bookBurstPort(id: String): BookBurstPort = bookBurstPorts.getOrPut(id) { BookBurstPort() }
+
+    /** Where the month grid [route] tells the burst about its cells. */
+    internal fun gridBurstPort(route: Route.BookGrid): GridBurstPort = gridBurstPorts.getOrPut(route.key) { GridBurstPort() }
+
+    internal fun forgetGridBurstPort(route: Route.BookGrid) {
+        gridBurstPorts.remove(route.key)
+    }
+
+    /**
+     * The book's expand button: the month on the page bursts into the month grid. From the cover
+     * the grid opens at the first month and simply fades in.
+     */
+    internal fun burstOpen(book: BookCollection, page: Int) {
+        if (nav.transit != null) return
+        val month = book.months.getOrNull(page - 1) ?: book.months.firstOrNull() ?: return
+        val route = Route.BookGrid(book.id, month.year, month.month)
+        val port = bookBurstPort(book.id)
+        burst.armOpen(port.snapshot(), port, gridBurstPort(route))
+        haptics.tapClick()
+        nav.push(route)
+    }
+
+    /** The grid's collapse button (and back): into the book, or a burst still running turned round. */
+    internal fun burstClose(route: Route.BookGrid) {
+        val t = nav.transit
+        if (t != null) {
+            if (t.over == route && t.opening) nav.pop()
+            return
+        }
+        if (nav.top != route) return
+        burst.armClose(bookBurstPorts[route.bookId], gridBurstPort(route))
+        haptics.tapClick()
+        nav.pop()
+    }
+
     /** True while the photo detail opened from the timeline is up (night stage). */
     var detailNight: Boolean by mutableStateOf(false)
+
+    /** True while a night page (comparison, photo preview) covers the cleanup page on top. */
+    internal var overlayNight: Boolean by mutableStateOf(false)
 
     internal var cleanup by mutableStateOf<CleanupCatalog?>(null)
     internal var similarCleanup by mutableStateOf<SimilarSelection?>(null)
     internal var similarSource: List<Photo>? = null
+
+    /** Similar photos and bursts as groups (page A), and the keep suggestion for each. */
+    internal var similarGroups by mutableStateOf<List<PhotoGroup>?>(null)
+    internal var burstGroups by mutableStateOf<List<PhotoGroup>?>(null)
+    internal var groupedSimilar by mutableStateOf<GroupedCleanup?>(null)
+    internal var groupedBursts by mutableStateOf<GroupedCleanup?>(null)
+
+    /** The pages of each month, year or book on the stack (see PrepareCleanup). */
+    internal val scoped = mutableStateMapOf<CleanupScope, ScopedCleanup>()
+
+    /** How far the one-by-one wheel has got in each book and month. */
+    internal val progress = CleanupProgress(context)
+
+    /**
+     * Open while leaving the cleanup screens with picks pending: what leaving does once the user
+     * discards them. Null: no question open.
+     */
+    internal var leaveQuestion by mutableStateOf<(() -> Unit)?>(null)
 
     var orientation: StageOrientation = StageOrientation.Portrait
         internal set
@@ -101,6 +170,20 @@ class AppState(
     private var autoOpenTouched = false
 
     fun book(id: String): BookCollection? = shelf?.firstOrNull { it.id == id }
+
+    /**
+     * The photos book [id] holds right now: its own list for a book the user edits (the shelf is
+     * rebuilt in the background), the current favourites for the favourites book. Null while the
+     * shelf is not there, or when the book is gone.
+     */
+    internal fun bookMembers(id: String): Set<Long>? {
+        val book = book(id) ?: return null
+        return when (book.kind) {
+            BookKind.CUSTOM -> store.customBooks.firstOrNull { it.id == id }?.photoIds?.toHashSet()
+            BookKind.FAVORITES -> store.favoriteIds.keys.toHashSet()
+            else -> book.photos.mapTo(HashSet()) { it.id }
+        }
+    }
 
     /** Where the book left the home wheel, for flying it back to the same place. */
     private var homePoseMemo: HomePoseMemo? = null
@@ -133,33 +216,58 @@ class AppState(
     }
     fun bookIndex(id: String): Int = shelf?.indexOfFirst { it.id == id } ?: -1
 
-    /** The wheel's queue goes to the system confirmation (it raises its own dialog). */
-    internal fun commitDeletes(scope: WheelScope, formats: LocalizedFormats, onFinished: () -> Unit) {
-        committer?.commit(scope.encode(), beforeBatch = {
-            showRestoredMarks(restoreOutOfScopeMarks(scope, formats))
-        }, onFinished = onFinished)
+    /**
+     * Back from a cleanup screen. Going back to a screen outside cleanup with picks pending asks
+     * first (review them, or discard them); within cleanup the picks simply stay.
+     */
+    internal fun backFromCleanup() {
+        val stack = nav.stack
+        val below = stack.getOrNull(stack.lastIndex - 1)
+        if (!deleteQueue.isEmpty && (below == null || !below.isCleanupWork)) {
+            leaveQuestion = { nav.pop() }
+        } else {
+            nav.pop()
+        }
     }
 
-    internal suspend fun restoreOutOfScopeMarks(scope: WheelScope, formats: LocalizedFormats): Int {
-        val key = scope.encode()
-        val marked = deleteQueue.pendingFor(key)
+    /** The review page, on top of wherever the user is (once). */
+    internal fun openReview() {
+        leaveQuestion = null
+        if (nav.top != Route.CleanupBasket) {
+            committer?.clearReport()
+            nav.push(Route.CleanupBasket)
+        }
+    }
+
+    /**
+     * The review page's main button: everything pending goes to the system confirmation, in
+     * batches. Before each batch, picks that are no longer in the library are dropped (and said so).
+     */
+    internal fun commitPicks() {
+        committer?.commit(beforeBatch = { showDropped(dropUnavailablePicks()) })
+    }
+
+    private suspend fun dropUnavailablePicks(): Int {
+        val marked = deleteQueue.pending
         if (marked.isEmpty()) return 0
         val checked = marked.mapTo(HashSet(), Photo::id)
         val currentlyAccessible = if (hasMediaAccess(context)) library.readAccessibleIds(marked) else emptySet()
-        val ids = wheelData(this, scope, formats)?.items.orEmpty().mapTo(HashSet(), Photo::id)
-        val accessible = deleteQueue.pendingFor(key).mapNotNullTo(HashSet()) { photo ->
+        val keep = deleteQueue.pending.mapNotNullTo(HashSet()) { photo ->
             photo.id.takeIf { it in library.accessibleIds && (it !in checked || it in currentlyAccessible) }
         }
-        return deleteQueue.retainInScope(key, ids, accessible)
+        return deleteQueue.retainAccessible(keep)
     }
 
-    internal fun showRestoredMarks(count: Int) {
+    private fun showDropped(count: Int) {
         if (count == 0) return
-        val message = context.resources.getQuantityString(R.plurals.cleanup_marks_restored, count, count)
+        val message = context.resources.getQuantityString(R.plurals.cleanup_review_dropped, count, count)
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
-    /** Delete from the timeline detail: this one photo, straight to the system confirmation. */
+    /**
+     * Delete from a detail outside cleanup (the timeline, a viewing wheel): this one photo,
+     * straight to the system confirmation.
+     */
     fun deleteFromTimeline(photo: Photo, onFinished: () -> Unit) {
         timelineQueue.clear()
         timelineQueue.mark(photo)

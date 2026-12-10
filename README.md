@@ -120,7 +120,7 @@ Paper feels convincing only when motion never stutters. FliPhoto is built around
 
 ## Download and install
 
-Official builds are produced by GitHub Actions on each version tag and published to [GitHub Releases](https://github.com/baogutang/fliphoto/releases) alongside `SHA256SUMS.txt` (current version: `0.9.0`).
+Official builds are produced by GitHub Actions on each version tag and published to [GitHub Releases](https://github.com/baogutang/fliphoto/releases) alongside `SHA256SUMS.txt` (current version: `0.9.2`).
 
 - **Android (11 / API 30+, ready to use)**  
   Download `FliPhoto-<version>-android.apk` (an `.aab` bundle is also attached) and install it on your phone. Verify integrity with:
@@ -175,7 +175,7 @@ fliphoto/
 
 ## Roadmap
 
-- **1.0.0** — Polishing the Android app toward the first stable release (currently `0.9.0`).
+- **1.0.0** — Polishing the Android app toward the first stable release (currently `0.9.2`).
 - **iOS / iPadOS** — Completing the native iPhone and iPad Pro app for everyday use.
 - **macOS** — Planned.
 

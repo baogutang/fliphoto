@@ -83,7 +83,7 @@ internal data class Comparison(
 private enum class CompareGestureMode { Undecided, Transform, Ignore }
 
 @Stable
-private class CompareTransform {
+internal class CompareTransform {
     var zoom by mutableFloatStateOf(1f)
         private set
     var x by mutableFloatStateOf(0f)
@@ -303,37 +303,70 @@ internal fun PhotoCompareScreen(
             }
             if (orientation.isLandscape) {
                 Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ComparePane(pair.first, 1, sharper, larger, transform, scope, pendingId == pair.first.id, ::keep, Modifier.weight(1f))
-                    ComparePane(pair.second, 2, sharper, larger, transform, scope, pendingId == pair.second.id, ::keep, Modifier.weight(1f))
+                    ComparePane(pair.first, 1, transform, scope, pendingId == pair.first.id, Modifier.weight(1f)) {
+                        PairFooter(pair.first, sharper, larger, ::keep)
+                    }
+                    ComparePane(pair.second, 2, transform, scope, pendingId == pair.second.id, Modifier.weight(1f)) {
+                        PairFooter(pair.second, sharper, larger, ::keep)
+                    }
                 }
             } else {
                 Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ComparePane(pair.first, 1, sharper, larger, transform, scope, pendingId == pair.first.id, ::keep, Modifier.weight(1f))
-                    ComparePane(pair.second, 2, sharper, larger, transform, scope, pendingId == pair.second.id, ::keep, Modifier.weight(1f))
+                    ComparePane(pair.first, 1, transform, scope, pendingId == pair.first.id, Modifier.weight(1f)) {
+                        PairFooter(pair.first, sharper, larger, ::keep)
+                    }
+                    ComparePane(pair.second, 2, transform, scope, pendingId == pair.second.id, Modifier.weight(1f)) {
+                        PairFooter(pair.second, sharper, larger, ::keep)
+                    }
                 }
             }
         }
     }
 }
 
+/** Size, "sharper / larger" and 留这张 under one photo of a pair. */
 @Composable
-private fun ComparePane(
+private fun PairFooter(photo: Photo, sharper: Long?, larger: Long?, onKeep: (Photo) -> Unit) {
+    val sizeLabel = rememberLocalizedFormats().size(photo.sizeBytes)
+    val details = compareDetails(photo.id, sharper, larger)
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(sizeLabel, style = Stage.body(14.sp, Stage.Night.ink))
+            if (details != null) Text(stringResource(details), style = Stage.title(13.sp, Stage.Night.ink))
+        }
+        StagePill(
+            stringResource(R.string.cleanup_compare_keep),
+            onClick = { onKeep(photo) },
+            atmosphere = Stage.Night,
+        )
+    }
+}
+
+/** "更清晰" / "文件更大" / both for [id], given which of the two is [sharper] and which [larger]. */
+internal fun compareDetails(id: Long, sharper: Long?, larger: Long?): Int? = when (id) {
+    sharper -> if (sharper == larger) R.string.cleanup_compare_both else R.string.cleanup_compare_sharper
+    larger -> R.string.cleanup_compare_larger
+    else -> null
+}
+
+/**
+ * One pane of the comparison: [photo] under the shared [transform] (pinch, pan and double tap
+ * move both panes alike), dimmed with a 待删 tag while [pending], [footer] below.
+ */
+@Composable
+internal fun ComparePane(
     photo: Photo,
     number: Int,
-    sharper: Long?,
-    larger: Long?,
     transform: CompareTransform,
     scope: CoroutineScope,
     pending: Boolean,
-    onKeep: (Photo) -> Unit,
     modifier: Modifier,
+    footer: @Composable () -> Unit,
 ) {
-    val sizeLabel = rememberLocalizedFormats().size(photo.sizeBytes)
-    val details = when (photo.id) {
-        sharper -> if (sharper == larger) R.string.cleanup_compare_both else R.string.cleanup_compare_sharper
-        larger -> R.string.cleanup_compare_larger
-        else -> null
-    }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BoxWithConstraints(
             Modifier.fillMaxWidth().weight(1f).clipToBounds()
@@ -471,20 +504,6 @@ private fun ComparePane(
                 )
             }
         }
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(sizeLabel, style = Stage.body(14.sp, Stage.Night.ink))
-                if (details != null) Text(stringResource(details), style = Stage.title(13.sp, Stage.Night.ink))
-            }
-            StagePill(
-                stringResource(R.string.cleanup_compare_keep),
-                onClick = { onKeep(photo) },
-                atmosphere = Stage.Night,
-            )
-        }
+        footer()
     }
 }

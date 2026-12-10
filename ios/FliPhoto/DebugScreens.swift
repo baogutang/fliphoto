@@ -15,7 +15,8 @@ struct DebugRouter: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if ["home", "book", "wheel", "detail", "picker", "settings", "timeline", "cleanup", "stats", "compare", "trash"].contains(screen),
+        if ["home", "book", "wheel", "detail", "picker", "settings", "timeline", "cleanup", "stats", "compare", "trash",
+            "groups", "grid", "review", "burst"].contains(screen),
            model.media.library.reloadCount == 0 {
             ProgressView()
                 .tint(screen == "wheel" || screen == "detail" || screen == "compare" ? .white : Stage.paper.ink.color)
@@ -30,6 +31,28 @@ struct DebugRouter: View {
         }
     }
 
+    private func category(_ fallback: CleanupCategory) -> CleanupCategory {
+        model.options["category"].flatMap(CleanupCategory.init(rawValue:)) ?? fallback
+    }
+
+    /// `-scope 2026-1` (a month), `-scope 2026` (a year), `-scope newest` (the newest month with
+    /// photos) or `-scope book:<id>[|2026-1]`; the whole library by default.
+    private var scope: CleanupScope {
+        guard let value = model.options.string("scope") else { return .all }
+        if value == "newest" {
+            let newest = model.media.library.items.max { $0.date < $1.date }
+            let day = newest.map { PhotoCalendar.current.ymd($0.date) }
+            return day.map { CleanupScope(year: $0.year, month: $0.month) } ?? .all
+        }
+        if value.hasPrefix("book:") {
+            let parts = value.dropFirst(5).split(separator: "|")
+            let month = parts.count > 1 ? CleaningMonth(key: String(parts[1])) : nil
+            return CleanupScope(bookID: parts.first.map(String.init), year: month?.year, month: month?.month)
+        }
+        if let month = CleaningMonth(key: value) { return CleanupScope(year: month.year, month: month.month) }
+        return Int(value).map { CleanupScope(year: $0) } ?? .all
+    }
+
     @ViewBuilder private var lab: some View {
         let o = model.options, s = model.store, m = model.media, x = model.sensory
         switch screen {
@@ -37,11 +60,17 @@ struct DebugRouter: View {
         case "book": BookLab(options: o, store: s, media: m, sensory: x)
         case "wheel": PhotoWheelLab(options: o, store: s, media: m, sensory: x)
         case "detail": PhotoDetailLab(options: o, store: s, media: m, sensory: x)
-        case "cleanup": RouteHost(model: model, initialRoute: .cleanup).ignoresSafeArea()
+        case "cleanup": RouteHost(model: model, initialRoute: .cleanup(scope)).ignoresSafeArea()
         case "stats": RouteHost(model: model, initialRoute: .cleanupStats).ignoresSafeArea()
         case "trash": RouteHost(model: model, initialRoute: .recentlyDeleted).ignoresSafeArea()
         case "settings": RouteHost(model: model, initialRoute: .settings).ignoresSafeArea()
         case "timeline": RouteHost(model: model, initialRoute: .timeline).ignoresSafeArea()
+        case "burst": burstHost
+        // -screen groups [-category similar|bursts], -screen grid [-category screenshots|longVideos|largeFiles],
+        // each (and -screen cleanup) with [-scope …]
+        case "groups": RouteHost(model: model, initialRoute: .cleanupGroups(category(.similar), scope)).ignoresSafeArea()
+        case "grid": RouteHost(model: model, initialRoute: .cleanupGrid(category(.screenshots), scope)).ignoresSafeArea()
+        case "review": RouteHost(model: model, initialRoute: .cleanupBasket).ignoresSafeArea()
         case "compare": ComparisonDebugScreen(model: model)
         case "picker", "permission", "empty":
             PagesLab(page: screen, options: o, store: s, media: m, sensory: x)
@@ -49,6 +78,33 @@ struct DebugRouter: View {
         case "sound": SoundDebugScreen(sensory: x)
         default:
             Text(verbatim: "unknown -screen \(screen)").foregroundStyle(.red)
+        }
+    }
+}
+
+/// The book opens on the requested month once; afterwards it follows the grid like in the app.
+@MainActor private var burstStartPrepared = false
+
+@MainActor private func burstStartPage(_ state: BookState, page: Int) {
+    guard !burstStartPrepared else { return }
+    burstStartPrepared = true
+    state.snapTo(page)
+}
+
+extension DebugRouter {
+    /// `-screen burst [-book id] [-month 1...12]`: the app's book screen opened on a month, so
+    /// the burst into the grid (`-burstdemo`, `-burstslow`) can be filmed from a fixed start.
+    @ViewBuilder fileprivate var burstHost: some View {
+        let books = model.books
+        let book = model.options.string("book").flatMap { id in books.first { $0.id == id } }
+            ?? books.filter(\.isYearBook).max { $0.photos.count < $1.photos.count }
+        if let book {
+            let page = model.options.int("month").flatMap { month in book.months.firstIndex { $0.month == month } }
+                .map { $0 + 1 } ?? 1
+            let _ = burstStartPage(model.bookState(for: book.id), page: page)
+            RouteHost(model: model, initialRoute: .book(book.id)).ignoresSafeArea()
+        } else {
+            Text(verbatim: "no book for -screen burst").foregroundStyle(.red)
         }
     }
 }
@@ -77,7 +133,7 @@ private struct ComparisonDebugScreen: View {
                     PhotoWheelScreen(request: request,
                                      store: model.store, media: model.media, sensory: model.sensory, similar: model.similar,
                                      onBack: { showingComparison = model.media.deleteQueue.isEmpty },
-                                     onCommitDeletes: { model.commitDeletes(in: .photoWheel(request, nil)) })
+                                     onReview: {})
                 }
             } else {
                 Text("没有可对比的照片")

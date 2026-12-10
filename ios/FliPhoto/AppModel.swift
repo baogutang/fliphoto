@@ -1,6 +1,7 @@
 import FPBook
 import FPCore
 import FPMedia
+import FPPages
 import FPPhotoWheel
 import FPSensory
 import FPStage
@@ -25,9 +26,13 @@ final class AppModel {
     let orientation: StageOrientationController
     let home = HomeWheelState()
     let similar: any SimilarIndexing
+    let catalog: CleanupCatalog
+    /// How far the one-by-one wheel has got in each book and month (ids only, app storage).
+    let progress: CleanupProgress
     var nightStage = false
     var deleteFailed = false
-    private(set) var restoredPendingCount = 0
+    /// The route entry on top of the stack (cleanup tips show only there).
+    var topRoute: ObjectIdentifier?
     var pendingDeepLink: WidgetDeepLink.Destination?
     private(set) var refreshingAccess = false
 
@@ -40,10 +45,10 @@ final class AppModel {
     @ObservationIgnored private var showingLimitedPicker = false
     @ObservationIgnored private var sensoryWatch: ObservationWatch<SensorySettings>?
     @ObservationIgnored private var widgetLibraryWatch: ObservationWatch<WidgetSyncSignal>?
+    @ObservationIgnored private var progressWatch: ObservationWatch<Int>?
     @ObservationIgnored private var widgetDayObservation: WidgetDayObservation?
     @ObservationIgnored private var widgetSyncTask: Task<Void, Never>?
     @ObservationIgnored private let widgetPublication = WidgetSnapshotPublication()
-    @ObservationIgnored private var restoredPendingNotice: Task<Void, Never>?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -63,6 +68,8 @@ final class AppModel {
         self.sensory = sensory
         orientation = StageOrientationController(forced: options.orient.flatMap(StageOrientation.init(launchValue:)))
         similar = demo ? DemoSimilarIndex() : VisionSimilarIndex(thumbnails: media.thumbnails)
+        catalog = CleanupCatalog(media: media, similar: similar, store: store)
+        progress = demo || options.repeatCount > 1 ? .inMemory() : .live()
         _ = StageType.registerFonts()
 
         sensoryWatch = ObservationWatch({
@@ -84,6 +91,42 @@ final class AppModel {
             guard let self, self.started else { return }
             self.scheduleWidgetSnapshotSync()
         }
+
+        // Progress of photos that left the library (deleted elsewhere, access withdrawn) is dropped.
+        progressWatch = ObservationWatch({ [weak self] in self?.media.library.revision ?? 0 }) { [weak self] _ in
+            guard let self, self.media.library.reloadCount > 0 else { return }
+            self.progress.retain(Set(self.media.library.items.map(\.id)))
+        }
+    }
+
+    // MARK: Cleanup scopes
+
+    /// The photos [scope] covers right now, in library order: a month or a year of the calendar,
+    /// or a book's own photos (its list for a book the user made, the current favourites for the
+    /// favourites book). Nil when its book is gone.
+    func scopePhotos(_ scope: CleanupScope) -> [Photo]? {
+        let items = media.library.items
+        guard let id = scope.bookID else { return scope.filter(items, members: nil) }
+        guard let book = books.first(where: { $0.id == id }) else { return nil }
+        let members: Set<String> = switch book.kind {
+        case .custom: Set(store.customBooks.first { $0.id == id }?.photoIDs ?? book.photos.map(\.id))
+        case .favorites: Set(items.lazy.filter(\.isFavorite).map(\.id))
+        case .year, .onThisDay, .anthology: Set(book.photos.map(\.id))
+        }
+        return scope.filter(items, members: members)
+    }
+
+    /// The name of [scope]'s book, for "清理《旅行》".
+    func bookTitle(_ scope: CleanupScope) -> String? {
+        guard let id = scope.bookID else { return nil }
+        return books.first { $0.id == id }?.title
+    }
+
+    /// The back pill of a scope's one-by-one wheel: "一月", "2026", the book's name.
+    func wheelTitle(_ scope: CleanupScope) -> String {
+        if let month = scope.month { return CalendarText.monthName(month) }
+        if scope.bookID == nil, let year = scope.year { return String(year) }
+        return bookTitle(scope) ?? ""
     }
 
     var books: [BookCollection] {
@@ -225,32 +268,23 @@ final class AppModel {
         return state
     }
 
-    func enterDeleteSession(for route: Route) {
-        guard let session = route.deleteSession else { return }
-        let restored = media.deleteQueue.enter(session)
-        let outOfScope = media.deleteQueue.isEmpty ? 0
-            : media.deleter.restoreOutOfScopeMarks(route.deleteScopeIDs(in: self))
-        showRestoredMarks(restored + outOfScope)
-    }
-
-    private func showRestoredMarks(_ count: Int) {
-        guard count > 0 else { return }
-        restoredPendingNotice?.cancel()
-        restoredPendingCount += count
-        restoredPendingNotice = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled { self?.restoredPendingCount = 0 }
+    /// The review page's main button: every pick goes to the system confirmation, in batches.
+    /// Picks no longer in the library are dropped first (the review page says so).
+    func commitPicks() {
+        guard !media.deleter.running, !media.deleteQueue.isEmpty else { return }
+        Task {
+            await media.deleter.commitPicks()
+            guard let report = media.deleter.report else { return }
+            Self.log.info("moved \(report.moved) items, \(report.movedBytes) bytes, left \(report.left), dropped \(report.dropped), cancelled \(report.cancelled)")
         }
     }
 
-    func commitDeletes(in route: Route) {
-        guard let session = route.deleteSession, media.deleteQueue.session == session,
-              !media.deleteQueue.isEmpty, !media.deleter.isCommitting else { return }
+    /// Delete from the timeline detail: this one photo, straight to the system confirmation.
+    func deleteNow(_ photo: Photo) {
+        guard !media.deleter.isCommitting, !media.deleter.running else { return }
         Task {
             do {
-                if let result = try await media.deleter.commit(
-                    session: session, scopeIDs: { route.deleteScopeIDs(in: self) }, onRestored: showRestoredMarks
-                ) {
+                if let result = try await media.deleter.commitNow([photo]) {
                     Self.log.info("deleted \(result.count) items, \(result.bytes) bytes")
                 }
             } catch {
@@ -258,6 +292,24 @@ final class AppModel {
                 Self.log.error("delete failed: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    /// The group a comparison shows, while it is still the same group with every photo in the
+    /// library and the groups are not being worked out again.
+    func compareGroup(_ category: CleanupCategory, scope: CleanupScope, groupID: String, ids: [String]) -> SuggestedGroup? {
+        guard !catalog.isGrouping else { return nil }
+        let data: GroupedCleanup?
+        if scope.isAll {
+            data = catalog.grouped(category)
+        } else {
+            guard let photos = scopePhotos(scope) else { return nil }
+            data = catalog.grouped(category, in: scope, photos: photos)
+        }
+        guard let group = data?.groups.first(where: { $0.id == groupID }),
+              group.photos.map(\.id) == ids else { return nil }
+        let library = media.library
+        guard library.reloadCount == 0 || group.photos.allSatisfy({ library.photo(id: $0.id) != nil }) else { return nil }
+        return group
     }
 
     func adopt(_ scene: UIWindowScene) {

@@ -1,5 +1,6 @@
 package app.fliphoto.cleanup
 
+import app.fliphoto.media.SimilarGroup
 import java.util.Locale
 
 internal const val LongVideoMillis = 60_000L
@@ -36,7 +37,10 @@ private val cameraTimestamp = Regex("""^(IMG|DSC|PXL|MVIMG|PHOTO)[_-]?\d{8}[_-]\
 
 private data class BurstName(val shot: BurstShot, val series: String, val explicit: Boolean, val number: Int?)
 
-internal fun burstIds(shots: List<BurstShot>): Set<Long> {
+internal fun burstIds(shots: List<BurstShot>): Set<Long> = burstGroups(shots).flatMapTo(HashSet()) { it }
+
+/** Each burst as the ids of its shots, in capture order. */
+internal fun burstGroups(shots: List<BurstShot>): List<List<Long>> {
     val candidates = shots.mapNotNull { shot ->
         if (shot.takenMillis <= 0L) return@mapNotNull null
         val stem = shot.name.substringBeforeLast('.').uppercase(Locale.ROOT)
@@ -51,7 +55,7 @@ internal fun burstIds(shots: List<BurstShot>): Set<Long> {
             else -> null
         }
     }
-    val ids = HashSet<Long>()
+    val groups = ArrayList<List<Long>>()
     for ((_, series) in candidates.groupBy { Triple(it.shot.folder, it.series, it.explicit) }) {
         val ordered = series.sortedWith(compareBy({ it.shot.takenMillis }, { it.number }, { it.shot.id }))
         var start = 0
@@ -63,11 +67,66 @@ internal fun burstIds(shots: List<BurstShot>): Set<Long> {
             if (!continues) {
                 val minimum = if (previous.explicit) 2 else 3
                 if (end - start >= minimum) {
-                    for (i in start until end) ids += ordered[i].shot.id
+                    groups += (start until end).map { ordered[it].shot.id }
                 }
                 start = end
             }
         }
     }
-    return ids
+    return groups
+}
+
+/** The "older than 30 days" sweep of the screenshot page leaves anything newer, undated or a favourite. */
+internal const val OldScreenshotDays = 30
+
+internal fun <T> oldScreenshots(
+    items: List<T>,
+    nowMillis: Long,
+    favorites: Set<Long>,
+    idOf: (T) -> Long,
+    dateOf: (T) -> Long,
+    days: Int = OldScreenshotDays,
+): List<T> {
+    val cutoff = nowMillis - days * 86_400_000L
+    return items.filter {
+        val date = dateOf(it)
+        date in 1 until cutoff && idOf(it) !in favorites
+    }
+}
+
+/**
+ * The wheel's "recommended" order. Items are ranked by [score] (higher first, then [newerFirst]),
+ * but the members of one similar group stay together as one block, ranked by their highest score
+ * and led by the group's best shot; the rest of a block follows in [newerFirst] order.
+ */
+internal fun <T> recommendedOrder(
+    items: List<T>,
+    idOf: (T) -> Long,
+    groupOf: (Long) -> SimilarGroup?,
+    score: (T) -> Int,
+    newerFirst: Comparator<T>,
+): List<T> {
+    val members = java.util.IdentityHashMap<SimilarGroup, MutableList<T>>()
+    for (item in items) {
+        val group = groupOf(idOf(item)) ?: continue
+        members.getOrPut(group) { ArrayList() } += item
+    }
+    class Block(val items: List<T>, val score: Int, val lead: T)
+    val blocks = ArrayList<Block>(items.size)
+    val placed = java.util.IdentityHashMap<SimilarGroup, Boolean>()
+    for (item in items) {
+        val group = groupOf(idOf(item))
+        val together = group?.let { members[it] }?.takeIf { it.size >= 2 }
+        if (group == null || together == null) {
+            blocks += Block(listOf(item), score(item), item)
+            continue
+        }
+        if (placed.put(group, true) != null) continue
+        val best = together.firstOrNull { idOf(it) == group.bestId }
+        val rest = together.filter { it !== best }.sortedWith(newerFirst)
+        val ordered = if (best != null) listOf(best) + rest else rest
+        blocks += Block(ordered, together.maxOf(score), together.sortedWith(newerFirst).first())
+    }
+    blocks.sortWith(compareByDescending<Block> { it.score }.then { a, b -> newerFirst.compare(a.lead, b.lead) })
+    return blocks.flatMap { it.items }
 }

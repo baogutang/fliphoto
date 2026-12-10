@@ -97,12 +97,12 @@
         }
       }
     },
-    "全部照片": {
+    "展开成网格": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全部照片"
+            "value": "展开成网格"
           }
         },
         "en": {
@@ -177,22 +177,6 @@
         }
       }
     },
-    "清理相册": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清理相册"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review Album"
-          }
-        }
-      }
-    },
     "第 %lld 页，共 %lld 页": {
       "localizations": {
         "zh-Hans": {
@@ -255,6 +239,18 @@
             "value": "Back"
           }
         }
+      }
+    },
+    "清理 %@ 年": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Clean up %@" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "清理 %@ 年" } }
+      }
+    },
+    "清理《%@》": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Clean up “%@”" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "清理《%@》" } }
       }
     }
   },

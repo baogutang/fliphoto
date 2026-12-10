@@ -168,6 +168,23 @@ internal class CardStage(
     /** Nothing lifted, no transition: list edits may run. */
     val isIdle: Boolean get() = lifted == null
 
+    /** False on a viewing wheel: no swipe picks or keeps, the buttons do nothing. */
+    var decisions: Boolean = true
+
+    /** Hears of each 留着 / 待删 decided here (for the cleanup progress), and of each undone. */
+    var onDecided: (Photo) -> Unit = {}
+    var onUndone: (Photo) -> Unit = {}
+
+    /** Photos this wheel marked, oldest first: "undo last" only ever takes back this wheel's own. */
+    private var ownMarks by mutableStateOf<List<Long>>(emptyList())
+
+    /** The newest of [ownMarks] that is still pending, or null. */
+    val undoable: Long?
+        get() {
+            val pending = queue.pendingIds
+            return ownMarks.lastOrNull { it in pending }
+        }
+
     fun discardInaccessibleCard() {
         swipeJob?.cancel()
         detailJob?.cancel()
@@ -215,7 +232,7 @@ internal class CardStage(
 
     /** May a finger on card [id] start (or catch) a horizontal swipe? */
     fun canStartSwipe(id: Long): Boolean {
-        if (wheel.isMoving) return false
+        if (!decisions || wheel.isMoving) return false
         val l = lifted
         if (l != null) return l.id == id && phase == DetailPhase.None && !flying
         val i = model.indexOf(id)
@@ -268,12 +285,33 @@ internal class CardStage(
         when {
             delete -> deleteLifted(vx)
             keep -> {
+                lifted?.let { onDecided(it.photo) }
                 val next = liftedIndex + 1
                 springBack(vx)
                 scope.launch { wheel.animateToIndex(next) }
             }
             else -> springBack(vx)
         }
+    }
+
+    /** The 留着 button: as a left swipe, on to the next photo. */
+    fun keepSelected() {
+        if (!decisions || lifted != null || wheel.isMoving) return
+        val next = wheel.nearestIndex + 1
+        val entry = model.entries.getOrNull(next - 1) ?: return
+        onDecided(entry.photo)
+        haptics.wheelDetent(0.7f)
+        scope.launch { wheel.animateToIndex(next) }
+    }
+
+    /** The 待删 button: as a right swipe, the selected card flies off and is marked. */
+    fun deleteSelected() {
+        if (!decisions || lifted != null || wheel.isMoving) return
+        val i = wheel.nearestIndex
+        val e = model.entries.getOrNull(i) ?: return
+        lift(e, i)
+        glow = 0.7f
+        deleteLifted(0f)
     }
 
     /** The gesture was cancelled (the card left, the system took the touch). */
@@ -338,7 +376,9 @@ internal class CardStage(
     }
 
     fun markFromComparison(photo: Photo) {
+        onDecided(photo)
         queue.mark(photo)
+        ownMarks = ownMarks + photo.id
         model.hide(photo.id)
         feedbackDelete()
     }
@@ -353,7 +393,9 @@ internal class CardStage(
      * its place (the wheel draws them one place further along and springs them back).
      */
     private fun commitDelete(entry: WheelEntry, index: Int) {
+        onDecided(entry.photo)
         queue.mark(entry.photo)
+        ownMarks = ownMarks + entry.id
         model.hide(entry.id)
         val n = model.entries.size
         muteListEditDetents()
@@ -409,7 +451,11 @@ internal class CardStage(
      */
     fun undoLast() {
         if (lifted != null && (phase != DetailPhase.None || dragging)) return
-        val photo = queue.undoLast() ?: return
+        val id = undoable ?: return
+        ownMarks = ownMarks.dropLastWhile { it != id }.dropLast(1)
+        queue.unmark(id)
+        val photo = model.source.firstOrNull { it.id == id } ?: return
+        onUndone(photo)
         // A card still flying out (or springing back) is done with.
         swipeJob?.cancel()
         swipeJob = null
@@ -555,13 +601,14 @@ internal class CardStage(
 
     /** Detail 留着: close, then turn to the next photo. */
     fun keepFromDetail() {
-        if (phase != DetailPhase.Open) return
+        if (!decisions || phase != DetailPhase.Open) return
+        lifted?.let { onDecided(it.photo) }
         closeDetail(After.Next)
     }
 
     /** Detail 删除: close and delete, exactly as a right swipe does. */
     fun deleteFromDetail() {
-        if (phase != DetailPhase.Open) return
+        if (!decisions || phase != DetailPhase.Open) return
         val e = lifted ?: return
         val i = liftedIndex
         frozen = wheel.itemPose(i)

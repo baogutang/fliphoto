@@ -31,6 +31,12 @@ public final class AtelierStore {
     public private(set) var cleanedMonths: Set<String>
     /// Newest first.
     public private(set) var customBooks: [CustomBookRecord]
+    /// The one-time hints of the cleanup pages have been seen (the card wheel's swipe hint, the
+    /// "only noted, review later" hint after the first pick).
+    public private(set) var wheelTipSeen: Bool
+    public private(set) var markTipSeen: Bool
+    /// How dense the timeline grid was last left (a zoom level's raw value; see `GridZoomLevel`).
+    public private(set) var gridZoomLevel: Int
 
     /// +1 on every change. Cheap to observe from UIKit.
     public private(set) var revision: Int = 0
@@ -49,6 +55,9 @@ public final class AtelierStore {
         dayCovers = doc.dayCovers
         cleanedMonths = Set(doc.cleanedMonths)
         customBooks = doc.customBooks
+        wheelTipSeen = doc.wheelTipSeen
+        markTipSeen = doc.markTipSeen
+        gridZoomLevel = doc.gridZoomLevel
     }
 
     /// The app's store: a JSON file in Application Support.
@@ -79,6 +88,26 @@ public final class AtelierStore {
         guard on != iCloudOriginalsEnabled else { return }
         iCloudOriginalsEnabled = on
         commit()
+    }
+
+    public func markWheelTipSeen() {
+        guard !wheelTipSeen else { return }
+        wheelTipSeen = true
+        commit()
+    }
+
+    public func markMarkTipSeen() {
+        guard !markTipSeen else { return }
+        markTipSeen = true
+        commit()
+    }
+
+    /// Remembers the grid's zoom level. Saved, but not counted as a change of the books
+    /// (``revision`` stays: nothing drawn from the store depends on it).
+    public func setGridZoomLevel(_ level: Int) {
+        guard level != gridZoomLevel else { return }
+        gridZoomLevel = level
+        persistence.save(snapshot())
     }
 
     public func toggleSound() { setSoundEnabled(!soundEnabled) }
@@ -218,7 +247,10 @@ public final class AtelierStore {
             dayCovers: dayCovers,
             cleanedMonths: cleanedMonths.sorted(),
             customBooks: customBooks,
-            cleaningHistory: cleaningHistory
+            cleaningHistory: cleaningHistory,
+            wheelTipSeen: wheelTipSeen,
+            markTipSeen: markTipSeen,
+            gridZoomLevel: gridZoomLevel
         )
     }
 }
@@ -237,12 +269,18 @@ public struct AtelierDocument: Codable, Equatable, Sendable {
     public var cleanedMonths: [String] = []
     public var customBooks: [CustomBookRecord] = []
     public var cleaningHistory: [String: CleaningMonthRecord] = [:]
+    public var wheelTipSeen: Bool = false
+    public var markTipSeen: Bool = false
+    /// The timeline grid's zoom level (3 = the default density).
+    public var gridZoomLevel: Int = Self.defaultGridZoomLevel
+    public static let defaultGridZoomLevel = 3
 
     public init(
         soundEnabled: Bool = true, hapticsEnabled: Bool = true, iCloudOriginalsEnabled: Bool = true,
         totalBytesCleaned: Int64 = 0, coverConfigs: [String: BookCoverConfig] = [:], dayCovers: [String: String] = [:],
         cleanedMonths: [String] = [], customBooks: [CustomBookRecord] = [],
-        cleaningHistory: [String: CleaningMonthRecord] = [:]
+        cleaningHistory: [String: CleaningMonthRecord] = [:],
+        wheelTipSeen: Bool = false, markTipSeen: Bool = false, gridZoomLevel: Int = Self.defaultGridZoomLevel
     ) {
         self.soundEnabled = soundEnabled
         self.hapticsEnabled = hapticsEnabled
@@ -253,10 +291,14 @@ public struct AtelierDocument: Codable, Equatable, Sendable {
         self.cleanedMonths = cleanedMonths
         self.customBooks = customBooks
         self.cleaningHistory = cleaningHistory
+        self.wheelTipSeen = wheelTipSeen
+        self.markTipSeen = markTipSeen
+        self.gridZoomLevel = gridZoomLevel
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, soundEnabled, hapticsEnabled, iCloudOriginalsEnabled, totalBytesCleaned, coverConfigs, dayCovers, cleanedMonths, customBooks, cleaningHistory
+        case wheelTipSeen, markTipSeen, gridZoomLevel
     }
 
     public init(from decoder: any Decoder) throws {
@@ -270,6 +312,9 @@ public struct AtelierDocument: Codable, Equatable, Sendable {
         dayCovers = (try? c.decode([String: String].self, forKey: .dayCovers)) ?? [:]
         cleanedMonths = (try? c.decode([String].self, forKey: .cleanedMonths)) ?? []
         customBooks = (try? c.decode([CustomBookRecord].self, forKey: .customBooks)) ?? []
+        wheelTipSeen = (try? c.decode(Bool.self, forKey: .wheelTipSeen)) ?? false
+        markTipSeen = (try? c.decode(Bool.self, forKey: .markTipSeen)) ?? false
+        gridZoomLevel = (try? c.decode(Int.self, forKey: .gridZoomLevel)) ?? Self.defaultGridZoomLevel
         cleaningHistory = ((try? c.decode([String: CleaningMonthRecord].self, forKey: .cleaningHistory)) ?? [:])
             .filter { key, record in
                 CleaningMonth(key: key)?.key == key && record.count > 0

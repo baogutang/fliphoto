@@ -500,12 +500,12 @@ ios/scripts/sim.sh record fling 5
 ios/scripts/sim.sh log
 
 # 不签名的 IPA（Release，真机架构）
-ios/scripts/ipa.sh            # → ios/build/FliPhoto-0.9.0-unsigned.ipa
+ios/scripts/ipa.sh            # → ios/build/FliPhoto-0.9.2-unsigned.ipa
 ```
 
 签名：工程里没有开发团队（`DEVELOPMENT_TEAM` 为空），模拟器构建不需要签名；真机构建传 `CODE_SIGNING_ALLOWED=NO` 得到不签名的 `.app`，`ipa.sh` 打成 IPA。要装到自己的手机上，用自己的 Apple ID 在 Xcode 里选团队，或者用侧载工具重签。bundle id 固定 `app.fliphoto`。
 
-版本：`MARKETING_VERSION = 0.9.0`，`CURRENT_PROJECT_VERSION = 900`，和 Android 一致。
+版本：`MARKETING_VERSION = 0.9.2`，`CURRENT_PROJECT_VERSION = 902`，和 Android 一致。
 
 ## 9. 用户已拍板的决定（在代码里的位置）
 
