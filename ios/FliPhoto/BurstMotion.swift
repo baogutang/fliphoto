@@ -1,27 +1,60 @@
 import FPBook
 import FPCore
 import FPPages
-import FPPhysics
-import FPStage
 import UIKit
+
+/// How the photos travel between the book and the grid (debug switch `-burststyle S|R`).
+///
+/// The calendar runs oldest first and the grid newest first, so the grid is roughly the open
+/// month turned half round and spread wider. Straight paths would all pass through the middle;
+/// both styles go round it instead.
+enum BurstStyle: String {
+    /// Every photo swings its half turn about a pivot that drifts from the middle of the burst
+    /// to the middle of the grid cells, while the month opens out, so none crosses the middle.
+    case spiral = "S"
+    /// The default. Each photo shoots straight out from the middle of the burst, then swings
+    /// round the pivot to its cell.
+    case radial = "R"
+}
+
+/// Numbers of the choreography, in seconds and fractions.
+enum BurstTuning {
+    /// Flight of the photos that land first (top row of the grid), iPad / iPhone.
+    static let padFlight = 0.42
+    static let phoneFlight = 0.37
+    /// Later rows land later, as a wave down the grid, at most this much after the first.
+    static let wave = 0.08
+    /// Radial style: how far a photo shoots out, as a fraction of the spread's width (nearest
+    /// the centre … farthest), and how much it grows at the peak.
+    static let kickNear = 0.12
+    static let kickFar = 0.18
+    static let popNear = 0.10
+    static let popFar = 0.18
+    /// Spiral style: how much wider the month opens at the peak, and how much each photo grows.
+    static let spiralBulge = 0.14
+    static let spiralPop = 0.08
+    /// Lean of the longest flights into the turn (≈ 4°); short flights stay upright.
+    static let lean = 0.066
+    /// The book's flash when it bursts: shell growth, fade, and a faint brightening behind.
+    static let shellGrowth = 1.05
+    static let shellFade = 0.12
+    static let flash = 0.07
+    static let flashLength = 0.20
+}
 
 /// The open book bursting into the month grid, and the grid collapsing back into the book.
 ///
 /// Only photos the reader can see take part: up to ``maxProxies`` flying copies made from
-/// images already in memory (the thumbnail the book drew, the thumbnail a grid cell shows). The
-/// rest of the screen is the two pages cross-fading underneath.
+/// images already in memory (the thumbnail the book drew, the thumbnail a grid cell shows).
+/// Every copy follows a fixed path from its day cell (progress 0) to its grid cell (progress 1);
+/// the burst runs it forwards, the collapse backwards, and an interruption turns the progress
+/// round where it is, so the copy goes back the way it came with no jump in speed.
 ///
-/// Burst (book → grid), seconds:
-///  - 0…0.09: the book (shell, chrome) fades and shrinks a little; each copy lifts off its cell
-///    and shoots out from the spread centre (centre first, ≤ 45 ms stagger).
-///  - from ~0.04: a damped spring carries each copy to its grid cell, landing by ~0.39.
-///  - 0.24…0.36: the grid fades in under the copies; their own cells stay hidden until the
-///    copies, exactly on top, are removed in the last frame.
-/// Collapse (grid → book) runs the springs the other way: the grid fades first, the book comes
-/// back as the copies drop into their day cells, the covers turning back into the page's own
-/// pixels on landing.
-/// Any time during the burst, ``reverse(at:)`` sends every copy back from where it is, with its
-/// velocity.
+/// Burst: all copies leave together as the book flashes out (grows a little and fades in
+/// 120 ms, the background brightens faintly); the top row of the grid lands first and the rows
+/// below follow within 80 ms, while the grid fades in under them.
+/// Collapse: the same paths backwards, the bottom rows leaving first, everything arriving in
+/// the book together as it fades back in.
 @MainActor
 final class BurstFlight {
     struct Pose {
@@ -31,28 +64,18 @@ final class BurstFlight {
     }
 
     nonisolated static let maxProxies = 20
-    nonisolated static let maxStagger = 0.045
-    nonisolated static let kickRise = 0.085
-    nonisolated static let legDelay = 0.035
-    nonisolated static let blendStart = 0.23
-    nonisolated static let blendEnd = 0.30
-    nonisolated static let spring = SpringParameters(stiffness: 560, dampingRatio: 0.78)
-    nonisolated static let lift = 0.08
-    nonisolated static let shellScale = 0.955
-    /// How far a path that would cross the spread centre bows out around it (fraction of its length).
-    nonisolated static let bow = 0.22
-    /// Extra scale at mid-flight for the longest flight: the copy rises toward the reader.
-    nonisolated static let depth = 0.14
-    /// Lean into the curve at mid-flight (radians, full bow).
-    nonisolated static let tilt = 0.10
 
     let opening: Bool
-    /// Holds the copies (stacked by flight length, longest on top); the caller places it.
+    let style: BurstStyle
+    /// Holds the copies (the farthest from the centre on top) and the flash under them.
     let container = CALayer()
+    private let flashLayer = CALayer()
     private(set) var reversed = false
     private(set) var time = 0.0
     private(set) var proxies: [BurstProxy] = []
     let spreadCenter: CGPoint
+    private let spreadWidth: Double
+    private let flight: Double
     private weak var navigation: TimelineNavigation?
     private weak var space: UIView?
     private var resolved = false
@@ -60,52 +83,51 @@ final class BurstFlight {
     private(set) var shellOpacity: Tween
     private(set) var shellScaleTween: Tween
     private(set) var gridOpacity: Tween
+    private var flashStart = 0.0
     /// Days whose cells are empty on the page while their copies fly.
     let liftedDays: Set<Int>
 
     // MARK: Burst
 
-    init(burst snapshot: BookBurstSnapshot, navigation: TimelineNavigation?, space: UIView) {
+    init(burst snapshot: BookBurstSnapshot, style: BurstStyle, navigation: TimelineNavigation?, space: UIView) {
         opening = true
+        self.style = style
         self.navigation = navigation
         self.space = space
-        let spreadCenter = CGPoint(x: snapshot.spreadBounds.midX, y: snapshot.spreadBounds.midY)
-        self.spreadCenter = spreadCenter
+        let center = CGPoint(x: snapshot.spreadBounds.midX, y: snapshot.spreadBounds.midY)
+        spreadCenter = center
+        spreadWidth = Double(max(snapshot.spreadBounds.width, snapshot.spreadBounds.height))
+        flight = space.traitCollection.userInterfaceIdiom == .pad ? BurstTuning.padFlight : BurstTuning.phoneFlight
         // The newest days land at the top of the month in the grid: they are the ones in view.
         let cells = snapshot.cells.filter { $0.image != nil || $0.face != nil }
             .sorted { $0.day > $1.day }
             .prefix(Self.maxProxies)
-        let reach = cells.map { Self.distance($0.center, spreadCenter) }.max() ?? 1
-        let span = max(snapshot.spreadBounds.width, snapshot.spreadBounds.height)
-        let proxies: [BurstProxy] = cells.map { cell in
-            let r = Self.distance(cell.center, spreadCenter)
-            let ratio = reach > 0 ? r / reach : 0
+        proxies = cells.map { cell in
             let pose = Pose(center: cell.center, size: cell.size, angle: cell.angle)
-            let proxy = BurstProxy(id: cell.photo.id, day: cell.day, isCover: true, book: pose, start: pose,
-                                   delay: Self.maxStagger * ratio, direction: Self.unit(from: spreadCenter, to: cell.center),
-                                   kick: CGFloat(0.06 * span * (0.55 + 0.45 * ratio)),
+            let proxy = BurstProxy(id: cell.photo.id, day: cell.day, isCover: true, book: pose,
                                    image: cell.image ?? cell.face, face: cell.face)
-            proxy.faceOpacity = Tween(from: 1, to: 0, start: proxy.delay, duration: 0.10, curve: .easeOut)
+            proxy.faceOpacity = Tween(from: 1, to: 0, start: 0.02, duration: 0.10, curve: .easeOut)
             return proxy
         }
-        self.proxies = proxies
         liftedDays = Set(proxies.map(\.day))
-        container.frame = space.bounds
-        for proxy in proxies { container.addSublayer(proxy.layer) }
-        shellOpacity = Tween(from: 1, to: 0, start: 0, duration: 0.09, curve: .easeOut)
-        shellScaleTween = Tween(from: 1, to: Self.shellScale, start: 0, duration: 0.16, curve: .easeOut)
-        gridOpacity = Tween(from: 0, to: 1, start: 0.24, duration: 0.12, curve: .smooth)
+        shellOpacity = Tween(from: 1, to: 0, start: 0, duration: BurstTuning.shellFade, curve: .easeOut)
+        shellScaleTween = Tween(from: 1, to: BurstTuning.shellGrowth, start: 0, duration: 0.16, curve: .easeOut)
+        gridOpacity = Tween(from: 0, to: 1, start: 0.6 * flight, duration: 0.4 * flight, curve: .smooth)
+        setUpContainer(in: space)
     }
 
     // MARK: Collapse
 
-    init(collapse snapshot: BookBurstSnapshot, items: [TimelineVisibleItem], navigation: TimelineNavigation?,
-         space: UIView, calendar: PhotoCalendar = .current) {
+    init(collapse snapshot: BookBurstSnapshot, style: BurstStyle, items: [TimelineVisibleItem],
+         navigation: TimelineNavigation?, space: UIView, calendar: PhotoCalendar = .current) {
         opening = false
+        self.style = style
         self.navigation = navigation
         self.space = space
-        let spreadCenter = CGPoint(x: snapshot.spreadBounds.midX, y: snapshot.spreadBounds.midY)
-        self.spreadCenter = spreadCenter
+        let center = CGPoint(x: snapshot.spreadBounds.midX, y: snapshot.spreadBounds.midY)
+        spreadCenter = center
+        spreadWidth = Double(max(snapshot.spreadBounds.width, snapshot.spreadBounds.height))
+        flight = space.traitCollection.userInterfaceIdiom == .pad ? BurstTuning.padFlight : BurstTuning.phoneFlight
         var cellsByDay: [Int: BookBurstCell] = [:]
         for cell in snapshot.cells { cellsByDay[cell.day] = cell }
         var picked: [(item: TimelineVisibleItem, cell: BookBurstCell, cover: Bool)] = []
@@ -118,34 +140,45 @@ final class BurstFlight {
         }
         // Covers first: they become the page's own cells on landing.
         let chosen = (picked.filter(\.cover) + picked.filter { !$0.cover }).prefix(Self.maxProxies)
-        let reach = chosen.map { Self.distance(CGPoint(x: $0.item.frame.midX, y: $0.item.frame.midY), spreadCenter) }.max() ?? 1
-        let proxies: [BurstProxy] = chosen.map { entry in
+        proxies = chosen.map { entry in
             let frame = entry.item.frame
-            let center = CGPoint(x: frame.midX, y: frame.midY)
-            let ratio = reach > 0 ? Self.distance(center, spreadCenter) / reach : 0
-            let grid = Pose(center: center, size: frame.size, angle: 0)
             let book = Pose(center: entry.cell.center, size: entry.cell.size, angle: entry.cell.angle)
-            let proxy = BurstProxy(id: entry.item.photo.id, day: entry.cell.day, isCover: entry.cover, book: book, start: grid,
-                                   delay: Self.maxStagger * ratio, direction: .zero, kick: 0,
+            let proxy = BurstProxy(id: entry.item.photo.id, day: entry.cell.day, isCover: entry.cover, book: book,
                                    image: entry.item.image, face: entry.cover ? entry.cell.face : nil)
-            proxy.grid = grid
-            proxy.faceOpacity = Tween(from: 0, to: 1, start: proxy.delay + 0.20, duration: 0.08, curve: .smooth)
-            if !entry.cover {
-                // Other photos of the day sink into the cell under its cover.
-                proxy.opacity = Tween(from: 1, to: 0, start: proxy.delay + 0.13, duration: 0.13, curve: .easeIn)
-            }
+            proxy.grid = Pose(center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size, angle: 0)
             return proxy
         }
-        self.proxies = proxies
         liftedDays = Set(proxies.filter(\.isCover).map(\.day))
-        container.frame = space.bounds
-        for proxy in proxies { container.addSublayer(proxy.layer) }
-        Self.plan(proxies, toBook: true, center: spreadCenter)
+        let arrival = flight + BurstTuning.wave
+        shellOpacity = Tween(from: 0, to: 1, start: arrival - 0.16, duration: 0.14, curve: .smooth)
+        shellScaleTween = Tween(from: BurstTuning.shellGrowth, to: 1, start: arrival - 0.22, duration: 0.22, curve: .easeOut)
+        gridOpacity = Tween(from: 1, to: 0, start: 0, duration: 0.14, curve: .easeOut)
+        flashStart = -1
+        setUpContainer(in: space)
+        planPaths()
+        // The same paths backwards: the rows that land last on the way out leave first, so
+        // everything arrives in the book at once.
+        for proxy in proxies {
+            let duration = proxy.duration
+            let depart = arrival - duration
+            proxy.clock = .backward(start: depart, duration: duration)
+            proxy.faceOpacity = Tween(from: 0, to: 1, start: arrival - 0.08, duration: 0.08, curve: .smooth)
+            if !proxy.isCover {
+                // Other photos of the day sink into the cell under its cover.
+                proxy.opacity = Tween(from: 1, to: 0, start: depart + 0.45 * duration, duration: 0.14, curve: .easeIn)
+            }
+        }
         resolved = true
-        shellOpacity = Tween(from: 0, to: 1, start: 0.10, duration: 0.20, curve: .smooth)
-        shellScaleTween = Tween(from: Self.shellScale, to: 1, start: 0.05, duration: 0.32, curve: .easeOut)
-        gridOpacity = Tween(from: 1, to: 0, start: 0, duration: 0.12, curve: .easeOut)
         navigation?.hide(Set(proxies.map(\.id)))
+    }
+
+    private func setUpContainer(in space: UIView) {
+        container.frame = space.bounds
+        flashLayer.frame = space.bounds
+        flashLayer.backgroundColor = UIColor.white.cgColor
+        flashLayer.opacity = 0
+        container.addSublayer(flashLayer)
+        for proxy in proxies { container.addSublayer(proxy.layer) }
     }
 
     // MARK: Frames
@@ -153,24 +186,15 @@ final class BurstFlight {
     func advance(by delta: Double) {
         time += delta
         if opening, !resolved, !reversed { resolve() }
-        for proxy in proxies where proxy.leg == nil {
-            if reversed {
-                proxy.leg = BurstLeg(start: time, from: proxy.kicked(at: time), velocity: proxy.kickVelocity(at: time), to: proxy.book)
-            } else if opening {
-                guard let grid = proxy.grid, time >= proxy.delay + Self.legDelay else { continue }
-                // The spring takes over from the kick, momentum included: out, then home.
-                proxy.leg = BurstLeg(start: time, from: proxy.kicked(at: time), velocity: proxy.kickVelocity(at: time),
-                                     to: grid, arc: proxy.arc)
-                proxy.decayStart = time + 0.03
-            } else if time >= proxy.delay {
-                proxy.leg = BurstLeg(start: time, from: proxy.start, velocity: nil, to: proxy.book, arc: proxy.arc)
-                proxy.decayStart = time + 0.08
-            }
-        }
-        if opening, !resolved, !abandoned, time > 0.30 {
+        if opening, !resolved, !abandoned, time > 0.25 {
             // The grid never reported its cells: let the copies go with the book.
             abandoned = true
-            for proxy in proxies { proxy.opacity = Tween(from: 1, to: 0, start: time, duration: 0.12, curve: .easeOut) }
+            for proxy in proxies {
+                proxy.path = BurstPath(book: proxy.book, grid: nil, style: style, center: spreadCenter,
+                                       fit: .identity, spread: spreadWidth, reach: 1, longest: 1)
+                proxy.clock = .forward(start: time, duration: flight)
+                proxy.opacity = Tween(from: 1, to: 0, start: time, duration: 0.12, curve: .easeOut)
+            }
         }
     }
 
@@ -185,52 +209,84 @@ final class BurstFlight {
                 proxy.grid = Pose(center: CGPoint(x: frame.midX, y: frame.midY), size: frame.size, angle: 0)
             } else {
                 // Lands outside the grid's window: it goes with the book instead of flying off screen.
-                proxy.opacity = Tween(from: 1, to: 0, start: time, duration: 0.10, curve: .easeOut)
+                proxy.opacity = Tween(from: 1, to: 0, start: time, duration: 0.12, curve: .easeOut)
             }
         }
-        Self.plan(proxies, toBook: false, center: spreadCenter)
+        planPaths()
+        for proxy in proxies { proxy.clock = .forward(start: time, duration: proxy.duration) }
+        flashStart = time
         navigation.hide(Set(proxies.map(\.id)))
         var images: [String: CGImage] = [:]
         for proxy in proxies { if let image = proxy.image { images[proxy.id] = image } }
         navigation.seed(images)
     }
 
-    /// Sends every copy back to the book from wherever it is (burst interrupted).
+    /// One fit for the whole month (how the grid is the calendar turned and spread), then a path,
+    /// a flight time (lower rows of the grid take longer) and a stacking order per copy.
+    private func planPaths() {
+        let pairs = proxies.compactMap { proxy in proxy.grid.map { (proxy.book.center, $0.center) } }
+        let fit = BurstFit(pairs: pairs, center: spreadCenter)
+        let middle = CGPoint(x: spreadCenter.x + fit.source.dx, y: spreadCenter.y + fit.source.dy)
+        var reach = 1.0
+        var longest = 1.0
+        var top = Double.greatestFiniteMagnitude
+        var bottom = -Double.greatestFiniteMagnitude
+        for proxy in proxies {
+            reach = max(reach, Self.distance(proxy.book.center, middle))
+            guard let grid = proxy.grid else { continue }
+            longest = max(longest, Self.distance(proxy.book.center, grid.center))
+            top = min(top, Double(grid.center.y))
+            bottom = max(bottom, Double(grid.center.y))
+        }
+        let rows = bottom - top
+        for proxy in proxies {
+            proxy.path = BurstPath(book: proxy.book, grid: proxy.grid, style: style, center: spreadCenter, fit: fit,
+                                   spread: spreadWidth, reach: reach, longest: longest)
+            var row = 0.0
+            if let grid = proxy.grid, rows > 1 { row = (Double(grid.center.y) - top) / rows }
+            proxy.duration = flight + BurstTuning.wave * row
+            proxy.layer.zPosition = CGFloat(Self.distance(proxy.book.center, middle) / reach)
+        }
+    }
+
+    /// Sends every copy back to the book from wherever it is (burst interrupted), along its path.
     func reverse() {
         guard opening, !reversed else { return }
         reversed = true
+        var arrival = time
         for proxy in proxies {
-            if let leg = proxy.leg {
-                let current = leg.pose(at: time)
-                proxy.settleFlight(at: time)
-                proxy.leg = BurstLeg(start: time, from: current, velocity: leg.velocity(at: time), to: proxy.book)
-            } else {
-                proxy.leg = BurstLeg(start: time, from: proxy.kicked(at: time), velocity: proxy.kickVelocity(at: time),
-                                     to: proxy.book)
-            }
-            if proxy.decayStart == nil || proxy.decayStart! > time { proxy.decayStart = time }
-            proxy.faceOpacity.retarget(to: 1, at: time, delay: 0.17, duration: 0.10, curve: .smooth)
+            let progress = proxy.clock?.progress(at: time) ?? 0
+            let rate = proxy.clock?.rate(at: time) ?? 0
+            let duration = (0.16 + 0.26 * progress) * flight / BurstTuning.padFlight
+            proxy.clock = .turn(start: time, from: progress, rate: 0.7 * rate, duration: duration)
+            arrival = max(arrival, time + duration)
+            proxy.faceOpacity.retarget(to: 1, at: time, delay: max(0, duration - 0.08), duration: 0.08, curve: .smooth)
         }
-        shellOpacity.retarget(to: 1, at: time, delay: 0.05, duration: 0.20, curve: .smooth)
-        shellScaleTween.retarget(to: 1, at: time, delay: 0, duration: 0.30, curve: .easeOut)
+        let back = arrival - time
+        shellOpacity.retarget(to: 1, at: time, delay: max(0, back - 0.16), duration: 0.14, curve: .smooth)
+        shellScaleTween.retarget(to: 1, at: time, delay: 0, duration: max(0.12, back), curve: .easeOut)
         gridOpacity.retarget(to: 0, at: time, delay: 0, duration: 0.08, curve: .easeOut)
     }
 
     var isComplete: Bool {
         let tweens = shellOpacity.isDone(at: time) && shellScaleTween.isDone(at: time) && gridOpacity.isDone(at: time)
-        guard tweens else { return false }
+        guard tweens, flashStart < 0 || time >= flashStart + BurstTuning.flashLength else { return false }
         if opening, !resolved, !abandoned { return false }
         return proxies.allSatisfy { proxy in
             if proxy.opacity.to == 0, proxy.opacity.isDone(at: time) { return true }
-            return proxy.leg?.isLanded(at: time) == true
+            return proxy.clock?.isDone(at: time) == true
         }
     }
 
     /// 0 = book, 1 = grid (for callers that need a single number).
     var progress: Double { gridOpacity.value(at: time) }
 
-    /// Poses the flying copies (the caller owns the transaction).
+    /// Poses the flying copies and the flash (the caller owns the transaction).
     func applyProxies() {
+        if flashStart >= 0 {
+            let x = (time - flashStart) / BurstTuning.flashLength
+            flashLayer.opacity = Float(BurstTuning.flash * BurstPath.kick(x))
+        }
         for proxy in proxies { proxy.apply(at: time) }
     }
 
@@ -240,60 +296,283 @@ final class BurstFlight {
         navigation?.hide([])
     }
 
-    /// The calendar runs oldest first and the grid newest first, so the paths cross. Each path
-    /// bows away from where they bunch up (the middle of all the paths) instead of all passing
-    /// through it, and the copies stack and rise by how far they go, so a crossing reads as one
-    /// photo passing over another.
-    private static func plan(_ proxies: [BurstProxy], toBook: Bool, center _: CGPoint) {
-        var lengths: [Double] = []
-        var sumX = 0.0
-        var sumY = 0.0
-        var flying = 0.0
-        for proxy in proxies {
-            guard let grid = proxy.grid else { lengths.append(0); continue }
-            lengths.append(distance(grid.center, proxy.book.center))
-            sumX += Double(grid.center.x + proxy.book.center.x) / 2
-            sumY += Double(grid.center.y + proxy.book.center.y) / 2
-            flying += 1
-        }
-        guard flying > 0 else { return }
-        let center = CGPoint(x: sumX / flying, y: sumY / flying)
-        let longest = max(lengths.max() ?? 1, 1)
-        for (proxy, length) in zip(proxies, lengths) {
-            guard let grid = proxy.grid, length > 1 else { continue }
-            let from = toBook ? grid.center : proxy.book.center
-            let to = toBook ? proxy.book.center : grid.center
-            let dx = Double(to.x - from.x) / length
-            let dy = Double(to.y - from.y) / length
-            // Normal to the path, and which side of it the centre lies on.
-            let nx = -dy
-            let ny = dx
-            var side = Double(center.x - from.x) * nx + Double(center.y - from.y) * ny
-            let along = Double(center.x - from.x) * dx + Double(center.y - from.y) * dy
-            if abs(side) < 1 { side = Double(from.x - center.x) >= 0 ? -1 : 1 }
-            // Only paths that pass near the centre (between their ends) need to bow.
-            let reach = 0.6 * length
-            let passes = along > 0 && along < length
-            let closeness = passes ? max(0, 1 - abs(side) / reach) : 0
-            let amount = bow * length * closeness
-            let sign: Double = side > 0 ? -1 : 1
-            proxy.arc = CGVector(dx: nx * amount * sign, dy: ny * amount * sign)
-            proxy.depth = depth * length / longest
-            proxy.lean = tilt * closeness * sign
-            proxy.layer.zPosition = CGFloat(length / longest)
-        }
-    }
-
-    private static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
+    nonisolated static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
         let dx = Double(a.x - b.x)
         let dy = Double(a.y - b.y)
         return (dx * dx + dy * dy).squareRoot()
     }
+}
 
-    private static func unit(from a: CGPoint, to b: CGPoint) -> CGVector {
-        let length = distance(a, b)
+/// How the grid cells sit relative to the day cells. Measured in each side's own proportions
+/// (the spread is wide and short, the grid's month wider still), the grid is the calendar turned
+/// about half a turn: the calendar runs oldest first, the grid newest first. Turning in those
+/// proportions keeps the month inside an ellipse of its current size all the way round, instead
+/// of standing a wide spread on end halfway.
+struct BurstFit {
+    /// Middle of the flying day cells and of their landing cells, relative to the spread centre.
+    /// The month turns about the first while it drifts to the second (turning about the spread
+    /// centre instead would swing the whole bunch round it when only part of the month flies).
+    var source: CGVector
+    var target: CGVector
+    var turn: Double
+    /// Spread of the day cells about the spread centre, and of the grid cells about their middle.
+    var bookSize: CGSize
+    var gridSize: CGSize
+
+    static let identity = BurstFit(source: .zero, target: .zero, turn: 0, bookSize: CGSize(width: 1, height: 1),
+                                   gridSize: CGSize(width: 1, height: 1))
+
+    init(source: CGVector, target: CGVector, turn: Double, bookSize: CGSize, gridSize: CGSize) {
+        self.source = source
+        self.target = target
+        self.turn = turn
+        self.bookSize = bookSize
+        self.gridSize = gridSize
+    }
+
+    /// `pairs`: (day cell centre, grid cell centre) in the same space; `center`: the spread's.
+    init(pairs: [(CGPoint, CGPoint)], center: CGPoint) {
+        let n = Double(pairs.count)
+        guard n >= 1 else { self = .identity; return }
+        var sx = 0.0
+        var sy = 0.0
+        var mx = 0.0
+        var my = 0.0
+        for (book, grid) in pairs {
+            sx += Double(book.x - center.x)
+            sy += Double(book.y - center.y)
+            mx += Double(grid.x - center.x)
+            my += Double(grid.y - center.y)
+        }
+        sx /= n
+        sy /= n
+        mx /= n
+        my /= n
+        var bx2 = 0.0
+        var by2 = 0.0
+        var gx2 = 0.0
+        var gy2 = 0.0
+        for (book, grid) in pairs {
+            let bx = Double(book.x - center.x) - sx
+            let by = Double(book.y - center.y) - sy
+            let gx = Double(grid.x - center.x) - mx
+            let gy = Double(grid.y - center.y) - my
+            bx2 += bx * bx
+            by2 += by * by
+            gx2 += gx * gx
+            gy2 += gy * gy
+        }
+        let floor = 24.0
+        let bookSize = CGSize(width: max((bx2 / n).squareRoot(), floor), height: max((by2 / n).squareRoot(), floor))
+        let gridSize = CGSize(width: max((gx2 / n).squareRoot(), floor), height: max((gy2 / n).squareRoot(), floor))
+        var real = 0.0
+        var imaginary = 0.0
+        for (book, grid) in pairs {
+            let ax = (Double(book.x - center.x) - sx) / Double(bookSize.width)
+            let ay = (Double(book.y - center.y) - sy) / Double(bookSize.height)
+            let bx = (Double(grid.x - center.x) - mx) / Double(gridSize.width)
+            let by = (Double(grid.y - center.y) - my) / Double(gridSize.height)
+            real += bx * ax + by * ay
+            imaginary += by * ax - bx * ay
+        }
+        let turn = abs(real) + abs(imaginary) > 1e-6 ? atan2(imaginary, real) : 0
+        self.init(source: CGVector(dx: sx, dy: sy), target: CGVector(dx: mx, dy: my), turn: turn, bookSize: bookSize,
+                  gridSize: gridSize)
+    }
+
+    /// The month's size at progress `open` (0 = the spread's, 1 = the grid's).
+    func size(_ open: Double) -> (width: Double, height: Double) {
+        let w0 = Double(bookSize.width)
+        let h0 = Double(bookSize.height)
+        return (w0 + (Double(gridSize.width) - w0) * open, h0 + (Double(gridSize.height) - h0) * open)
+    }
+}
+
+/// Where a copy is at progress τ: 0 is its day cell, 1 its grid cell, exactly. Every part of
+/// the motion comes to rest at τ = 1 (zero speed), so the grid takes over without a bump.
+/// Both styles turn about a pivot that drifts from the spread centre to the middle of the
+/// landing cells, in the month's own proportions (see ``BurstFit``), so the month stays spread
+/// out all the way round and no path crosses the middle.
+struct BurstPath {
+    private let book: BurstFlight.Pose
+    private let grid: BurstFlight.Pose?
+    private let style: BurstStyle
+    private let center: CGPoint
+    private let fit: BurstFit
+    /// Day cell relative to the middle of the flying cells, and the same in the month's proportions.
+    private let offset: CGVector
+    private let unitOffset: CGVector
+    /// Radial: polar start and end in the month's proportions, and the swing between them.
+    private let startRadius: Double
+    private let endRadius: Double
+    private let startAngle: Double
+    private let swing: Double
+    private let kick: Double
+    private let pop: Double
+    private let lean: Double
+
+    init(book: BurstFlight.Pose, grid: BurstFlight.Pose?, style: BurstStyle, center: CGPoint, fit: BurstFit,
+         spread: Double, reach: Double, longest: Double) {
+        self.book = book
+        self.grid = grid
+        self.style = style
+        self.center = center
+        self.fit = fit
+        let dx = Double(book.center.x - center.x) - Double(fit.source.dx)
+        let dy = Double(book.center.y - center.y) - Double(fit.source.dy)
+        offset = CGVector(dx: dx, dy: dy)
+        let ux = dx / Double(fit.bookSize.width)
+        let uy = dy / Double(fit.bookSize.height)
+        unitOffset = CGVector(dx: ux, dy: uy)
+        startRadius = (ux * ux + uy * uy).squareRoot()
+        startAngle = atan2(uy, ux)
+        let ratio = min(1, (dx * dx + dy * dy).squareRoot() / max(reach, 1))
+        kick = spread * (BurstTuning.kickNear + (BurstTuning.kickFar - BurstTuning.kickNear) * ratio)
+        guard let grid else {
+            endRadius = startRadius
+            swing = 0
+            pop = BurstTuning.popNear
+            lean = 0
+            return
+        }
+        let gx = Double(grid.center.x - center.x) - Double(fit.target.dx)
+        let gy = Double(grid.center.y - center.y) - Double(fit.target.dy)
+        let vx = gx / Double(fit.gridSize.width)
+        let vy = gy / Double(fit.gridSize.height)
+        endRadius = (vx * vx + vy * vy).squareRoot()
+        // The short way round, except near half a turn, where every copy turns the month's way
+        // so that neighbours stay together.
+        var raw = atan2(vy, vx) - startAngle
+        while raw > Double.pi { raw -= 2 * Double.pi }
+        while raw <= -Double.pi { raw += 2 * Double.pi }
+        let preferred: Double = fit.turn >= 0 ? 1 : -1
+        if abs(raw) > 0.6 * Double.pi, raw * preferred < 0 { raw += 2 * Double.pi * preferred }
+        swing = raw
+        let travelX = Double(grid.center.x - book.center.x)
+        let travelY = Double(grid.center.y - book.center.y)
+        let travel = (travelX * travelX + travelY * travelY).squareRoot()
+        let long = min(max((travel / max(longest, 1) - 0.55) / 0.45, 0), 1)
+        let turning = style == .spiral ? fit.turn : raw
+        let direction: Double = turning >= 0 ? 1 : -1
+        lean = BurstTuning.lean * long * direction
+        switch style {
+        case .spiral: pop = BurstTuning.spiralPop
+        case .radial: pop = BurstTuning.popNear + (BurstTuning.popFar - BurstTuning.popNear) * ratio
+        }
+    }
+
+    /// Centre, size, angle and extra scale at progress τ (clamped to 0…1).
+    func sample(_ raw: Double) -> (center: CGPoint, size: CGSize, angle: Double, scale: Double) {
+        let t = min(max(raw, 0), 1)
+        let burst = Self.kick(t)
+        guard let grid else {
+            // No cell to go to: out from the spread and away (the copy fades meanwhile).
+            let away = outward
+            let push = kick * Tween.ease(.easeOut, t)
+            let point = CGPoint(x: Double(book.center.x) + Double(away.dx) * push, y: Double(book.center.y) + Double(away.dy) * push)
+            return (point, book.size, book.angle, 1 + pop * burst)
+        }
+        let drift = Tween.ease(.smooth, t)
+        let pivot = CGPoint(x: Double(center.x) + Double(fit.source.dx) + Double(fit.target.dx - fit.source.dx) * drift,
+                            y: Double(center.y) + Double(fit.source.dy) + Double(fit.target.dy - fit.source.dy) * drift)
+        let point: CGPoint
+        switch style {
+        case .spiral: point = spiral(t, pivot: pivot, burst: burst)
+        case .radial: point = radial(t, pivot: pivot, burst: burst)
+        }
+        let grow = Tween.ease(.easeOut, t)
+        let width = Double(book.size.width) + Double(grid.size.width - book.size.width) * grow
+        let height = Double(book.size.height) + Double(grid.size.height - book.size.height) * grow
+        let settle = Tween.ease(.smooth, t)
+        let bank = sin(Double.pi * t)
+        let angle = book.angle + (grid.angle - book.angle) * settle + lean * bank * bank
+        return (point, CGSize(width: width, height: height), angle, 1 + pop * burst)
+    }
+
+    /// Away from the middle of the flying cells, on screen.
+    private var outward: CGVector {
+        let length = (Double(offset.dx) * Double(offset.dx) + Double(offset.dy) * Double(offset.dy)).squareRoot()
         guard length > 0.5 else { return CGVector(dx: 0, dy: -1) }
-        return CGVector(dx: Double(b.x - a.x) / length, dy: Double(b.y - a.y) / length)
+        return CGVector(dx: Double(offset.dx) / length, dy: Double(offset.dy) / length)
+    }
+
+    /// The month turning about the pivot while it opens out: every copy swings its own half
+    /// turn (in the month's proportions) from the first frame, the month a little wider than
+    /// the grid at first, settling into it.
+    private func spiral(_ t: Double, pivot: CGPoint, burst: Double) -> CGPoint {
+        let radius = (startRadius + (endRadius - startRadius) * Tween.ease(.smooth, t)) * (1 + BurstTuning.spiralBulge * burst)
+        let angle = startAngle + swing * Tween.ease(.smooth, t)
+        let size = fit.size(Tween.ease(.easeOut, t))
+        return CGPoint(x: Double(pivot.x) + size.width * radius * cos(angle),
+                       y: Double(pivot.y) + size.height * radius * sin(angle))
+    }
+
+    /// Straight out from the middle of the burst first, then round the pivot: the kick shoots out and
+    /// settles, the angle only starts to swing once the photo is clear of the book.
+    private func radial(_ t: Double, pivot: CGPoint, burst: Double) -> CGPoint {
+        let radius = startRadius + (endRadius - startRadius) * Tween.ease(.smooth, t)
+        let angle = startAngle + swing * Tween.ease(.smooth, (t - 0.12) / 0.88)
+        let size = fit.size(Tween.ease(.easeOut, t))
+        let away = outward
+        let push = kick * burst
+        return CGPoint(x: Double(pivot.x) + size.width * radius * cos(angle) + Double(away.dx) * push,
+                       y: Double(pivot.y) + size.height * radius * sin(angle) + Double(away.dy) * push)
+    }
+
+    /// Fast rise from 0, peak 1 at a third, easing back to rest at 1: the burst's shape.
+    nonisolated static func kick(_ raw: Double) -> Double {
+        guard raw > 0, raw < 1 else { return 0 }
+        let rest = 1 - raw
+        return 6.75 * raw * rest * rest
+    }
+}
+
+/// How a copy's progress moves with time.
+enum BurstClock {
+    /// 0 → 1 at a steady rate (the path itself eases).
+    case forward(start: Double, duration: Double)
+    /// 1 → 0, slowing into the book.
+    case backward(start: Double, duration: Double)
+    /// From wherever it is, with its speed, back to 0 (an interrupted burst).
+    case turn(start: Double, from: Double, rate: Double, duration: Double)
+
+    func progress(at t: Double) -> Double {
+        switch self {
+        case let .forward(start, duration):
+            return min(max((t - start) / duration, 0), 1)
+        case let .backward(start, duration):
+            let x = min(max((t - start) / duration, 0), 1)
+            return pow(1 - x, 1.35)
+        case let .turn(start, from, rate, duration):
+            let x = min(max((t - start) / duration, 0), 1)
+            let h00 = 2 * x * x * x - 3 * x * x + 1
+            let h10 = x * x * x - 2 * x * x + x
+            return from * h00 + rate * duration * h10
+        }
+    }
+
+    func rate(at t: Double) -> Double {
+        switch self {
+        case let .forward(start, duration):
+            return t > start && t < start + duration ? 1 / duration : 0
+        case let .backward(start, duration):
+            let x = (t - start) / duration
+            guard x > 0, x < 1 else { return 0 }
+            return -1.35 * pow(1 - x, 0.35) / duration
+        case let .turn(start, from, rate, duration):
+            let x = (t - start) / duration
+            guard x > 0, x < 1 else { return 0 }
+            let d00 = 6 * x * x - 6 * x
+            let d10 = 3 * x * x - 4 * x + 1
+            return (from * d00 + rate * duration * d10) / duration
+        }
+    }
+
+    func isDone(at t: Double) -> Bool {
+        switch self {
+        case let .forward(start, duration), let .backward(start, duration): return t >= start + duration
+        case let .turn(start, _, _, duration): return t >= start + duration
+        }
     }
 }
 
@@ -307,38 +586,24 @@ final class BurstProxy {
     let faceLayer = CALayer()
     let book: BurstFlight.Pose
     var grid: BurstFlight.Pose?
-    let start: BurstFlight.Pose
-    let delay: Double
-    let direction: CGVector
-    let kick: CGFloat
     let image: CGImage?
-    var leg: BurstLeg?
-    var decayStart: Double?
-    /// Mid-flight sideways offset, extra scale and lean (see ``BurstFlight/plan``).
-    var arc = CGVector.zero
-    var depth = 0.0
-    var lean = 0.0
-    /// After a reversal: the rise and lean the copy had, easing back out.
-    private var settling: (scale: Double, angle: Double, start: Double)?
+    var path: BurstPath?
+    var clock: BurstClock?
+    var duration = BurstTuning.padFlight
     var faceOpacity = Tween(from: 0, to: 0, start: 0, duration: 0, curve: .linear)
     var opacity = Tween(from: 1, to: 1, start: 0, duration: 0, curve: .linear)
 
-    init(id: String, day: Int, isCover: Bool, book: BurstFlight.Pose, start: BurstFlight.Pose, delay: Double,
-         direction: CGVector, kick: CGFloat, image: CGImage?, face: CGImage?) {
+    init(id: String, day: Int, isCover: Bool, book: BurstFlight.Pose, image: CGImage?, face: CGImage?) {
         self.id = id
         self.day = day
         self.isCover = isCover
         self.book = book
-        self.start = start
-        self.delay = delay
-        self.direction = direction
-        self.kick = kick
         self.image = image
         layer.contents = image
         layer.contentsGravity = .resizeAspectFill
         layer.masksToBounds = true
         layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        layer.allowsEdgeAntialiasing = book.angle != 0
+        layer.allowsEdgeAntialiasing = true
         if let face {
             faceLayer.contents = face
             faceLayer.contentsGravity = .resizeAspectFill
@@ -347,137 +612,23 @@ final class BurstProxy {
         apply(at: 0)
     }
 
-    /// Where the kick has pushed the copy by [t] (before its spring leg starts).
-    func kicked(at t: Double) -> BurstFlight.Pose {
-        let push = kick * CGFloat(Tween.ease(.easeOut, (t - delay) / BurstFlight.kickRise))
-        var pose = start
-        pose.center.x += direction.dx * push
-        pose.center.y += direction.dy * push
-        return pose
-    }
-
-    /// The kick's speed at [t], for the spring that takes over.
-    func kickVelocity(at t: Double) -> BurstLeg.Velocity {
-        let x = (t - delay) / BurstFlight.kickRise
-        guard x > 0, x < 1 else { return BurstLeg.Velocity() }
-        let rest = 1 - x
-        let speed = Double(kick) * 3 * rest * rest / BurstFlight.kickRise
-        return BurstLeg.Velocity(x: Double(direction.dx) * speed, y: Double(direction.dy) * speed)
-    }
-
-    /// Lift-off envelope: rises over the kick, falls back to 0 while the spring carries the copy.
-    private func envelope(at t: Double) -> Double {
-        let rise = Tween.ease(.easeOut, (t - delay) / BurstFlight.kickRise)
-        guard let decayStart else { return rise }
-        return rise * (1 - Tween.ease(.smooth, (t - decayStart) / 0.20))
-    }
-
-    /// Extra scale and angle of the flight itself at [t].
-    private func flight(at t: Double) -> (scale: Double, angle: Double) {
-        if let settling {
-            let keep = 1 - Tween.ease(.smooth, (t - settling.start) / 0.24)
-            return (settling.scale * keep, settling.angle * keep)
-        }
-        let bump = leg?.bump(at: t) ?? 0
-        return (depth * bump, lean * bump)
-    }
-
-    /// Freezes the flight's rise and lean where they are, to ease out from (the path changed).
-    func settleFlight(at t: Double) {
-        let current = flight(at: t)
-        settling = (current.scale, current.angle, t)
-    }
-
     func apply(at t: Double) {
-        let pose = leg?.pose(at: t) ?? kicked(at: t)
-        let env = envelope(at: t)
-        let extra = flight(at: t)
-        let scale = 1 + BurstFlight.lift * env + extra.scale
+        let pose: (center: CGPoint, size: CGSize, angle: Double, scale: Double)
+        if let path, let clock {
+            pose = path.sample(clock.progress(at: t))
+        } else {
+            pose = (book.center, book.size, book.angle, 1)
+        }
         let size = CGSize(width: max(1, pose.size.width), height: max(1, pose.size.height))
         layer.bounds = CGRect(origin: .zero, size: size)
         layer.position = pose.center
-        layer.setAffineTransform(CGAffineTransform(rotationAngle: pose.angle + extra.angle).scaledBy(x: scale, y: scale))
+        layer.setAffineTransform(CGAffineTransform(rotationAngle: pose.angle).scaledBy(x: pose.scale, y: pose.scale))
         layer.opacity = Float(opacity.value(at: t))
         if faceLayer.superlayer != nil {
             faceLayer.frame = layer.bounds
             faceLayer.opacity = Float(faceOpacity.value(at: t))
         }
     }
-}
-
-/// One spring flight of a copy toward a pose, blended onto it exactly at the end so the
-/// hand-off to a real cell never jumps.
-struct BurstLeg {
-    let start: Double
-    let target: BurstFlight.Pose
-    /// Sideways offset at mid-flight, nothing at either end.
-    let arc: CGVector
-    /// The axis with the longer travel measures how far along the flight is.
-    private let progressAlongX: Bool
-    private let travel: Double
-    private let x: SpringCurve
-    private let y: SpringCurve
-    private let w: SpringCurve
-    private let h: SpringCurve
-    private let a: SpringCurve
-
-    struct Velocity {
-        var x = 0.0, y = 0.0, w = 0.0, h = 0.0, a = 0.0
-    }
-
-    init(start: Double, from: BurstFlight.Pose, velocity: Velocity?, to target: BurstFlight.Pose, arc: CGVector = .zero) {
-        self.start = start
-        self.target = target
-        self.arc = arc
-        let travelX = Double(target.center.x - from.center.x)
-        let travelY = Double(target.center.y - from.center.y)
-        progressAlongX = abs(travelX) >= abs(travelY)
-        travel = progressAlongX ? travelX : travelY
-        let v = velocity ?? Velocity()
-        let k = BurstFlight.spring.stiffness
-        let zeta = BurstFlight.spring.dampingRatio
-        x = SpringCurve(start: Double(from.center.x), velocity: v.x, target: Double(target.center.x), stiffness: k, dampingRatio: zeta)
-        y = SpringCurve(start: Double(from.center.y), velocity: v.y, target: Double(target.center.y), stiffness: k, dampingRatio: zeta)
-        // Size and angle settle without overshoot: a photo that grows past its cell reads as a wobble.
-        w = SpringCurve(start: Double(from.size.width), velocity: v.w, target: Double(target.size.width), stiffness: k, dampingRatio: 1)
-        h = SpringCurve(start: Double(from.size.height), velocity: v.h, target: Double(target.size.height), stiffness: k, dampingRatio: 1)
-        a = SpringCurve(start: from.angle, velocity: v.a, target: target.angle, stiffness: k, dampingRatio: 1)
-    }
-
-    private func blend(at t: Double) -> Double {
-        Tween.ease(.smooth, (t - start - BurstFlight.blendStart) / (BurstFlight.blendEnd - BurstFlight.blendStart))
-    }
-
-    /// 0 at either end of the flight, 1 halfway.
-    func bump(at t: Double) -> Double {
-        guard abs(travel) > 0.5 else { return 0 }
-        let local = max(0, t - start)
-        let curve = progressAlongX ? x : y
-        let progress = 1 - (curve.value(at: local) - curve.end) / -travel
-        let clamped = min(max(progress, 0), 1)
-        return sin(Double.pi * clamped) * (1 - blend(at: t))
-    }
-
-    func pose(at t: Double) -> BurstFlight.Pose {
-        let local = max(0, t - start)
-        let b = blend(at: t)
-        func mix(_ curve: SpringCurve) -> Double {
-            let value = curve.value(at: local)
-            return value + (curve.end - value) * b
-        }
-        let bow = bump(at: t)
-        let center = CGPoint(x: mix(x) + Double(arc.dx) * bow, y: mix(y) + Double(arc.dy) * bow)
-        return BurstFlight.Pose(center: center, size: CGSize(width: mix(w), height: mix(h)), angle: mix(a))
-    }
-
-    func velocity(at t: Double) -> Velocity {
-        let local = max(0, t - start)
-        let keep = 1 - blend(at: t)
-        return Velocity(x: x.velocity(at: local) * keep, y: y.velocity(at: local) * keep, w: w.velocity(at: local) * keep,
-                        h: h.velocity(at: local) * keep, a: a.velocity(at: local) * keep)
-    }
-
-    func isLanded(at t: Double) -> Bool { t - start >= BurstFlight.blendEnd }
 }
 
 /// A value easing from one number to another over a time window; retargetable from wherever it is.

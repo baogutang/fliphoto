@@ -82,6 +82,10 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     private static let log = Logger(subsystem: "app.fliphoto", category: "burst")
     /// Debug: `-burstslow 4` plays the burst and its reduced-motion fade four times slower.
     private var burstTimeScale: Double { 1 / max(model.options.double("burstslow") ?? 1, 0.01) }
+    /// `-burststyle S|R`: spiral or radial (default) burst.
+    private var burstStyle: BurstStyle {
+        BurstStyle(rawValue: (model.options.string("burststyle") ?? "R").uppercased()) ?? .radial
+    }
 
     init(model: AppModel, reduceMotion: Bool, orientation: StageOrientation, initialRoute: Route?) {
         self.model = model
@@ -682,7 +686,7 @@ extension RouteHostController {
         // Lay the grid out now, so its landing cells are known in the first frame.
         transition.over.screen?.view.layoutIfNeeded()
         guard let snapshot = state.burstSnapshot() else { return fallBackToFade(transition) }
-        let flight = BurstFlight(burst: snapshot, navigation: transition.over.timelineNavigation, space: view)
+        let flight = BurstFlight(burst: snapshot, style: burstStyle, navigation: transition.over.timelineNavigation, space: view)
         transition.burst = flight
         flattenShell(transition)
         view.layer.insertSublayer(flight.container, below: reverseButton.view.layer)
@@ -720,7 +724,8 @@ extension RouteHostController {
             transition.preparing = false
             guard let snapshot = state.burstSnapshot() else { return self.fallBackToFade(transition) }
             let items = navigation?.visibleItems(in: self.view) ?? []
-            let flight = BurstFlight(collapse: snapshot, items: items, navigation: navigation, space: self.view)
+            let flight = BurstFlight(collapse: snapshot, style: self.burstStyle, items: items, navigation: navigation,
+                                     space: self.view)
             transition.burst = flight
             self.view.layer.insertSublayer(flight.container, below: self.reverseButton.view.layer)
             state.liftPhotos(days: flight.liftedDays)
@@ -782,7 +787,7 @@ extension RouteHostController {
         let s = stats
         let kind = transition.startedOpening ? (transition.opening ? "burst" : "burst-reversed") : "collapse"
         let slow = 1 / burstTimeScale
-        Self.log.info("\(kind, privacy: .public) proxies=\(burst.proxies.count) frames=\(s.frames) dropped=\(s.dropped) expectedMs=\(s.expected * 1000, format: .fixed(precision: 2)) maxIntervalMs=\(s.maxInterval * 1000, format: .fixed(precision: 2)) maxCallbackMs=\(s.maxCallback * 1000, format: .fixed(precision: 2)) seconds=\(burst.time, format: .fixed(precision: 3)) slow=\(slow, format: .fixed(precision: 1))")
+        Self.log.info("\(kind, privacy: .public) style=\(burst.style.rawValue, privacy: .public) proxies=\(burst.proxies.count) frames=\(s.frames) dropped=\(s.dropped) expectedMs=\(s.expected * 1000, format: .fixed(precision: 2)) maxIntervalMs=\(s.maxInterval * 1000, format: .fixed(precision: 2)) maxCallbackMs=\(s.maxCallback * 1000, format: .fixed(precision: 2)) seconds=\(burst.time, format: .fixed(precision: 3)) slow=\(slow, format: .fixed(precision: 1))")
     }
 
     // MARK: Debug demo (`-screen burst -burstdemo full|slow|interrupt [-burstslow 4]`)
