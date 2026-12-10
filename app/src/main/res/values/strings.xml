@@ -279,7 +279,9 @@
     <string name="cleanup_compare_previous">Previous photo</string>
     <string name="cleanup_compare_next">Next photo</string>
     <string name="cleanup_compare_best">Sharpest</string>
+    <string name="cleanup_compare_suggested">Suggested keep</string>
     <string name="cleanup_keep_best">Keep · Sharpest</string>
+    <string name="cleanup_keep_suggested">Keep · Suggested</string>
     <string name="cleanup_keep_favorite">Keep · Favorite</string>
     <string name="cleanup_keep_cover">Keep · Cover</string>
     <string name="cleanup_badge_pending">To delete</string>

@@ -260,7 +260,9 @@
     <string name="cleanup_compare_previous">上一张</string>
     <string name="cleanup_compare_next">下一张</string>
     <string name="cleanup_compare_best">最清晰</string>
+    <string name="cleanup_compare_suggested">建议保留</string>
     <string name="cleanup_keep_best">留 · 最清晰</string>
+    <string name="cleanup_keep_suggested">留 · 建议保留</string>
     <string name="cleanup_keep_favorite">留 · 已收藏</string>
     <string name="cleanup_keep_cover">留 · 封面</string>
     <string name="cleanup_badge_pending">待删</string>

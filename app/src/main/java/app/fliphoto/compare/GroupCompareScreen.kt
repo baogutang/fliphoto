@@ -1,6 +1,7 @@
 package app.fliphoto.compare
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +60,7 @@ internal fun GroupCompareScreen(
     photos: List<Photo>,
     bestId: Long,
     title: String,
+    bestIsSharpest: Boolean,
     isPending: (Long) -> Boolean,
     onToggle: (Photo) -> Unit,
     onBack: () -> Unit,
@@ -110,7 +112,11 @@ internal fun GroupCompareScreen(
                         photo = photo,
                         position = index + 1,
                         total = photos.size,
-                        best = photo.id == bestId,
+                        bestTag = when {
+                            photo.id != bestId -> null
+                            bestIsSharpest -> R.string.cleanup_compare_best
+                            else -> R.string.cleanup_compare_suggested
+                        },
                         larger = photo.id == larger,
                         canStep = photos.size > 2,
                         pending = isPending(photo.id),
@@ -140,7 +146,7 @@ private fun GroupFooter(
     photo: Photo,
     position: Int,
     total: Int,
-    best: Boolean,
+    @StringRes bestTag: Int?,
     larger: Boolean,
     canStep: Boolean,
     pending: Boolean,
@@ -160,7 +166,7 @@ private fun GroupFooter(
                 style = Stage.body(13.sp, Stage.Night.ink), textAlign = TextAlign.Center, maxLines = 1,
             )
             val tags = listOfNotNull(
-                if (best) stringResource(R.string.cleanup_compare_best) else null,
+                bestTag?.let { stringResource(it) },
                 if (larger) stringResource(R.string.cleanup_compare_larger) else null,
             )
             if (tags.isNotEmpty()) {

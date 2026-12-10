@@ -69,7 +69,12 @@ internal fun CleanupGroupsPage(
     val pending = queue.pendingIds
     val suggested = data?.suggested.orEmpty()
     val open = remember(suggested, pending) { suggested.filter { it.id !in pending } }
-    val openBytes = remember(open) { basketTotals(open.map { it.sizeBytes }).bytes }
+    // What the button would pick now: checked against the favourites and covers of this moment,
+    // since the suggestion is worked out in the background and can lag a fresh favourite.
+    val favorites = store.favoriteIds.keys.toSet()
+    val covers = store.chosenCoverIds()
+    val picksNow = remember(data, pending, favorites, covers) { suggestedPicks(data, pending, favorites, covers) }
+    val picksBytes = remember(picksNow) { basketTotals(picksNow.map { it.sizeBytes }).bytes }
     val undoable = remember(batch, pending) { batch.undoable(pending) }
     // The suggestion counts as taken while the button's picks stand, or once all of it is picked.
     val adopted = undoable || (suggested.isNotEmpty() && open.isEmpty())
@@ -102,7 +107,7 @@ internal fun CleanupGroupsPage(
                     },
                     minWidth = FullWidth,
                 )
-            } else if (open.isEmpty()) {
+            } else if (picksNow.isEmpty()) {
                 StagePill(
                     stringResource(R.string.cleanup_suggested_all_picked), {},
                     modifier = Modifier.alpha(0.45f),
@@ -110,11 +115,13 @@ internal fun CleanupGroupsPage(
                 )
             } else {
                 StagePill(
-                    pluralStringResource(R.plurals.cleanup_select_suggested, open.size, open.size, formats.size(openBytes)),
+                    pluralStringResource(R.plurals.cleanup_select_suggested, picksNow.size, picksNow.size, formats.size(picksBytes)),
                     onClick = {
-                        val (next, picks) = batch.adopt(open.map { it.id }, queue.pendingIds)
+                        // Read again at the tap: nothing a favourite or a cover right now is picked.
+                        val fresh = suggestedPicks(data, queue.pendingIds, store.favoriteIds.keys.toSet(), store.chosenCoverIds())
+                        val (next, picks) = batch.adopt(fresh.map { it.id }, queue.pendingIds)
                         val picked = picks.toHashSet()
-                        queue.markAll(open.filter { it.id in picked }, source)
+                        queue.markAll(fresh.filter { it.id in picked }, source)
                         onBatch(next)
                     },
                     fill = Stage.Keep,
@@ -228,4 +235,18 @@ internal fun photoLabel(photo: Photo, formats: LocalizedFormats, badge: ThumbBad
         null -> null
     }
     return listOfNotNull(date, formats.size(photo.sizeBytes), state).joinToString(" · ")
+}
+
+/** Everything "select suggested" would pick on the page now ([pickSuggested] per group), in page order. */
+private fun suggestedPicks(data: GroupedCleanup?, pending: Set<Long>, favorites: Set<Long>, covers: Set<Long>): List<Photo> {
+    if (data == null) return emptyList()
+    val out = ArrayList<Photo>()
+    for (g in data.groups) {
+        val ids = pickSuggested(
+            g.photos.map { it.id }, g.suggestion.delete, pending, favorites, covers,
+            preference = g.group.sharpness::get,
+        ).toHashSet()
+        if (ids.isNotEmpty()) g.photos.filterTo(out) { it.id in ids }
+    }
+    return out
 }

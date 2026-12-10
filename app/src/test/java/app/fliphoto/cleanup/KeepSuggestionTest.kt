@@ -30,7 +30,7 @@ class KeepSuggestionTest {
     fun alwaysKeepsAtLeastOne() {
         // No best known (or not in the group): the first photo stays.
         val s = suggestGroup(listOf(7, 8), bestId = 99, favorites = setOf(100), covers = emptySet())
-        assertEquals(mapOf(7L to KeepReason.Best), s.keep)
+        assertEquals(mapOf(7L to KeepReason.Suggested), s.keep)
         assertEquals(listOf(8L), s.delete)
         val single = suggestGroup(listOf(9), bestId = null, favorites = emptySet(), covers = emptySet())
         assertEquals(setOf(9L), single.keep.keys)
@@ -111,5 +111,36 @@ class KeepSuggestionTest {
         }
         assertEquals(1f, thumbScale(80f), 0.001f)
         assertEquals(1.3f, thumbScale(200f), 0.001f)
+    }
+
+    @Test
+    fun selectSuggestedSkipsWhatIsAFavouriteOrCoverAtTheTap() {
+        // Suggested before 3 was made a favourite and 4 a cover.
+        val picks = pickSuggested(listOf(1, 2, 3, 4, 5), listOf(2, 3, 4, 5), emptySet(), favorites = setOf(3), covers = setOf(4))
+        assertEquals(listOf(2L, 5L), picks)
+        // Already picked photos are not picked again.
+        assertEquals(listOf(5L), pickSuggested(listOf(1, 2, 5), listOf(2, 5), setOf(2), emptySet(), emptySet()))
+    }
+
+    @Test
+    fun selectSuggestedAlwaysLeavesOnePhotoInTheGroup() {
+        // The keeper (1) was picked by hand: the picks would empty the group, so one is spared.
+        val sharpness = mapOf(2L to 4f, 3L to 9f, 4L to 1f)
+        val picks = pickSuggested(listOf(1, 2, 3, 4), listOf(2, 3, 4), setOf(1), emptySet(), emptySet(), sharpness::get)
+        assertEquals(listOf(2L, 4L), picks)
+        // Without any score the first is spared.
+        assertEquals(listOf(3L), pickSuggested(listOf(1, 2, 3), listOf(2, 3), setOf(1), emptySet(), emptySet()))
+        // A group that still keeps something is picked as suggested.
+        assertEquals(listOf(2L, 3L), pickSuggested(listOf(1, 2, 3), listOf(2, 3), emptySet(), emptySet(), emptySet()))
+        // A lone suggested photo whose group is otherwise picked stays.
+        assertTrue(pickSuggested(listOf(1, 2), listOf(2), setOf(1), emptySet(), emptySet()).isEmpty())
+    }
+
+    @Test
+    fun aKeeperChosenWithoutSharpnessIsNotCalledSharpest() {
+        val s = suggestGroup(listOf(1, 2, 3), bestId = 2, emptySet(), emptySet(), bestReason = KeepReason.Suggested)
+        assertEquals(mapOf(2L to KeepReason.Suggested), s.keep)
+        val fallback = suggestGroup(listOf(1, 2), bestId = null, emptySet(), emptySet())
+        assertEquals(mapOf(1L to KeepReason.Suggested), fallback.keep)
     }
 }

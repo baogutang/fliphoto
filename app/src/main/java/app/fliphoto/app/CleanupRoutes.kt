@@ -166,8 +166,17 @@ internal fun CleanupGroupsRoute(route: Route.CleanupGroups, app: AppState) {
             onBatch = { batch = it },
             onTouched = touched,
         )
-        // A group that changed under the comparison (photos deleted elsewhere) closes it.
-        val shown = compared?.let { c -> data?.groups?.firstOrNull { it.group.bestId == c.group.bestId } ?: c }
+        // A group that changed under the comparison (a photo deleted elsewhere or no longer
+        // accessible, groups being worked out again) closes it, back to the group page.
+        val accessible = app.library.accessibleIds
+        val shown = compared?.let { c ->
+            val ids = c.photos.map { it.id }
+            data?.groups?.firstOrNull { it.group.bestId == c.group.bestId }
+                ?.takeIf { g -> g.photos.map { it.id } == ids && ids.all { it in accessible } }
+        }
+        if (compared != null && shown == null) {
+            LaunchedEffect(compared) { compared = null }
+        }
         var last by remember { mutableStateOf<SuggestedGroup?>(null) }
         SideEffect { if (shown != null) last = shown }
         AnimatedVisibility(
@@ -181,6 +190,7 @@ internal fun CleanupGroupsRoute(route: Route.CleanupGroups, app: AppState) {
                 GroupCompareScreen(
                     photos = group.photos,
                     bestId = group.group.bestId,
+                    bestIsSharpest = group.group.bestIsSharpest,
                     title = stringResource(
                         if (route.category == CleanupCategory.Bursts) R.string.cleanup_compare_burst else R.string.cleanup_compare,
                     ),
