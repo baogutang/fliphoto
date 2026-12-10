@@ -137,7 +137,7 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         assertRunningForeground()
     }
 
-    // MARK: - 3. Book -> Photo Wheel -> Trash / Undo / Commit -> Cleanup Stats
+    // MARK: - 3. Book -> Photo Wheel -> Mark / Undo -> Review -> Move -> Cleanup Stats
 
     func testBookToWheelDeleteUndoAndStats() {
         launchDemo()
@@ -201,11 +201,10 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         waitForCondition(description: "pending delete count to become 1") {
             self.parseWheelStatus(card)?.pending == 1
         }
-        let trashPill = waitForElement("wheel.trash")
+        _ = waitForElement("cleanup.review")
         attachScreenshot(named: "wheel_pending_1")
 
-        // Tap pending pill and undo -> pending returns to 0 and total restores.
-        trashPill.tap()
+        // Undo beside the review bar -> pending returns to 0 and total restores.
         let undoButton = waitForElement("wheel.undo")
         undoButton.tap()
         waitForCondition(description: "undo restores pending count to 0 and original total \(initial.total)") {
@@ -239,10 +238,17 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         }
         attachScreenshot(named: "wheel_pending_2")
 
-        // Confirm delete (demo source deletes in memory without a system prompt).
-        waitForElement("wheel.trash").tap()
-        let commitButton = waitForElement("wheel.commit")
-        commitButton.tap()
+        // Marking deletes nothing: the review page is the only place that does (the demo source
+        // deletes in memory without a system prompt).
+        waitForElement("cleanup.review").tap()
+        let move = waitForElement("review.move")
+        XCTAssertTrue(move.label.contains("2"), "Review button should count the 2 picks, got '\(move.label)'")
+        attachScreenshot(named: "review_before_move")
+        move.tap()
+        let report = waitForElement("review.report")
+        XCTAssertTrue(report.label.contains("2"), "Report should say 2 items were moved, got '\(report.label)'")
+        attachScreenshot(named: "review_after_move")
+        waitForElement("review.back").tap()
         waitForCondition(description: "confirmed delete reduces wheel total by 2 and clears pending queue") {
             guard let status = self.parseWheelStatus(card) else { return false }
             return status.pending == 0 && status.total == initial.total - 2
@@ -450,10 +456,15 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         }
         attachScreenshot(named: "cleanup_categories")
 
-        // Open one category and verify navigation to photo wheel and back.
-        let screenshotsRow = waitForElement("cleanup.row.screenshots")
-        screenshotsRow.tap()
+        // Screenshots open the multi-select grid, "one by one" the card wheel.
+        waitForElement("cleanup.row.screenshots").tap()
+        _ = waitForElement("grid.old")
+        attachScreenshot(named: "cleanup_category_grid")
+        waitForElement("grid.back").tap()
+        waitForElement("cleanup.row.all").tap()
         _ = waitForElement("wheel.card")
+        _ = waitForElement("wheel.keep")
+        _ = waitForElement("wheel.mark")
         attachScreenshot(named: "cleanup_category_wheel")
         waitForElement("wheel.back").tap()
         _ = waitForElement("cleanup.row.all")
