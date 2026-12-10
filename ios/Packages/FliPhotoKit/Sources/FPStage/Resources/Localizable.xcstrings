@@ -1,0 +1,25 @@
+{
+  "sourceLanguage": "zh-Hans",
+  "strings": {
+    "待删 %lld 项 · 约 %@ · 去复核": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": { "stringUnit": { "state": "translated", "value": "%lld to delete · about %@ · Review" } },
+              "other": { "stringUnit": { "state": "translated", "value": "%lld to delete · about %@ · Review" } }
+            }
+          }
+        },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "待删 %lld 项 · 约 %@ · 去复核" } }
+      }
+    },
+    "只是先记下，到「去复核」里统一移到最近删除。": {
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Nothing is deleted yet. Review your picks, then move them to Recently Deleted together." } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "只是先记下，到「去复核」里统一移到最近删除。" } }
+      }
+    }
+  },
+  "version": "1.0"
+}

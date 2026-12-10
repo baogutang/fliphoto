@@ -15,7 +15,8 @@ struct DebugRouter: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if ["home", "book", "wheel", "detail", "picker", "settings", "timeline", "cleanup", "stats", "compare", "trash"].contains(screen),
+        if ["home", "book", "wheel", "detail", "picker", "settings", "timeline", "cleanup", "stats", "compare", "trash",
+            "groups", "grid", "review"].contains(screen),
            model.media.library.reloadCount == 0 {
             ProgressView()
                 .tint(screen == "wheel" || screen == "detail" || screen == "compare" ? .white : Stage.paper.ink.color)
@@ -30,6 +31,28 @@ struct DebugRouter: View {
         }
     }
 
+    private func category(_ fallback: CleanupCategory) -> CleanupCategory {
+        model.options["category"].flatMap(CleanupCategory.init(rawValue:)) ?? fallback
+    }
+
+    /// `-scope 2026-1` (a month), `-scope 2026` (a year), `-scope newest` (the newest month with
+    /// photos) or `-scope book:<id>[|2026-1]`; the whole library by default.
+    private var scope: CleanupScope {
+        guard let value = model.options.string("scope") else { return .all }
+        if value == "newest" {
+            let newest = model.media.library.items.max { $0.date < $1.date }
+            let day = newest.map { PhotoCalendar.current.ymd($0.date) }
+            return day.map { CleanupScope(year: $0.year, month: $0.month) } ?? .all
+        }
+        if value.hasPrefix("book:") {
+            let parts = value.dropFirst(5).split(separator: "|")
+            let month = parts.count > 1 ? CleaningMonth(key: String(parts[1])) : nil
+            return CleanupScope(bookID: parts.first.map(String.init), year: month?.year, month: month?.month)
+        }
+        if let month = CleaningMonth(key: value) { return CleanupScope(year: month.year, month: month.month) }
+        return Int(value).map { CleanupScope(year: $0) } ?? .all
+    }
+
     @ViewBuilder private var lab: some View {
         let o = model.options, s = model.store, m = model.media, x = model.sensory
         switch screen {
@@ -37,11 +60,16 @@ struct DebugRouter: View {
         case "book": BookLab(options: o, store: s, media: m, sensory: x)
         case "wheel": PhotoWheelLab(options: o, store: s, media: m, sensory: x)
         case "detail": PhotoDetailLab(options: o, store: s, media: m, sensory: x)
-        case "cleanup": RouteHost(model: model, initialRoute: .cleanup).ignoresSafeArea()
+        case "cleanup": RouteHost(model: model, initialRoute: .cleanup(scope)).ignoresSafeArea()
         case "stats": RouteHost(model: model, initialRoute: .cleanupStats).ignoresSafeArea()
         case "trash": RouteHost(model: model, initialRoute: .recentlyDeleted).ignoresSafeArea()
         case "settings": RouteHost(model: model, initialRoute: .settings).ignoresSafeArea()
         case "timeline": RouteHost(model: model, initialRoute: .timeline).ignoresSafeArea()
+        // -screen groups [-category similar|bursts], -screen grid [-category screenshots|longVideos|largeFiles],
+        // each (and -screen cleanup) with [-scope …]
+        case "groups": RouteHost(model: model, initialRoute: .cleanupGroups(category(.similar), scope)).ignoresSafeArea()
+        case "grid": RouteHost(model: model, initialRoute: .cleanupGrid(category(.screenshots), scope)).ignoresSafeArea()
+        case "review": RouteHost(model: model, initialRoute: .cleanupBasket).ignoresSafeArea()
         case "compare": ComparisonDebugScreen(model: model)
         case "picker", "permission", "empty":
             PagesLab(page: screen, options: o, store: s, media: m, sensory: x)
@@ -77,7 +105,7 @@ private struct ComparisonDebugScreen: View {
                     PhotoWheelScreen(request: request,
                                      store: model.store, media: model.media, sensory: model.sensory, similar: model.similar,
                                      onBack: { showingComparison = model.media.deleteQueue.isEmpty },
-                                     onCommitDeletes: { model.commitDeletes(in: .photoWheel(request, nil)) })
+                                     onReview: {})
                 }
             } else {
                 Text("没有可对比的照片")
