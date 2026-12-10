@@ -81,15 +81,35 @@ public struct DeleteResult: Hashable, Sendable {
     }
 }
 
-/// Stable entry points for pending deletions, independent of the currently selected photo.
+/// Where a photo wheel was opened from. Cleaning ([isCleanup]): the cleanup page's "全部" and the
+/// one-by-one look at a month, a year or a book; everything else (a day of the calendar, a whole
+/// book, a widget day) is for viewing.
 public enum DeleteSession: Hashable, Sendable {
     case standalone
     case timelineDetail
     case book(String)
     case bookMonth(bookID: String, month: String, day: Int?)
     case cleanupCategory(CleanupCategory)
-    case cleanupStats(month: String)
+    /// "逐张翻看本月" (or the year, or the book) on a scoped cleanup page.
+    case cleanupScope(CleanupScope)
     case widgetDay(year: Int, month: Int, day: Int)
+
+    /// A cleanup wheel: 留着 / 待删, swipes and tips. Every other wheel only shows photos.
+    public var isCleanup: Bool {
+        switch self {
+        case .cleanupCategory, .cleanupScope: true
+        case .standalone, .timelineDetail, .book, .bookMonth, .widgetDay: false
+        }
+    }
+
+    /// Where the decisions made one by one here count ([CleanupProgress]); nil when they do not.
+    public var progressKey: String? {
+        switch self {
+        case .cleanupCategory(let category): category == .all ? CleanupScope.libraryProgressKey : nil
+        case .cleanupScope(let scope): scope.progressKey
+        case .standalone, .timelineDetail, .book, .bookMonth, .widgetDay: nil
+        }
+    }
 }
 
 /// Photos marked for deletion but not yet handed to the system (Android `DeleteQueue`).

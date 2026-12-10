@@ -339,10 +339,19 @@ public enum CleanupRules {
     }
 
     /// Thumbnail target widths: group pages and the size-ordered grids show three a row on a phone
-    /// held upright, the screenshot grid and the review page four; wider screens add columns to keep
-    /// each photo about that size rather than making it bigger.
+    /// held upright, the screenshot grid and the review page four; wider phone screens add columns to
+    /// keep each photo about that size rather than making it bigger. An iPad shows every grid at
+    /// [regularCellTarget] (about 150–170 pt a photo), as many columns as fit.
     public static let groupCellTarget: CGFloat = 124
     public static let denseCellTarget: CGFloat = 94
+    public static let regularCellTarget: CGFloat = 160
+
+    /// The thumbnail target of a grid: [dense] (screenshots, the review page) or not, on a phone or
+    /// a [regular] (iPad) width.
+    public static func cellTarget(dense: Bool, regular: Bool) -> CGFloat {
+        if regular { return regularCellTarget }
+        return dense ? denseCellTarget : groupCellTarget
+    }
 
     /// Columns for a content [width]: as many as keep each cell about [target] wide, never fewer
     /// than [minimum].
