@@ -521,6 +521,71 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         assertRunningForeground()
     }
 
+    /// Pinching the grid changes how many photos a row holds, and a photo still opens afterwards.
+    /// For screen recordings, `TEST_RUNNER_FP_PINCH_PAUSE=<seconds>` holds each level longer and
+    /// `TEST_RUNNER_FP_DEMO_COUNT=<n>` fills the demo album with more photos.
+    func testGridPinchZoomsAcrossLevelsAndStillOpensPhotos() {
+        let environment = ProcessInfo.processInfo.environment
+        let pause = environment["FP_PINCH_PAUSE"].flatMap(Double.init) ?? 0
+        var arguments = ["-month", "6"]
+        if let count = environment["FP_DEMO_COUNT"], !count.isEmpty { arguments += ["-demo-count", count] }
+        launchDemo(screen: "burst", extraArguments: arguments)
+        let expand = waitForElement("book.allphotos", timeout: 12)
+        waitForCondition(description: "expand button is hittable") { expand.isHittable }
+        expand.tap()
+        let collapse = waitForElement("timeline.collapse")
+        waitForCondition(description: "grid is up after the burst") { collapse.isHittable && !expand.isHittable }
+        let grid = waitForElement("timeline.grid")
+        let start = columns(of: grid)
+        XCTAssertNotNil(start, "The grid should say how many photos a row holds")
+        let initial = start ?? 0
+        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+
+        // Pinch in: smaller photos, more of them in a row.
+        grid.pinch(withScale: 0.3, velocity: -1.2)
+        waitForCondition(description: "pinching in puts more photos in a row") { (self.columns(of: grid) ?? 0) > initial }
+        let small = columns(of: grid) ?? 0
+        attachScreenshot(named: "pinch_small")
+        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+
+        // Pinch out: bigger photos, fewer in a row than at the start.
+        grid.pinch(withScale: 8, velocity: 3)
+        waitForCondition(description: "pinching out puts fewer photos in a row") {
+            let now = self.columns(of: grid) ?? Int.max
+            return now < initial && now < small
+        }
+        let big = columns(of: grid) ?? 1
+        attachScreenshot(named: "pinch_big")
+        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+
+        // Back to about the size it started at (a photo's width goes with 1 / photos per row).
+        grid.pinch(withScale: CGFloat(big) / CGFloat(max(initial, 1)), velocity: -0.5)
+        waitForCondition(description: "pinching in again puts more photos in a row") { (self.columns(of: grid) ?? 0) > big }
+        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+
+        // A photo still opens at the new size.
+        let cells = elements(identifierPrefix: "timeline.cell.")
+        let target = cells.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? cells.firstMatch
+        target.tap()
+        let back = waitForElement("detail.back")
+        _ = waitForElement("detail.media")
+        attachScreenshot(named: "pinch_opened_photo")
+        back.tap()
+        waitForCondition(description: "back on the grid") { collapse.isHittable }
+        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+
+        collapse.tap()
+        waitForCondition(description: "collapse returns to the book") { expand.isHittable && !collapse.exists }
+        assertRunningForeground()
+    }
+
+    /// The number in the grid's value ("每行 11 张" / "11 photos per row").
+    private func columns(of grid: XCUIElement) -> Int? {
+        guard let value = grid.value as? String else { return nil }
+        let digits = value.filter(\.isNumber)
+        return Int(digits)
+    }
+
     func testLandscapeBookAndPhotoWheelControls() {
         addTeardownBlock {
             XCUIDevice.shared.orientation = .portrait

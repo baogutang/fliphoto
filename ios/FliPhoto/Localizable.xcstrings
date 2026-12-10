@@ -1,6 +1,20 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "放大" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Zoom In" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "放大" } }
+      }
+    },
+    "缩小" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Zoom Out" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "缩小" } }
+      }
+    },
     "对比相似照片" : {
       "extractionState" : "manual",
       "localizations" : {

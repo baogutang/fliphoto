@@ -217,7 +217,9 @@ struct AppScreen: View {
                              onDeleteNow: { photo in model.deleteNow(photo) },
                              navigation: wheelNavigation)
         case .timeline:
-            TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails, onBack: back,
+            TimelineScreen(photos: model.media.library.items, thumbnails: model.media.thumbnails,
+                           navigation: entry?.timelineNavigation, zoomLevel: gridZoomLevel,
+                           onZoomLevel: rememberGridZoom, onBack: back,
                            onOpenPhoto: { photo, _ in push(.detail(photo.id)) })
         case .bookGrid(let id, let focus):
             if let book = model.books.first(where: { $0.id == id }) {
@@ -225,6 +227,7 @@ struct AppScreen: View {
                 TimelineScreen(photos: book.isYearBook ? model.media.library.items : book.photos,
                                thumbnails: model.media.thumbnails, title: book.isYearBook ? nil : book.title,
                                focus: focus.map { ($0.year, $0.month) }, navigation: entry?.timelineNavigation,
+                               zoomLevel: gridZoomLevel, onZoomLevel: rememberGridZoom,
                                onBack: back, onOpenPhoto: { photo, _ in push(.detail(photo.id)) })
             } else { unavailable }
         case .detail(let id):
@@ -336,6 +339,13 @@ struct AppScreen: View {
     }
 
     private func back() { if let entry { host?.pop(from: entry) } }
+
+    /// The timeline grid's density, as it was last left.
+    private var gridZoomLevel: GridZoomLevel { GridZoomLevel(rawValue: model.store.gridZoomLevel) ?? .standard }
+
+    private func rememberGridZoom(_ level: GridZoomLevel) {
+        model.store.setGridZoomLevel(level.rawValue)
+    }
 
     /// This page is the one on top (passing tips show only there).
     private var isTop: Bool { entry.map { model.topRoute == ObjectIdentifier($0) } ?? true }

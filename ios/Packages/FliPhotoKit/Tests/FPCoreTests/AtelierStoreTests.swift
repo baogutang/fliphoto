@@ -118,6 +118,19 @@ struct AtelierStoreTests {
         #expect(doc.iCloudOriginalsEnabled == true)
     }
 
+    @Test func gridZoomLevelIsRememberedWithoutCountingAsAChange() throws {
+        let persistence = MemoryAtelierPersistence()
+        let store = AtelierStore(persistence: persistence)
+        #expect(store.gridZoomLevel == 3)
+        let r0 = store.revision
+        store.setGridZoomLevel(5)
+        #expect(store.revision == r0)
+        #expect(AtelierStore(persistence: persistence).gridZoomLevel == 5)
+        // Older documents have no level: the default.
+        let old = try JSONDecoder().decode(AtelierDocument.self, from: Data(#"{"version": 2}"#.utf8))
+        #expect(old.gridZoomLevel == 3)
+    }
+
     @Test func revisionCountsChanges() {
         let store = AtelierStore.inMemory()
         let r0 = store.revision

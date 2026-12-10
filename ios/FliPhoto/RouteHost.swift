@@ -47,8 +47,11 @@ final class RouteEntry {
         case .detail, .cleanupPhoto, .cleanupCompare: detailNavigation = PhotoDetailNavigation()
         default: detailNavigation = nil
         }
-        if case .bookGrid = route { timelineNavigation = TimelineNavigation() }
-        else { timelineNavigation = nil }
+        switch route {
+        case .bookGrid: timelineNavigation = TimelineNavigation()
+        case .timeline: timelineNavigation = TimelineNavigation(collapsesIntoBook: false)
+        default: timelineNavigation = nil
+        }
         if case .book = route {
             let backdrop = PaperBackdropView()
             bookBackdrop = backdrop
@@ -84,10 +87,6 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     private static let log = Logger(subsystem: "app.fliphoto", category: "burst")
     /// Debug: `-burstslow 4` plays the burst and its reduced-motion fade four times slower.
     private var burstTimeScale: Double { 1 / max(model.options.double("burstslow") ?? 1, 0.01) }
-    /// `-burststyle S|R`: spiral or radial (default) burst.
-    private var burstStyle: BurstStyle {
-        BurstStyle(rawValue: (model.options.string("burststyle") ?? "R").uppercased()) ?? .radial
-    }
     /// "还有 N 项待删" over the page being left (see ``pop(from:force:)``).
     private var leaveQuestion: UIHostingController<AnyView>?
 
@@ -683,6 +682,10 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     private func handle(_ key: UIKey) -> Bool {
         guard isPad else { return false }
         let flags = key.modifierFlags
+        if let delta = Self.zoomStep(for: key) {
+            // ⌘+ / ⌘−: the timeline grid one level bigger or smaller.
+            return zoomGrid(by: delta)
+        }
         let others = !flags.intersection([.command, .control, .alternate]).isEmpty
         guard let command = StageKeyCommand.command(usage: key.keyCode.rawValue, shift: flags.contains(.shift),
                                                     otherModifiers: others),
@@ -716,6 +719,59 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
             return command == .activate && wheel.openSelected()
         default:
             return false
+        }
+    }
+
+    /// ⌘+ / ⌘− (and ⌘=) step the grid one level bigger or smaller. Key commands, because the
+    /// system keeps some ⌘ combinations (⌘− among them) from ever arriving as presses.
+    override var keyCommands: [UIKeyCommand]? {
+        guard zoomableGrid != nil else { return super.keyCommands }
+        let bigger = String(localized: "放大")
+        let smaller = String(localized: "缩小")
+        let commands: [UIKeyCommand] = [
+            UIKeyCommand(title: bigger, action: #selector(increaseSize(_:)), input: "+", modifierFlags: .command),
+            // ⌘= is ⌘+ without Shift; untitled, so the shortcut list shows 放大 once.
+            UIKeyCommand(input: "=", modifierFlags: .command, action: #selector(increaseSize(_:))),
+            UIKeyCommand(title: smaller, action: #selector(decreaseSize(_:)), input: "-", modifierFlags: .command),
+        ]
+        for command in commands { command.wantsPriorityOverSystemBehavior = true }
+        return commands
+    }
+
+    override func increaseSize(_ sender: Any?) { _ = zoomGrid(by: -1) }
+
+    override func decreaseSize(_ sender: Any?) { _ = zoomGrid(by: 1) }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(increaseSize(_:)) || action == #selector(decreaseSize(_:)) {
+            return zoomableGrid != nil
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    private var zoomableGrid: TimelineNavigation? {
+        guard isPad, motion == nil, !KeyboardFocus.isEditingText else { return nil }
+        return stack.last?.timelineNavigation
+    }
+
+    private func zoomGrid(by delta: Int) -> Bool {
+        zoomableGrid?.zoom(by: delta) ?? false
+    }
+
+    /// ⌘+ (also ⌘= and the keypad's +) is -1, a bigger picture; ⌘− is +1 (for presses that
+    /// reach the controller without going through the size actions).
+    private static func zoomStep(for key: UIKey) -> Int? {
+        let flags = key.modifierFlags
+        guard flags.contains(.command), flags.intersection([.control, .alternate]).isEmpty else { return nil }
+        switch key.keyCode {
+        case .keyboardEqualSign, .keypadPlus: return -1
+        case .keyboardHyphen, .keypadHyphen: return 1
+        default: break
+        }
+        switch key.charactersIgnoringModifiers {
+        case "+", "=": return -1
+        case "-", "\u{2212}": return 1
+        default: return nil
         }
     }
 
@@ -755,7 +811,7 @@ extension RouteHostController {
         // Lay the grid out now, so its landing cells are known in the first frame.
         transition.over.screen?.view.layoutIfNeeded()
         guard let snapshot = state.burstSnapshot() else { return fallBackToFade(transition) }
-        let flight = BurstFlight(burst: snapshot, style: burstStyle, navigation: transition.over.timelineNavigation, space: view)
+        let flight = BurstFlight(burst: snapshot, navigation: transition.over.timelineNavigation, space: view)
         transition.burst = flight
         flattenShell(transition)
         view.layer.insertSublayer(flight.container, below: reverseButton.view.layer)
@@ -793,8 +849,11 @@ extension RouteHostController {
             transition.preparing = false
             guard let snapshot = state.burstSnapshot() else { return self.fallBackToFade(transition) }
             let items = navigation?.visibleItems(in: self.view) ?? []
-            let flight = BurstFlight(collapse: snapshot, style: self.burstStyle, items: items, navigation: navigation,
-                                     space: self.view)
+            let flight = BurstFlight(collapse: snapshot, items: items, navigation: navigation, space: self.view)
+            guard !flight.proxies.isEmpty else {
+                // The book's month is not on screen: nothing to fly back, so a plain fade.
+                return self.fallBackToFade(transition)
+            }
             transition.burst = flight
             self.view.layer.insertSublayer(flight.container, below: self.reverseButton.view.layer)
             state.liftPhotos(days: flight.liftedDays)
@@ -834,6 +893,7 @@ extension RouteHostController {
         // Never quite 0 while the copies fly: the grid is composited (and its thumbnails on the
         // GPU) from the first frame, not in the middle of the flight when it starts to show.
         grid.opacity = Float(max(burst.gridOpacity.value(at: t), transition.opening ? 0.004 : 0))
+        if transition.opening { transition.over.timelineNavigation?.reveal(at: burst.revealTime) }
         burst.applyProxies()
         if transition.opening, !reverseButton.view.isHidden {
             // Stands in for the grid's collapse button, in its place, while the grid fades in.
@@ -856,10 +916,10 @@ extension RouteHostController {
         let s = stats
         let kind = transition.startedOpening ? (transition.opening ? "burst" : "burst-reversed") : "collapse"
         let slow = 1 / burstTimeScale
-        Self.log.info("\(kind, privacy: .public) style=\(burst.style.rawValue, privacy: .public) proxies=\(burst.proxies.count) frames=\(s.frames) dropped=\(s.dropped) expectedMs=\(s.expected * 1000, format: .fixed(precision: 2)) maxIntervalMs=\(s.maxInterval * 1000, format: .fixed(precision: 2)) maxCallbackMs=\(s.maxCallback * 1000, format: .fixed(precision: 2)) seconds=\(burst.time, format: .fixed(precision: 3)) slow=\(slow, format: .fixed(precision: 1))")
+        Self.log.info("\(kind, privacy: .public) proxies=\(burst.proxies.count) overlap=\(burst.landingOverlap, format: .fixed(precision: 3)) [\(burst.landingOverlapDetail, privacy: .public)] frames=\(s.frames) dropped=\(s.dropped) expectedMs=\(s.expected * 1000, format: .fixed(precision: 2)) maxIntervalMs=\(s.maxInterval * 1000, format: .fixed(precision: 2)) maxCallbackMs=\(s.maxCallback * 1000, format: .fixed(precision: 2)) seconds=\(burst.time, format: .fixed(precision: 3)) slow=\(slow, format: .fixed(precision: 1))")
     }
 
-    // MARK: Debug demo (`-screen burst -burstdemo full|slow|interrupt [-burstslow 4]`)
+    // MARK: Debug demo (`-screen burst -burstdemo full|slow|interrupt|zoom|zoomslow|zoomsteps|zoomburst [-burstslow 4]`)
 
     private func runBurstDemo(_ scenario: String) async {
         let slow = max(model.options.double("burstslow") ?? 1, 1)
@@ -881,6 +941,48 @@ extension RouteHostController {
             await wait(0.18 * slow)
             requestBackForDebug()
             await wait(0.42 * slow + 1.0)
+        case "zoom":
+            // Burst, pinch to the smallest cells, open up to the biggest, back to the default,
+            // fold into the book.
+            debugExpand()
+            await wait(1.6)
+            let steps: [(GridZoomLevel, Double)] = [(.l5, 0.55), (.l0, 0.9), (.standard, 0.6)]
+            for (level, duration) in steps {
+                stack.last?.timelineNavigation?.debugPinch(to: level, duration: duration)
+                await wait(duration + 1.4)
+            }
+            requestBackForDebug()
+            await wait(1.6)
+        case "zoomslow":
+            // One pinch across two levels (default to the smallest), `-zoomslow` (4) times slower.
+            let zoomSlow = max(model.options.double("zoomslow") ?? 4, 1)
+            debugExpand()
+            await wait(1.6)
+            stack.last?.timelineNavigation?.debugPinch(to: .l5, duration: 0.5, slow: zoomSlow)
+            await wait(0.8 * zoomSlow + 1.5)
+        case "zoomsteps":
+            // Each level in turn, held still (stills of every level).
+            debugExpand()
+            await wait(1.6)
+            let hold = model.options.double("zoomhold") ?? 1.2
+            for level in [GridZoomLevel.l0, .l1, .l2, .l3, .l4, .l5] {
+                stack.last?.timelineNavigation?.debugPinch(to: level, overshoot: 1, duration: 0.3)
+                await wait(0.6 + hold)
+            }
+            stack.last?.timelineNavigation?.debugPinch(to: .standard, overshoot: 1, duration: 0.3)
+            await wait(1.0)
+        case "zoomburst":
+            // Burst and collapse from the smallest level.
+            debugExpand()
+            await wait(1.6)
+            stack.last?.timelineNavigation?.debugPinch(to: .l5, duration: 0.5)
+            await wait(1.6)
+            requestBackForDebug()
+            await wait(1.6)
+            debugExpand()
+            await wait(1.6)
+            requestBackForDebug()
+            await wait(1.4)
         default:
             debugExpand()
             await wait(1.4)

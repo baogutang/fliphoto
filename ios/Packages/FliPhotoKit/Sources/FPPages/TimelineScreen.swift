@@ -11,16 +11,20 @@ public struct TimelineScreen: View {
     let title: String?
     let focus: (year: Int, month: Int)?
     let navigation: TimelineNavigation?
+    let zoomLevel: GridZoomLevel
+    let onZoomLevel: ((GridZoomLevel) -> Void)?
     let onBack: () -> Void
     let onOpenPhoto: (Photo, CGRect) -> Void
 
     /// - Parameters:
     ///   - title: nil for 时间轴.
     ///   - focus: a month whose header starts pinned at the top.
-    ///   - navigation: set when the grid is an expanded book; the back button then collapses
-    ///     the grid into the book (`onBack`).
+    ///   - navigation: the keyboard's way in (⌘+ / ⌘−); when it ``TimelineNavigation/collapsesIntoBook``
+    ///     the grid is an expanded book and the back button collapses it into the book (`onBack`).
+    ///   - zoomLevel: how dense the grid starts; `onZoomLevel` hears where a pinch leaves it.
     public init(photos: [Photo], thumbnails: ThumbnailLoader, title: String? = nil,
                 focus: (year: Int, month: Int)? = nil, navigation: TimelineNavigation? = nil,
+                zoomLevel: GridZoomLevel = .standard, onZoomLevel: ((GridZoomLevel) -> Void)? = nil,
                 onBack: @escaping () -> Void,
                 onOpenPhoto: @escaping (_ photo: Photo, _ cellFrame: CGRect) -> Void) {
         self.photos = photos
@@ -28,6 +32,8 @@ public struct TimelineScreen: View {
         self.title = title
         self.focus = focus
         self.navigation = navigation
+        self.zoomLevel = zoomLevel
+        self.onZoomLevel = onZoomLevel
         self.onBack = onBack
         self.onOpenPhoto = onOpenPhoto
     }
@@ -56,7 +62,8 @@ public struct TimelineScreen: View {
                 } else {
                     TimelineCollection(photos: photos, thumbnails: thumbnails,
                                        focus: focus.map { PhotoMonth(year: $0.year, month: $0.month) },
-                                       navigation: navigation, onOpenPhoto: onOpenPhoto)
+                                       navigation: navigation, zoomLevel: zoomLevel, onZoomLevel: onZoomLevel,
+                                       onOpenPhoto: onOpenPhoto)
                         .clipped()
                 }
             }
@@ -66,7 +73,7 @@ public struct TimelineScreen: View {
     }
 
     @ViewBuilder private var backButton: some View {
-        if let navigation {
+        if let navigation, navigation.collapsesIntoBook {
             StageIconButton(systemImage: "book", label: Text("收回成书", bundle: .module), action: onBack)
                 .accessibilityIdentifier("timeline.collapse")
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
@@ -88,8 +95,11 @@ private struct TimelineCollection: UIViewRepresentable {
     let thumbnails: ThumbnailLoader
     let focus: PhotoMonth?
     let navigation: TimelineNavigation?
+    let zoomLevel: GridZoomLevel
+    let onZoomLevel: ((GridZoomLevel) -> Void)?
     let onOpenPhoto: (Photo, CGRect) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeUIView(context: Context) -> TimelineCollectionView { TimelineCollectionView() }
 
@@ -99,7 +109,8 @@ private struct TimelineCollection: UIViewRepresentable {
             navigation.grid = view
         }
         view.update(photos: photos, thumbnails: thumbnails,
-                    textScale: StageType.dynamicScale(typeSize, maximum: 2), focus: focus, onOpenPhoto: onOpenPhoto)
+                    textScale: StageType.dynamicScale(typeSize, maximum: 2), focus: focus, zoomLevel: zoomLevel,
+                    reduceMotion: reduceMotion, onZoomLevel: onZoomLevel, onOpenPhoto: onOpenPhoto)
     }
 
     static func dismantleUIView(_ view: TimelineCollectionView, coordinator: ()) { view.tearDown() }

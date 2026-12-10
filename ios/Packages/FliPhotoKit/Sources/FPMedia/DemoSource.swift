@@ -15,8 +15,26 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
     private let renderQueue = DispatchQueue(label: "fliphoto.demo.render", qos: .userInitiated, attributes: .concurrent)
 
     private struct State {
-        var items: [Photo]
+        var items: [Photo] {
+            didSet { index = Self.positions(of: items) }
+        }
+        /// Position of each id in [items] (a large demo library is looked up per thumbnail).
+        private(set) var index: [String: Int]
         var handler: (@Sendable (MediaLibraryChange) -> Void)?
+
+        init(items: [Photo]) {
+            self.items = items
+            index = Self.positions(of: items)
+        }
+
+        func photo(_ id: String) -> Photo? { index[id].map { items[$0] } }
+
+        private static func positions(of items: [Photo]) -> [String: Int] {
+            var result: [String: Int] = [:]
+            result.reserveCapacity(items.count)
+            for (position, photo) in items.enumerated() where result[photo.id] == nil { result[photo.id] = position }
+            return result
+        }
     }
 
     public init(count: Int = 240, now: Date = Date(), calendar: PhotoCalendar = .current) {
@@ -35,7 +53,7 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
 
     public func requestImage(_ request: MediaImageRequest, progress: (@Sendable (Double) -> Void)?,
                              handler: @escaping @Sendable (MediaImageResult) -> Void) -> MediaRequestToken {
-        guard let photo = state.withLock({ s in s.items.first { $0.id == request.id } }) else {
+        guard let photo = state.withLock({ s in s.photo(request.id) }) else {
             handler(MediaImageResult(image: nil, error: MediaError.notFound(request.id)))
             return .done
         }
@@ -67,7 +85,7 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
     /// Writes the placeholder picture as a JPEG (videos: their poster).
     public func exportFile(for id: String, allowNetwork: Bool, progress: (@Sendable (Double) -> Void)?,
                            completion: @escaping @Sendable (Result<MediaShareFile, MediaError>) -> Void) -> MediaRequestToken {
-        guard let photo = state.withLock({ s in s.items.first { $0.id == id } }) else {
+        guard let photo = state.withLock({ s in s.photo(id) }) else {
             completion(.failure(.notFound(id)))
             return .done
         }
@@ -100,7 +118,7 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
     }
 
     public func details(for id: String) async -> PhotoDetails? {
-        guard let photo = state.withLock({ s in s.items.first { $0.id == id } }) else { return nil }
+        guard let photo = state.withLock({ s in s.photo(id) }) else { return nil }
         let n = Self.index(of: photo.id)
         if photo.isVideo {
             return PhotoDetails(fileName: String(format: "DEMO_%04d.MOV", n), pixelWidth: photo.pixelWidth,
@@ -118,7 +136,7 @@ public final class DemoSource: MediaSource, @unchecked Sendable {
     // MARK: Facts and changes
 
     public func byteSize(of id: String) async -> Int64? {
-        state.withLock { s in s.items.first { $0.id == id } }.map(Self.byteSize)
+        state.withLock { s in s.photo(id) }.map(Self.byteSize)
     }
 
     /// Deterministic, plausible file size (HEIC ≈ 0.45 MB / MP, video ≈ 1.6 MB / s).

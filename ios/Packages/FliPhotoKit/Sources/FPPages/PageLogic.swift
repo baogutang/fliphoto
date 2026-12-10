@@ -172,25 +172,100 @@ struct TimelineAlbum: Sendable {
     }
 }
 
-struct TimelineGeometry: Sendable {
+struct TimelineGeometry: Sendable, Equatable {
     static let gap: CGFloat = 2
+    let width: CGFloat
     let columns: Int
     let cellSide: CGFloat
+    /// Space between cells (1 pt on the smallest zoom levels).
+    let gap: CGFloat
+    let headerHeight: CGFloat
+    let counts: [Int]
     let monthStarts: [CGFloat]
     let contentHeight: CGFloat
 
-    init(width: CGFloat, columns: Int, headerHeight: CGFloat, counts: [Int]) {
-        self.columns = columns
-        let side = max(1, (width - CGFloat(columns - 1) * Self.gap) / CGFloat(columns))
+    init(width: CGFloat, columns: Int, headerHeight: CGFloat, counts: [Int], gap: CGFloat = TimelineGeometry.gap) {
+        self.width = width
+        self.columns = max(1, columns)
+        self.gap = gap
+        self.headerHeight = headerHeight
+        self.counts = counts
+        let columnCount = CGFloat(self.columns)
+        let side = max(1, (width - (columnCount - 1) * gap) / columnCount)
         cellSide = side
         var offset: CGFloat = 0
-        monthStarts = counts.map { count in
-            let start = offset
-            let rows = (count + columns - 1) / columns
-            offset += headerHeight + CGFloat(rows) * side + CGFloat(max(0, rows - 1)) * Self.gap
-            return start
+        var starts: [CGFloat] = []
+        starts.reserveCapacity(counts.count)
+        for count in counts {
+            starts.append(offset)
+            let rows = (count + self.columns - 1) / self.columns
+            let rowCount = CGFloat(rows)
+            offset += headerHeight + rowCount * side + CGFloat(max(0, rows - 1)) * gap
         }
+        monthStarts = starts
         contentHeight = offset
+    }
+
+    /// Distance from one row's top to the next.
+    var rowPitch: CGFloat { cellSide + gap }
+
+    func rows(in section: Int) -> Int { (counts[section] + columns - 1) / columns }
+
+    /// A cell's frame in content coordinates.
+    func itemFrame(section: Int, item: Int) -> CGRect {
+        let row = item / columns
+        let column = item % columns
+        let top = monthStarts[section] + headerHeight + CGFloat(row) * rowPitch
+        let left = CGFloat(column) * (cellSide + gap)
+        return CGRect(x: left, y: top, width: cellSide, height: cellSide)
+    }
+
+    /// A month header's frame in content coordinates; pinned to [offset] (the top of the view)
+    /// while its month is scrolled under it, pushed up by the next month's header.
+    func headerFrame(section: Int, pinnedTo offset: CGFloat?) -> CGRect {
+        var top = monthStarts[section]
+        if let offset {
+            let end = section + 1 < monthStarts.count ? monthStarts[section + 1] : contentHeight
+            top = min(max(top, offset), max(top, end - headerHeight))
+        }
+        return CGRect(x: 0, y: top, width: width, height: headerHeight)
+    }
+
+    /// The cells that show in content rows [top, bottom]: the first and last (section, item),
+    /// in reading order (nil when none do).
+    func items(from top: CGFloat, to bottom: CGFloat) -> (first: GridCell, last: GridCell)? {
+        guard bottom >= top, let firstSection = monthIndex(at: top) else { return nil }
+        var first: GridCell?
+        var last: GridCell?
+        var section = firstSection
+        while section < counts.count, monthStarts[section] <= bottom {
+            let count = counts[section]
+            if count > 0 {
+                let rowsTop = monthStarts[section] + headerHeight
+                let rowCount = rows(in: section)
+                let firstRow = max(0, Int(floor((top - rowsTop) / rowPitch)))
+                let lastRow = min(rowCount - 1, Int(floor((bottom - rowsTop) / rowPitch)))
+                if firstRow <= lastRow, lastRow >= 0 {
+                    let low = GridCell(section: section, item: min(count - 1, firstRow * columns))
+                    let high = GridCell(section: section, item: min(count - 1, (lastRow + 1) * columns - 1))
+                    if first == nil { first = low }
+                    last = high
+                }
+            }
+            section += 1
+        }
+        guard let first, let last else { return nil }
+        return (first, last)
+    }
+
+    /// The cell at a content point, or the nearest one in its row (nil over a header or past the end).
+    func item(at point: CGPoint) -> GridCell? {
+        guard let section = monthIndex(at: point.y), counts.indices.contains(section), counts[section] > 0 else { return nil }
+        let rowsTop = monthStarts[section] + headerHeight
+        guard point.y >= rowsTop else { return nil }
+        let row = min(rows(in: section) - 1, Int(floor((point.y - rowsTop) / rowPitch)))
+        let column = min(columns - 1, max(0, Int(floor(point.x / (cellSide + gap)))))
+        return GridCell(section: section, item: min(counts[section] - 1, row * columns + column))
     }
 
     func monthIndex(at offset: CGFloat) -> Int? {
@@ -211,5 +286,15 @@ struct TimelineGeometry: Sendable {
 
     static func columns(for width: CGFloat) -> Int {
         min(max(Int((width + gap) / 122), 4), 12)
+    }
+}
+
+/// A cell of the timeline grid: its month (section) and place in the month.
+struct GridCell: Hashable, Comparable, Sendable {
+    let section: Int
+    let item: Int
+
+    static func < (lhs: GridCell, rhs: GridCell) -> Bool {
+        lhs.section != rhs.section ? lhs.section < rhs.section : lhs.item < rhs.item
     }
 }
