@@ -64,6 +64,10 @@
     <string name="close">关闭</string>
     <string name="save">保存</string>
     <string name="all_photos">全部照片</string>
+    <string name="book_expand_grid">平铺成网格</string>
+    <string name="book_collapse_grid">收回成书</string>
+    <string name="grid_zoom_in">放大</string>
+    <string name="grid_zoom_out">缩小</string>
     <string name="favorite">收藏</string>
     <string name="favorites">收藏</string>
     <string name="unfavorite">取消收藏</string>

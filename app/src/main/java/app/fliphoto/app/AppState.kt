@@ -17,6 +17,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.fliphoto.R
+import app.fliphoto.book.BookBurstPort
+import app.fliphoto.timeline.GridBurstPort
 import app.fliphoto.book.BookState
 import app.fliphoto.cleanup.CleanupCatalog
 import app.fliphoto.cleanup.CleanupProgress
@@ -73,6 +75,48 @@ class AppState(
 
     val flight = BookFlight()
     val curtain = Curtain()
+
+    /** The open book bursting into its month grid and collapsing back. */
+    val burst = BookBurstMotion()
+    private val bookBurstPorts = HashMap<String, BookBurstPort>()
+    private val gridBurstPorts = HashMap<String, GridBurstPort>()
+
+    /** Where book [id] tells the burst about its open spread. */
+    internal fun bookBurstPort(id: String): BookBurstPort = bookBurstPorts.getOrPut(id) { BookBurstPort() }
+
+    /** Where the month grid [route] tells the burst about its cells. */
+    internal fun gridBurstPort(route: Route.BookGrid): GridBurstPort = gridBurstPorts.getOrPut(route.key) { GridBurstPort() }
+
+    internal fun forgetGridBurstPort(route: Route.BookGrid) {
+        gridBurstPorts.remove(route.key)
+    }
+
+    /**
+     * The book's expand button: the month on the page bursts into the month grid. From the cover
+     * the grid opens at the first month and simply fades in.
+     */
+    internal fun burstOpen(book: BookCollection, page: Int) {
+        if (nav.transit != null) return
+        val month = book.months.getOrNull(page - 1) ?: book.months.firstOrNull() ?: return
+        val route = Route.BookGrid(book.id, month.year, month.month)
+        val port = bookBurstPort(book.id)
+        burst.armOpen(port.snapshot(), port, gridBurstPort(route))
+        haptics.tapClick()
+        nav.push(route)
+    }
+
+    /** The grid's collapse button (and back): into the book, or a burst still running turned round. */
+    internal fun burstClose(route: Route.BookGrid) {
+        val t = nav.transit
+        if (t != null) {
+            if (t.over == route && t.opening) nav.pop()
+            return
+        }
+        if (nav.top != route) return
+        burst.armClose(bookBurstPorts[route.bookId], gridBurstPort(route))
+        haptics.tapClick()
+        nav.pop()
+    }
 
     /** True while the photo detail opened from the timeline is up (night stage). */
     var detailNight: Boolean by mutableStateOf(false)

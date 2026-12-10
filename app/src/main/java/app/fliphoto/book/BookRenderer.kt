@@ -254,6 +254,44 @@ internal class BookRenderer(private val g: BookGeometry) {
         drawContext.canvas.restore()
     }
 
+    /**
+     * Bare paper over the photos of [days] on the open month (their photos are flying to or from
+     * the grid). Drawn in the same perspective as the page halves, split at the spine.
+     */
+    fun DrawScope.drawLifted(state: BookState, pages: List<PageModel>, style: SpreadStyle, days: Set<Int>) {
+        if (days.isEmpty() || state.active.isNotEmpty() || state.liftSide != 0) return
+        val m = (pages.getOrNull(state.currentPage) as? MonthModel)?.spread ?: return
+        val canvas = drawContext.canvas
+        val foldL = -(g.fold - state.press[1])
+        val foldR = g.fold - state.press[0]
+        val inset = style.line * 0.5f
+        canvas.save()
+        canvas.translate(g.centerX, g.centerY)
+        for (day in days) {
+            if (day < 1 || day > m.daysInMonth) continue
+            val r = style.dayRect(m, day)
+            val l = r.left + inset
+            val t = r.top + inset
+            val rr = r.right - inset
+            val b = r.bottom - inset
+            if (l < g.h) paperPatch(l, t, min(rr, g.h), b, foldL, style)
+            if (rr > g.h) paperPatch(max(l, g.h), t, rr, b, foldR, style)
+        }
+        canvas.restore()
+    }
+
+    private fun DrawScope.paperPatch(l: Float, t: Float, r: Float, b: Float, alpha: Float, style: SpreadStyle) {
+        if (r <= l || b <= t) return
+        val canvas = drawContext.canvas
+        canvas.save()
+        setMatrix(alpha, 0f, 0f)
+        canvas.nativeCanvas.concat(matrix)
+        // Flat spread coordinates, like the recorded halves: the paper texture lines up.
+        canvas.translate(-g.h, -g.pageH / 2f)
+        drawRect(style.paperBrush, topLeft = Offset(l, t), size = Size(r - l, b - t))
+        canvas.restore()
+    }
+
     /** One face of a turning leaf at leaf angle [a]: dimmed with its tilt, lit near the spine. */
     private fun DrawScope.drawLeafFace(
         registry: SnapshotStateMap<Int, SpreadLayers>,

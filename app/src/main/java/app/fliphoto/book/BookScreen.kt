@@ -21,7 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBackIosNew
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -142,6 +142,7 @@ fun BookScreen(
     onCleanMonth: (month: MonthSpread?) -> Unit,
     onSpreadPlaced: (spreadBoundsInRoot: Rect) -> Unit = {},
     entrance: BookEntrance? = null,
+    burstPort: BookBurstPort? = null,
     modifier: Modifier = Modifier,
 ) {
     BookDiagnostics.screenCompositions++
@@ -368,6 +369,8 @@ fun BookScreen(
                     BookDiagnostics.bookDraws++
                     with(renderer) {
                         drawBook(state, registry, pages, quality.floatValue, xform.fraction(rotation.value))
+                        val lifted = burstPort?.lifted
+                        if (!lifted.isNullOrEmpty()) drawLifted(state, pages, style, lifted)
                     }
                 },
         )
@@ -406,6 +409,32 @@ fun BookScreen(
         )
         LaunchedEffect(orientation, geom) {
             placed(xform.spreadBoundsInRoot(rootOffset.value, orientation.contentRotation))
+        }
+
+        // The burst into the month grid: the spread as it is now, and turning to a month at once.
+        if (burstPort != null) {
+            DisposableEffect(burstPort, state, pages, style, xform) {
+                val snap = {
+                    val m = (pages.getOrNull(state.currentPage) as? MonthModel)?.spread
+                    // The book screen fills the root from its origin (as the flight assumes too).
+                    // Not its measured offset: while covered by the grid it is moved out of the
+                    // window, and the collapse asks for its cells before it is placed back.
+                    burstSnapshot(m, geom, style, xform, Offset.Zero, store)
+                }
+                val turn: suspend (Int, Int) -> Boolean = turn@{ year, month ->
+                    val page = pages.indexOfFirst { it is MonthModel && it.spread.year == year && it.spread.month == month }
+                    if (page < 0) return@turn false
+                    if (page != state.currentPage || state.isFlipping) state.snapTo(page)
+                    withTimeoutOrNull(160L) { prefetchThumbnails(context, pages[page], style, store) }
+                    true
+                }
+                burstPort.snapshotter = snap
+                burstPort.turner = turn
+                onDispose {
+                    if (burstPort.snapshotter === snap) burstPort.snapshotter = null
+                    if (burstPort.turner === turn) burstPort.turner = null
+                }
+            }
         }
 
         // Autoplay: one page every 2.2 s until the last page, or until the stage is touched.
@@ -448,8 +477,8 @@ fun BookScreen(
                 iconRotation = { rotation.value },
             )
             StageIconButton(
-                icon = Icons.Rounded.PhotoLibrary,
-                contentDescription = stringResource(R.string.all_photos),
+                icon = Icons.Rounded.GridView,
+                contentDescription = stringResource(R.string.book_expand_grid),
                 onClick = {
                     playing = false
                     onOpenAllPhotos()

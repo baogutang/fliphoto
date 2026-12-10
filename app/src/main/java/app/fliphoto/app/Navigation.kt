@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
  *
  *   首页 → 书 → 照片转盘（点日历的某一天：看图，详情在转盘里）
  *   首页 → 时间轴（详情在时间轴里）
+ *   书 → 炸开成按月网格（停在书当时那个月；详情在网格里）→ 收回成书
  *   首页 → 清理（全部）/ 书 → 清理某月、清理整本 / 清理记录 → 清理某月（同一个分类页，带范围）
  *   分类页 → 分组页（相似、连拍）/ 网格页（截图、长视频、大文件）/ 照片转盘（清理：全部或逐张翻看本范围）
  *   任一清理页 → 复核待删
@@ -42,6 +43,11 @@ sealed interface Route {
 
     data object Timeline : Route {
         override val key: String get() = "timeline"
+    }
+
+    /** Book [bookId] burst into the month grid, opened at [year]-[month] (the page it was on). */
+    data class BookGrid(val bookId: String, val year: Int, val month: Int) : Route {
+        override val key: String get() = "bookGrid|$bookId|$year|$month"
     }
 
     data object Settings : Route {
@@ -97,6 +103,13 @@ sealed interface Route {
                 "book" -> Book(rest.substringBefore('|'), rest.substringAfter('|', "").toIntOrNull() ?: 0)
                 "wheel" -> WheelScope.decode(rest)?.let { Wheel(it) }
                 "timeline" -> Timeline
+                "bookGrid" -> {
+                    val parts = rest.split('|')
+                    val year = parts.getOrNull(parts.size - 2)?.toIntOrNull()
+                    val month = parts.lastOrNull()?.toIntOrNull()
+                    if (parts.size < 3 || year == null || month == null) null
+                    else BookGrid(parts.dropLast(2).joinToString("|"), year, month)
+                }
                 "settings" -> Settings
                 "cleanup" -> if (rest.isEmpty()) Cleanup() else CleanupScope.decode(rest)?.let { Cleanup(it) }
                 "cleanupGroups", "cleanupGrid" -> {
@@ -179,11 +192,15 @@ enum class Motion {
 
     /** Pushed in from the right, pushed out to the right. */
     Push,
+
+    /** The open book bursts into the month grid; the grid collapses back into the book. */
+    Burst,
 }
 
 fun motionOf(route: Route): Motion = when (route) {
     is Route.Book -> Motion.Flight
     is Route.Wheel -> Motion.Curtain
+    is Route.BookGrid -> Motion.Burst
     else -> Motion.Push
 }
 

@@ -104,7 +104,7 @@ object BookDiagnostics {
 }
 
 /** Upper bound of the book's on-screen magnification (landscape), for thumbnail sizing. */
-private const val MAX_BOOK_SCALE = 1.45f
+internal const val MAX_BOOK_SCALE = 1.45f
 
 /**
  * Records one spread into two offscreen layers (left and right half) that the renderer draws
@@ -288,6 +288,9 @@ internal object Thumbnails {
     private val cache = object : LruCache<Long, ImageBitmap>(40 * 1024 * 1024) {
         override fun sizeOf(key: Long, value: ImageBitmap): Int = value.width * value.height * 4
     }
+
+    /** The thumbnail of [photo] at [size] if it is already in memory; never decodes. */
+    fun peek(photo: Photo, size: IntSize): ImageBitmap? = cache.get(photo.id * 4096L + size.width)
 
     /** Blocking; call from a background thread. */
     fun load(context: Context, photo: Photo, size: IntSize): ImageBitmap? {
