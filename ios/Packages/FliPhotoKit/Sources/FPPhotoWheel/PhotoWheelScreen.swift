@@ -31,21 +31,29 @@ public struct PhotoWheelScreen: View {
     let similar: any SimilarIndexing
     let onBack: () -> Void
     let onReview: () -> Void
+    let onDecided: (Photo) -> Void
+    let onUndone: (Photo) -> Void
+    let onDeleteNow: (Photo) -> Void
     let navigation: PhotoWheelNavigation?
 
     @Environment(\.stageOrientation) private var orientation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.photoWheelDiagnostics) private var diagnostics
     @State private var controls = PhotoWheelControls()
-    @State private var order: PhotoWheelOrder = .recommended
+    @State private var order: PhotoWheelOrder = .newestFirst
     @State private var sortExpanded = false
     @State private var orderedSizes: [String: Int64] = [:]
     @State private var similarityResult: [String: SimilarGroup] = [:]
 
-    /// Marks made here only pick: [onReview] opens the review page, where they are moved to Recently
-    /// Deleted together. Leaving never deletes anything.
+    /// Cleaning (``PhotoWheelRequest/mode``), marks made here only pick: [onReview] opens the review
+    /// page, where they are moved to Recently Deleted together; leaving never deletes anything.
+    /// [onDecided] / [onUndone] hear of each 留着 / 待删 made here and of each taken back (the cleanup
+    /// progress). Viewing, nothing is picked here: the detail's delete hands that one photo to
+    /// [onDeleteNow] (the system confirmation).
     public init(request: PhotoWheelRequest, store: AtelierStore, media: MediaServices, sensory: Sensory,
                 similar: any SimilarIndexing, onBack: @escaping () -> Void, onReview: @escaping () -> Void,
+                onDecided: @escaping (Photo) -> Void = { _ in }, onUndone: @escaping (Photo) -> Void = { _ in },
+                onDeleteNow: @escaping (Photo) -> Void = { _ in },
                 navigation: PhotoWheelNavigation? = nil) {
         self.request = request
         self.store = store
@@ -54,8 +62,13 @@ public struct PhotoWheelScreen: View {
         self.similar = similar
         self.onBack = onBack
         self.onReview = onReview
+        self.onDecided = onDecided
+        self.onUndone = onUndone
+        self.onDeleteNow = onDeleteNow
         self.navigation = navigation
     }
+
+    private var mode: WheelMode { request.mode }
 
     public var body: some View {
         if diagnostics.frames { PhotoWheelDiagnostics.log.debug("PhotoWheelScreen.body") }
@@ -69,7 +82,8 @@ public struct PhotoWheelScreen: View {
                     controls: controls, store: store, media: media, sensory: sensory,
                     request: request, revision: revision, pending: queue.pendingIDs, covers: store.dayCovers,
                     groups: similarityResult, order: order, sortSizes: orderedSizes, layout: layout, orientation: orientation,
-                    reduceMotion: reduceMotion, diagnostics: diagnostics
+                    reduceMotion: reduceMotion, diagnostics: diagnostics, mode: mode,
+                    onDecided: onDecided, onUndone: onUndone, onDeleteNow: onDeleteNow
                 )
                 .accessibilityHidden(controls.comparison != nil || sortExpanded)
                 .allowsHitTesting(controls.comparison == nil && !sortExpanded)
@@ -97,7 +111,8 @@ public struct PhotoWheelScreen: View {
         .preferredColorScheme(.dark)
         .task(id: request.items) {
             similarityResult = [:]
-            guard diagnostics.similarity else { return }
+            // Similar groups serve the comparison and the recommended order: cleaning only.
+            guard diagnostics.similarity, mode.decides else { return }
             // Let the first visible cards request thumbnails ahead of the similarity scan.
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
@@ -236,7 +251,7 @@ public struct PhotoWheelScreen: View {
     private func sortMenu(maxWidth: CGFloat) -> some View {
         RotatedPendingControls(turn: orientation.isLandscape) {
             VStack(spacing: 0) {
-                ForEach([PhotoWheelOrder.newestFirst, .largestFirst, .recommended], id: \.self) { choice in
+                ForEach(mode.orders, id: \.self) { choice in
                     Button {
                         order = choice
                         sortExpanded = false
@@ -266,12 +281,13 @@ public struct PhotoWheelScreen: View {
         }
     }
 
-    /// The first-time tip, 留着 / 待删 (the swipes as buttons) and the review bar.
+    /// The first-time tip, 留着 / 待删 (the swipes as buttons) and the review bar; viewing, only the
+    /// review bar while anything is picked.
     private func bottomControls(maxWidth: CGFloat) -> some View {
         let queue = media.deleteQueue
         let undoable = controls.ownMarks.contains { queue.contains($0) }
         return VStack(spacing: 10) {
-            if !controls.empty {
+            if !controls.empty, mode.decides {
                 HStack(spacing: 14) {
                     StagePill(Text("留着", bundle: .module), systemImage: "checkmark", height: 48, minWidth: 128) {
                         controls.engine?.keepSelected()
@@ -293,8 +309,9 @@ public struct PhotoWheelScreen: View {
                                       ink: Stage.night.ink, fill: Stage.night.chromeFill, identifier: "wheel.tip")
                 }
             }
+            // Viewing shows neither cleanup tip.
             CleanupReviewBar(count: queue.count, bytes: queue.pendingBytes, active: !controls.detailVisible,
-                             tipSeen: store.markTipSeen, onTipShown: { store.markMarkTipSeen() },
+                             tipSeen: store.markTipSeen || !mode.decides, onTipShown: { store.markMarkTipSeen() },
                              onReview: { review() }) {
                 if undoable {
                     StageIconButton(systemImage: "arrow.uturn.backward", label: Text("撤销上一项", bundle: .module),
@@ -372,6 +389,10 @@ private struct PhotoWheelRepresentable: UIViewControllerRepresentable {
     let orientation: StageOrientation
     let reduceMotion: Bool
     let diagnostics: PhotoWheelDiagnostics
+    let mode: WheelMode
+    let onDecided: (Photo) -> Void
+    let onUndone: (Photo) -> Void
+    let onDeleteNow: (Photo) -> Void
 
     func makeUIViewController(context: Context) -> PhotoWheelController {
         let engine = PhotoWheelController(store: store, media: media, sensory: sensory, controls: controls)
@@ -380,6 +401,10 @@ private struct PhotoWheelRepresentable: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ engine: PhotoWheelController, context: Context) {
+        engine.decides = mode.decides
+        engine.onDecided = onDecided
+        engine.onUndone = onUndone
+        engine.onDeleteNow = onDeleteNow
         engine.place(layout: layout, orientation: orientation, reduceMotion: reduceMotion)
         engine.update(request: request, revision: revision, pending: pending, order: order, sortSizes: sortSizes,
                       sortGroups: order == .recommended ? groups : [:])

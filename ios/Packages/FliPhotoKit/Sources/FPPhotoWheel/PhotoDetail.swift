@@ -75,20 +75,23 @@ public struct DetailActionBar: View {
     let isMarkedForDelete: Bool
     let commitsDeletion: Bool
     let pickWording: Bool
+    let offersKeep: Bool
     let onFavorite: () -> Void
     let onShare: () -> Void
     let onKeep: () -> Void
     let onDelete: () -> Void
 
     /// With [pickWording] (opened from cleanup, where the red button only picks) it reads
-    /// "待删" / "取消待删".
+    /// "待删" / "取消待删". Without [offersKeep] (a photo opened just to look at it: the timeline, a
+    /// day of the calendar) there is no "留着": favourite, share and delete only.
     public init(isFavorite: Bool, isMarkedForDelete: Bool, onFavorite: @escaping () -> Void,
                 onShare: @escaping () -> Void, onKeep: @escaping () -> Void, onDelete: @escaping () -> Void,
-                commitsDeletion: Bool = false, pickWording: Bool = false) {
+                commitsDeletion: Bool = false, pickWording: Bool = false, offersKeep: Bool = true) {
         self.isFavorite = isFavorite
         self.isMarkedForDelete = isMarkedForDelete
         self.commitsDeletion = commitsDeletion
         self.pickWording = pickWording
+        self.offersKeep = offersKeep
         self.onFavorite = onFavorite
         self.onShare = onShare
         self.onKeep = onKeep
@@ -103,11 +106,13 @@ public struct DetailActionBar: View {
                 .accessibilityIdentifier("detail.favorite")
             StageIconButton(systemImage: "square.and.arrow.up", label: Text("分享", bundle: .module), fill: .clear, action: onShare)
                 .accessibilityIdentifier("detail.share")
-            ViewThatFits(in: .horizontal) {
-                StagePill(Text("留着", bundle: .module), fill: Stage.keep, action: onKeep).fixedSize()
-                StageIconButton(systemImage: "checkmark", label: Text("留着", bundle: .module), fill: Stage.keep, action: onKeep)
+            if offersKeep {
+                ViewThatFits(in: .horizontal) {
+                    StagePill(Text("留着", bundle: .module), fill: Stage.keep, action: onKeep).fixedSize()
+                    StageIconButton(systemImage: "checkmark", label: Text("留着", bundle: .module), fill: Stage.keep, action: onKeep)
+                }
+                .accessibilityIdentifier("detail.keep")
             }
-            .accessibilityIdentifier("detail.keep")
             ViewThatFits(in: .horizontal) {
                 StagePill(deleteLabel, fill: isMarkedForDelete ? nil : Stage.delete, action: onDelete).fixedSize()
                 StageIconButton(systemImage: isMarkedForDelete ? "arrow.uturn.backward" : "trash",
@@ -177,6 +182,7 @@ public struct PhotoDetailScreen: View {
     let isMarkedForDelete: Bool
     let commitsDeletion: Bool
     let pickWording: Bool
+    let offersKeep: Bool
     let onDismiss: () -> Void
     let onKeep: () -> Void
     let onDelete: () -> Void
@@ -187,7 +193,8 @@ public struct PhotoDetailScreen: View {
 
     public init(photo: Photo, store: AtelierStore, media: MediaServices, sensory: Sensory, isMarkedForDelete: Bool,
                 onDismiss: @escaping () -> Void, onKeep: @escaping () -> Void, onDelete: @escaping () -> Void,
-                commitsDeletion: Bool = false, pickWording: Bool = false, navigation: PhotoDetailNavigation? = nil) {
+                commitsDeletion: Bool = false, pickWording: Bool = false, offersKeep: Bool = true,
+                navigation: PhotoDetailNavigation? = nil) {
         self.photo = photo
         self.store = store
         self.media = media
@@ -195,6 +202,7 @@ public struct PhotoDetailScreen: View {
         self.isMarkedForDelete = isMarkedForDelete
         self.commitsDeletion = commitsDeletion
         self.pickWording = pickWording
+        self.offersKeep = offersKeep
         self.onDismiss = onDismiss
         self.onKeep = onKeep
         self.onDelete = onDelete
@@ -217,7 +225,8 @@ private struct DetailRepresentable: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> PhotoDetailController {
         PhotoDetailController(photo: screen.photo, store: screen.store, media: screen.media, sensory: screen.sensory,
-                              commitsDeletion: screen.commitsDeletion, pickWording: screen.pickWording)
+                              commitsDeletion: screen.commitsDeletion, pickWording: screen.pickWording,
+                              offersKeep: screen.offersKeep)
     }
 
     func updateUIViewController(_ controller: PhotoDetailController, context: Context) {
@@ -279,6 +288,7 @@ final class PhotoDetailController: UIViewController {
     private let sensory: Sensory
     private let commitsDeletion: Bool
     private let pickWording: Bool
+    private let offersKeep: Bool
     private let upright = DetailHitView()
     private let black = UIView()
     private var layout = StageLayout(size: .zero)
@@ -290,7 +300,7 @@ final class PhotoDetailController: UIViewController {
     private lazy var driver = DisplayLinkDriver { [weak self] frame in self?.rotate(delta: frame.delta) ?? false }
     private lazy var chrome = UIHostingController(rootView: DetailChrome(
         photo: photo, store: store, media: media, state: chromeState, commitsDeletion: commitsDeletion,
-        pickWording: pickWording,
+        pickWording: pickWording, offersKeep: offersKeep,
         onClose: { [weak self] in self?.close(fromDrag: false) },
         onCloudSettingChanged: { [weak self] enabled in self?.mediaView.cloudSettingChanged(enabled) },
         onInfo: { [weak self] in
@@ -307,13 +317,14 @@ final class PhotoDetailController: UIViewController {
     private var updatingFavorite = false
 
     init(photo: Photo, store: AtelierStore, media: MediaServices, sensory: Sensory, commitsDeletion: Bool = false,
-         pickWording: Bool = false) {
+         pickWording: Bool = false, offersKeep: Bool = true) {
         self.photo = photo
         self.store = store
         self.media = media
         self.sensory = sensory
         self.commitsDeletion = commitsDeletion
         self.pickWording = pickWording
+        self.offersKeep = offersKeep
         mediaView = ZoomableMediaView(photo: photo, media: media)
         super.init(nibName: nil, bundle: nil)
     }
@@ -574,6 +585,7 @@ private struct DetailChrome: View {
     let state: DetailChromeState
     let commitsDeletion: Bool
     let pickWording: Bool
+    let offersKeep: Bool
     let onClose: () -> Void
     let onCloudSettingChanged: (Bool) -> Void
     let onInfo: () -> Void
@@ -625,7 +637,7 @@ private struct DetailChrome: View {
 
                 DetailActionBar(isFavorite: current.isFavorite, isMarkedForDelete: state.marked,
                                 onFavorite: onFavorite, onShare: onShare, onKeep: onKeep, onDelete: onDelete,
-                                commitsDeletion: commitsDeletion, pickWording: pickWording)
+                                commitsDeletion: commitsDeletion, pickWording: pickWording, offersKeep: offersKeep)
                     .disabled(commitsDeletion && media.deleter.isCommitting)
                     .frame(maxWidth: layout.actionWidth)
                     .position(x: center, y: layout.bottom)

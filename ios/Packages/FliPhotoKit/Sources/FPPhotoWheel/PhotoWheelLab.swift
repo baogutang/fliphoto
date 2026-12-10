@@ -6,8 +6,9 @@ import FPStage
 import os
 import SwiftUI
 
-/// Debug entry `-screen wheel [-month N] [-start <id>]` (Android `LabPhotoWheel`). Default scope:
-/// the newest year book. 移到最近删除 is logged only; the system is never asked.
+/// Debug entry `-screen wheel [-month N] [-start <id>] [-mode clean]` (Android `LabPhotoWheel`).
+/// Default scope: the newest year book, viewed; `-mode clean` gives the cleanup wheel's buttons.
+/// 移到最近删除 is logged only; the system is never asked.
 public struct PhotoWheelLab: View {
     let options: LaunchOptions
     let store: AtelierStore
@@ -41,7 +42,8 @@ public struct PhotoWheelLab: View {
             items: month?.photos ?? (stressTest ? media.library.items : book?.photos ?? []),
             startPhotoID: start,
             scopeTitle: month?.title ?? (stressTest ? wheelString("全部照片") : book?.coverTitle() ?? ""),
-            monthKey: month?.monthKey
+            monthKey: month?.monthKey,
+            deleteSession: options.string("mode") == "clean" ? .cleanupCategory(.all) : .standalone
         )
         ZStack {
             Stage.night.bg.color.ignoresSafeArea()

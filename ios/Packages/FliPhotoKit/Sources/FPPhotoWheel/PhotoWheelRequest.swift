@@ -31,6 +31,27 @@ extension PhotoWheelRequest {
         if case .cleanupCategory(let category) = deleteSession { return CleanupSource(category) }
         return .oneByOne
     }
+
+    /// Viewing (a day of the calendar, a whole book, a widget day) or cleaning (the cleanup page's
+    /// "全部", "逐张翻看本月").
+    public var mode: WheelMode { deleteSession.isCleanup ? .clean : .view }
+}
+
+/// What a wheel is for (Android `WheelMode`). [view]: looking at photos: no 留着 / 待删, no swipe to
+/// pick, no comparison, no cleanup tips, no "推荐" order. [clean]: the one-by-one cleanup with all
+/// of those. Both start by date.
+public enum WheelMode: Sendable, Hashable {
+    case view, clean
+
+    /// Swipes, the 留着 / 待删 buttons, the comparison and the tips.
+    public var decides: Bool { self == .clean }
+
+    /// The orders the sort menu offers, in menu order.
+    public var orders: [PhotoWheelOrder] {
+        decides ? [.newestFirst, .largestFirst, .recommended] : [.newestFirst, .largestFirst]
+    }
+
+    public var defaultOrder: PhotoWheelOrder { .newestFirst }
 }
 
 /// The photo wheel's sort choices. Date breaks score and size ties, newest first.
