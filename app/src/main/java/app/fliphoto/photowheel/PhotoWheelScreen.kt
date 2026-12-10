@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Delete
@@ -64,7 +62,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.R
+import app.fliphoto.cleanup.PassingTip
 import app.fliphoto.cleanup.ReviewBar
+import app.fliphoto.cleanup.countTouches
 import app.fliphoto.compare.Comparison
 import app.fliphoto.compare.PhotoCompareScreen
 import app.fliphoto.data.AtelierStore
@@ -186,7 +186,6 @@ fun PhotoWheelScreen(
     SideEffect {
         stage.rotation = { rotation.value }
         stage.quarterTurn = orientation.isLandscape
-        stage.onDecision = { store.setWheelTipSeen() }
     }
 
     val currentOnBack by rememberUpdatedState(onBack)
@@ -335,7 +334,8 @@ fun PhotoWheelScreen(
         modifier
             .fillMaxSize()
             .drawBehind { drawRect(Stage.Night.bg) }
-            .onSizeChanged { stage.container = Size(it.width.toFloat(), it.height.toFloat()) },
+            .onSizeChanged { stage.container = Size(it.width.toFloat(), it.height.toFloat()) }
+            .countTouches(),
     ) {
         // Everything that belongs to the wheel: blurred and faded behind the detail view.
         WheelStageLayer(stage) {
@@ -385,58 +385,80 @@ fun PhotoWheelScreen(
                 }
             }
 
-            // Compare, the first-time tip, 留着 / 待删 and the review bar at the bottom: clear of
-            // the wheel's centre label ("N 张相似").
-            BottomWheelControls(
-                quarter = quarter,
-                modifier = Modifier
+            // Compare, 留着 / 待删 and the review bar at the bottom, clear of the wheel's centre
+            // label ("N 张相似"); the one-time tips float above them.
+            Box(
+                Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
                     .padding(start = 14.dp, end = 14.dp, bottom = 18.dp),
             ) {
-                CompareControl(
-                    wheel = wheel,
-                    model = model,
-                    stage = stage,
-                    quarter = quarter,
-                    rotation = { rotation.value },
-                    modifier = Modifier,
-                    onCompare = {
-                        haptics.tapClick()
-                        comparison = it
-                    },
-                )
-                if (!empty && !initialLoad && !store.wheelTipSeen) {
-                    WheelTip(quarter, rotation = { rotation.value })
+                BottomWheelControls(quarter = quarter) {
+                    CompareControl(
+                        wheel = wheel,
+                        model = model,
+                        stage = stage,
+                        quarter = quarter,
+                        rotation = { rotation.value },
+                        modifier = Modifier,
+                        onCompare = {
+                            haptics.tapClick()
+                            comparison = it
+                        },
+                    )
+                    if (!empty && !initialLoad) {
+                        DecisionButtons(stage, quarter, rotation = { rotation.value })
+                    }
+                    ReviewBar(
+                        queue = deleteQueue,
+                        store = store,
+                        active = active,
+                        onReview = {
+                            haptics.tapClick()
+                            currentOnReview()
+                        },
+                        modifier = Modifier.turnInPlace(quarter) { rotation.value },
+                        atmosphere = Stage.Night,
+                        showTip = false,
+                        leading = {
+                            if (stage.undoable != null) {
+                                StageIconButton(
+                                    Icons.AutoMirrored.Outlined.Undo,
+                                    stringResource(R.string.cleanup_undo_last),
+                                    onClick = {
+                                        haptics.tapClick()
+                                        stage.undoLast()
+                                    },
+                                    atmosphere = Stage.Night,
+                                    size = 48.dp,
+                                )
+                            }
+                        },
+                    )
                 }
+                // The two one-time tips float above the controls and take no room, so nothing moves
+                // when they come or go.
                 if (!empty && !initialLoad) {
-                    DecisionButtons(stage, quarter, rotation = { rotation.value })
+                    val tipTurn = Modifier.turnInPlace(quarter) { rotation.value }
+                    PassingTip(
+                        show = active && !store.wheelTipSeen,
+                        onShown = store::setWheelTipSeen,
+                        text = stringResource(R.string.cleanup_wheel_tip),
+                        ink = Stage.Night.ink,
+                        fill = Stage.Night.chromeFill,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        turn = tipTurn,
+                    )
+                    PassingTip(
+                        show = active && !deleteQueue.isEmpty && !store.markTipSeen,
+                        onShown = store::setMarkTipSeen,
+                        text = stringResource(R.string.cleanup_mark_tip),
+                        ink = Stage.Night.bg,
+                        fill = Color.White,
+                        modifier = Modifier.align(Alignment.TopCenter),
+                        turn = tipTurn,
+                    )
                 }
-                ReviewBar(
-                    queue = deleteQueue,
-                    store = store,
-                    active = active,
-                    onReview = {
-                        haptics.tapClick()
-                        currentOnReview()
-                    },
-                    modifier = Modifier.turnInPlace(quarter) { rotation.value },
-                    atmosphere = Stage.Night,
-                    leading = {
-                        if (stage.undoable != null) {
-                            StageIconButton(
-                                Icons.AutoMirrored.Outlined.Undo,
-                                stringResource(R.string.cleanup_undo_last),
-                                onClick = {
-                                    haptics.tapClick()
-                                    stage.undoLast()
-                                },
-                                atmosphere = Stage.Night,
-                                size = 48.dp,
-                            )
-                        }
-                    },
-                )
             }
         }
 
@@ -737,21 +759,6 @@ internal fun Modifier.turnInPlace(quarter: Boolean, angle: () -> Float): Modifie
 }
 
 // ---------------------------------------------------------------------------- chrome
-
-/** "左滑留着，右滑待删，也可以点下面的按钮。" until the first keep or delete. */
-@Composable
-private fun WheelTip(quarter: Boolean, rotation: () -> Float) {
-    Text(
-        text = stringResource(R.string.cleanup_wheel_tip),
-        style = Stage.body(13.sp, Stage.Night.ink),
-        textAlign = TextAlign.Center,
-        modifier = Modifier
-            .turnInPlace(quarter, rotation)
-            .widthIn(max = 300.dp)
-            .background(Stage.Night.chromeFill, RoundedCornerShape(14.dp))
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-    )
-}
 
 /** 留着 and 待删: the left and the right swipe as buttons. */
 @Composable
