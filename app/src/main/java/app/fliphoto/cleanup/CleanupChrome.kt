@@ -202,20 +202,22 @@ internal fun PickThumb(
     favorite: Boolean = false,
     showMark: Boolean = true,
     dimPicked: Boolean = true,
+    scale: Float = 1f,
 ) {
-    Box(modifier.clip(RoundedCornerShape(6.dp))) {
+    val corner = RoundedCornerShape(6.dp * scale)
+    Box(modifier.clip(corner)) {
         PhotoThumb(photo, cellPx, Modifier.fillMaxSize())
         if (pending && dimPicked) {
-            Box(Modifier.fillMaxSize().background(Color(0x59000000)).border(3.dp, Stage.Delete, RoundedCornerShape(6.dp)))
+            Box(Modifier.fillMaxSize().background(Color(0x59000000)).border(3.dp * scale, Stage.Delete, corner))
         }
         if (favorite) {
             Icon(
                 Icons.Rounded.Star, stringResource(R.string.cleanup_badge_favorite), tint = Stage.Favorite,
-                modifier = Modifier.align(Alignment.TopStart).padding(5.dp).size(18.dp)
-                    .background(Color(0x66000000), CircleShape).padding(2.dp),
+                modifier = Modifier.align(Alignment.TopStart).padding(5.dp * scale).size(18.dp * scale)
+                    .background(Color(0x66000000), CircleShape).padding(2.dp * scale),
             )
         }
-        if (showMark) PickMark(pending, Modifier.align(Alignment.TopEnd).padding(6.dp))
+        if (showMark) PickMark(pending, Modifier.align(Alignment.TopEnd).padding(6.dp * scale), scale)
         if (badge != null) {
             val (text, fill, ink) = when (badge) {
                 is ThumbBadge.Keep -> Triple(stringResource(badge.reason.badge), Stage.Keep.copy(alpha = 0.9f), Color.White)
@@ -223,16 +225,16 @@ internal fun PickThumb(
                 ThumbBadge.Suggested -> Triple(stringResource(R.string.cleanup_badge_suggested), Color.White.copy(alpha = 0.88f), Stage.Delete)
             }
             Text(
-                text, style = badgeStyle(color = ink), maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomStart).padding(5.dp)
-                    .background(fill, RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 3.dp),
+                text, style = badgeStyle(11.sp * scale, ink), maxLines = 1,
+                modifier = Modifier.align(Alignment.BottomStart).padding(5.dp * scale)
+                    .background(fill, RoundedCornerShape(50)).padding(horizontal = 7.dp * scale, vertical = 3.dp * scale),
             )
         }
         if (caption != null) {
             Text(
-                caption, style = badgeStyle(), maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp)
-                    .background(Color(0x8C000000), RoundedCornerShape(50)).padding(horizontal = 6.dp, vertical = 2.dp),
+                caption, style = badgeStyle(11.sp * scale), maxLines = 1,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp * scale)
+                    .background(Color(0x8C000000), RoundedCornerShape(50)).padding(horizontal = 6.dp * scale, vertical = 2.dp * scale),
             )
         }
     }
@@ -240,18 +242,18 @@ internal fun PickThumb(
 
 /** Top-right circle of a pickable photo: hollow when not picked, red with a tick when picked. */
 @Composable
-internal fun PickMark(picked: Boolean, modifier: Modifier = Modifier) {
+internal fun PickMark(picked: Boolean, modifier: Modifier = Modifier, scale: Float = 1f) {
     Box(
         modifier
-            .size(22.dp)
+            .size(22.dp * scale)
             .clip(CircleShape)
             .then(
                 if (picked) Modifier.background(Stage.Delete)
-                else Modifier.background(Color(0x22000000)).border(2.dp, Color.White.copy(alpha = 0.92f), CircleShape),
+                else Modifier.background(Color(0x22000000)).border(2.dp * scale, Color.White.copy(alpha = 0.92f), CircleShape),
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (picked) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+        if (picked) Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(15.dp * scale))
     }
 }
 

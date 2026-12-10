@@ -61,4 +61,55 @@ class KeepSuggestionTest {
         assertEquals(19f, shotScore(10f, 12f), 0.001f)
         assertEquals(28f, shotScore(10f, 48f), 0.001f)
     }
+
+    @Test
+    fun undoingSuggestionsTakesBackOnlyWhatTheButtonPicked() {
+        // 1 was picked by hand before; the button adds 2, 3 and 4.
+        var pending = setOf(1L)
+        val (batch, picks) = SuggestionBatch().adopt(listOf(1, 2, 3, 4), pending)
+        assertEquals(listOf(2L, 3L, 4L), picks)
+        pending = pending + picks
+        assertTrue(batch.undoable(pending))
+        assertEquals(setOf(2L, 3L, 4L), batch.undo(pending).toSet())
+    }
+
+    @Test
+    fun photosTouchedByHandKeepTheUsersChoice() {
+        var pending = emptySet<Long>()
+        var (batch, picks) = SuggestionBatch().adopt(listOf(2, 3, 4), pending)
+        pending = pending + picks
+        // The user unpicks 3, unpicks then re-picks 4, and picks 9 (not suggested) by hand.
+        batch = batch.touched(3); pending = pending - 3
+        batch = batch.touched(4); pending = pending - 4
+        batch = batch.touched(4); pending = pending + 4
+        batch = batch.touched(9); pending = pending + 9
+        val undone = batch.undo(pending)
+        assertEquals(listOf(2L), undone)
+        pending = pending - undone.toSet()
+        assertEquals(setOf(4L, 9L), pending)
+    }
+
+    @Test
+    fun nothingToUndoOnceEveryButtonPickIsGone() {
+        val (batch, _) = SuggestionBatch().adopt(listOf(5, 6), emptySet())
+        // Both were taken out elsewhere (e.g. on the review page).
+        assertTrue(batch.undo(emptySet()).isEmpty())
+        assertTrue(!batch.undoable(emptySet()))
+        assertEquals(batch, SuggestionBatch.decode(batch.encode()))
+    }
+
+    @Test
+    fun groupPageShowsThreeColumnsOnAPhoneAndMoreOnWiderScreens() {
+        val gap = 4f
+        assertEquals(3, groupColumns(379f, gap)) // phone upright
+        assertEquals(3, groupColumns(320f, gap)) // small phone: never fewer than three
+        assertEquals(6, groupColumns(800f, gap)) // tablet upright
+        for (width in listOf(500f, 700f, 900f, 1200f)) {
+            val columns = groupColumns(width, gap)
+            val cell = (width - gap * (columns - 1)) / columns
+            assertTrue("cell $cell at $width", cell in 100f..150f)
+        }
+        assertEquals(1f, thumbScale(80f), 0.001f)
+        assertEquals(1.3f, thumbScale(200f), 0.001f)
+    }
 }

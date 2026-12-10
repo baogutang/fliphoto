@@ -262,7 +262,8 @@
         <item quantity="one">Select suggested (%1$,d · about %2$s)</item>
         <item quantity="other">Select suggested (%1$,d · about %2$s)</item>
     </plurals>
-    <string name="cleanup_unselect_page">Clear selection on this page</string>
+    <string name="cleanup_unselect_page">Undo select suggested</string>
+    <string name="cleanup_suggested_all_picked">All suggested photos are selected</string>
     <plurals name="cleanup_group_head_similar">
         <item quantity="one">%1$,d similar</item>
         <item quantity="other">%1$,d similar</item>
@@ -339,5 +340,6 @@
     <string name="cleanup_leave_review">Review</string>
     <string name="cleanup_leave_discard">Discard picks</string>
     <string name="cleanup_wheel_tip">Swipe left to keep, right to mark for deletion, or use the buttons below.</string>
-    <string name="cleanup_mark_button">Delete</string>
+    <string name="cleanup_mark_button">To delete</string>
+    <string name="cleanup_unmark_button">Unmark</string>
 </resources>

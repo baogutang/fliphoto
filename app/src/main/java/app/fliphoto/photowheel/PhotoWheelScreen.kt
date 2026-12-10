@@ -893,6 +893,7 @@ private fun DetailLayer(
                 },
                 onDelete = { stage.deleteFromDetail() },
                 rotation = rotation,
+                pickWording = true,
                 modifier = Modifier
                     .centeredAt(DetailLayout.ActionBarCenterY, 1f - 2f * DetailLayout.SideInset)
                     .then(chromeAlpha),

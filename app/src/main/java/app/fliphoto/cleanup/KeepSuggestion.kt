@@ -3,6 +3,7 @@ package app.fliphoto.cleanup
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import app.fliphoto.R
+import kotlin.math.roundToInt
 
 /** Why a photo of a group is suggested to stay. The first that applies wins. */
 enum class KeepReason(@StringRes val badge: Int) {
@@ -57,3 +58,47 @@ internal fun pickBest(ids: List<Long>, score: (Long) -> Float?): Long? {
 /** Score of a shot as the similar index ranks a group: sharpness plus up to 18 for resolution (24 MP and up). */
 internal fun shotScore(sharpness: Float, megapixels: Float): Float =
     sharpness + (megapixels.coerceIn(0f, 24f) / 24f) * 18f
+
+/**
+ * The picks "select suggested" made on one page, minus every photo the user has touched by hand
+ * since (picked, unpicked or switched in the comparison): undoing the button takes back exactly
+ * these and leaves the user's own choices alone.
+ */
+internal data class SuggestionBatch(val ids: Set<Long> = emptySet()) {
+    /** Photos the button picks now: suggested ones not picked yet. They join the batch. */
+    fun adopt(suggested: List<Long>, pending: Set<Long>): Pair<SuggestionBatch, List<Long>> {
+        val picks = suggested.filter { it !in pending }.distinct()
+        return SuggestionBatch(ids + picks) to picks
+    }
+
+    /** The user decided [id] by hand: it is theirs from now on. */
+    fun touched(id: Long): SuggestionBatch = if (id in ids) SuggestionBatch(ids - id) else this
+
+    /** What undoing takes out of the picks: the batch photos still picked. */
+    fun undo(pending: Set<Long>): List<Long> = ids.filter { it in pending }
+
+    /** Something the button picked is still picked, so it can be undone. */
+    fun undoable(pending: Set<Long>): Boolean = ids.any { it in pending }
+
+    fun encode(): LongArray = ids.toLongArray()
+
+    companion object {
+        fun decode(saved: LongArray): SuggestionBatch = SuggestionBatch(saved.toSet())
+    }
+}
+
+/**
+ * Columns of the group page for a content [width] (dp): three on a phone held upright, and on
+ * wider screens as many as keep each photo about as big as there (never fewer than three).
+ */
+internal fun groupColumns(width: Float, gap: Float, target: Float = GroupCellTarget): Int {
+    if (width <= 0f) return MinGroupColumns
+    val fit = ((width + gap) / (target + gap)).roundToInt()
+    return fit.coerceAtLeast(MinGroupColumns)
+}
+
+/** Size of marks and badges on a [cell] (dp) wide photo, relative to the 92 dp they were drawn for. */
+internal fun thumbScale(cell: Float): Float = (cell / 92f).coerceIn(1f, 1.3f)
+
+internal const val GroupCellTarget = 124f
+internal const val MinGroupColumns = 3

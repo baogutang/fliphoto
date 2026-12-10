@@ -20,6 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +39,7 @@ import app.fliphoto.cleanup.CleanupPage
 import app.fliphoto.cleanup.CleanupQuestion
 import app.fliphoto.cleanup.CleanupSource
 import app.fliphoto.cleanup.SuggestedGroup
+import app.fliphoto.cleanup.SuggestionBatch
 import app.fliphoto.cleanup.burstPhotoGroups
 import app.fliphoto.cleanup.burstIds
 import app.fliphoto.cleanup.BurstShot
@@ -143,6 +146,10 @@ internal fun CleanupGroupsRoute(route: Route.CleanupGroups, app: AppState) {
     val data = (if (route.category == CleanupCategory.Bursts) app.groupedBursts else app.groupedSimilar).takeIf { ready }
     var compared by remember { mutableStateOf<SuggestedGroup?>(null) }
     var preview by remember { mutableStateOf<Photo?>(null) }
+    // What "select suggested" picked here; a photo the user decides by hand anywhere on this page
+    // (tap, comparison, preview) leaves it.
+    var batch by rememberSaveable(stateSaver = SuggestionBatchSaver) { mutableStateOf(SuggestionBatch()) }
+    val touched: (Long) -> Unit = { batch = batch.touched(it) }
     val active = app.nav.top == route
     Box(Modifier.fillMaxSize()) {
         CleanupGroupsPage(
@@ -155,6 +162,9 @@ internal fun CleanupGroupsRoute(route: Route.CleanupGroups, app: AppState) {
             onReview = app::openReview,
             onCompare = { compared = it },
             onPreview = { preview = it },
+            batch = batch,
+            onBatch = { batch = it },
+            onTouched = touched,
         )
         // A group that changed under the comparison (photos deleted elsewhere) closes it.
         val shown = compared?.let { c -> data?.groups?.firstOrNull { it.group.bestId == c.group.bestId } ?: c }
@@ -176,6 +186,7 @@ internal fun CleanupGroupsRoute(route: Route.CleanupGroups, app: AppState) {
                     ),
                     isPending = { it in pending },
                     onToggle = { photo ->
+                        touched(photo.id)
                         if (photo.id in app.deleteQueue.pendingIds) app.deleteQueue.unmark(photo.id)
                         else app.deleteQueue.mark(photo, source)
                     },
@@ -185,7 +196,7 @@ internal fun CleanupGroupsRoute(route: Route.CleanupGroups, app: AppState) {
             }
         }
         NightWhile(app, active, shown != null || preview != null)
-        CleanupPreview(app, preview, CleanupSource.of(route.category)) { preview = null }
+        CleanupPreview(app, preview, CleanupSource.of(route.category), onTouched = touched) { preview = null }
     }
 }
 
@@ -247,11 +258,18 @@ private fun NightWhile(app: AppState, active: Boolean, night: Boolean) {
 }
 
 /**
- * The photo detail over a cleanup page (touch and hold on a photo). Its 留着 / 删除 only take the
- * photo out of or into the picks ([source]: where; null keeps the one it had); nothing is deleted.
+ * The photo detail over a cleanup page (touch and hold on a photo). Its 留着 takes the photo out
+ * of the picks, 待删 / 取消待删 puts it in or takes it out ([source]: where; null keeps the one it
+ * had); nothing is deleted. [onTouched] hears of each such choice.
  */
 @Composable
-private fun CleanupPreview(app: AppState, photo: Photo?, source: CleanupSource?, onClosed: () -> Unit) {
+private fun CleanupPreview(
+    app: AppState,
+    photo: Photo?,
+    source: CleanupSource?,
+    onTouched: (Long) -> Unit = {},
+    onClosed: () -> Unit,
+) {
     val shown = photo?.takeIf { it.id in app.library.accessibleIds } ?: return
     val rise = remember(shown.id) { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -275,13 +293,17 @@ private fun CleanupPreview(app: AppState, photo: Photo?, source: CleanupSource?,
             isMarkedForDelete = shown.id in queue.pendingIds,
             onDismiss = onClosed,
             onKeep = {
+                onTouched(shown.id)
                 queue.unmark(shown.id)
                 sink()
             },
             onDelete = {
-                if (shown.id !in queue.pendingIds) queue.mark(shown, source ?: queue.sourceOf(shown.id))
+                onTouched(shown.id)
+                if (shown.id in queue.pendingIds) queue.unmark(shown.id)
+                else queue.mark(shown, source ?: queue.sourceOf(shown.id))
                 sink()
             },
+            pickWording = true,
         )
     }
 }
@@ -356,3 +378,8 @@ internal fun EmptyCleanupHome(app: AppState) {
         )
     }
 }
+
+private val SuggestionBatchSaver = Saver<SuggestionBatch, LongArray>(
+    save = { it.encode() },
+    restore = { SuggestionBatch.decode(it) },
+)

@@ -245,7 +245,8 @@
     <plurals name="cleanup_select_suggested">
         <item quantity="other">按建议勾选（%1$,d 张 · 约 %2$s）</item>
     </plurals>
-    <string name="cleanup_unselect_page">取消本页勾选</string>
+    <string name="cleanup_unselect_page">撤销按建议勾选</string>
+    <string name="cleanup_suggested_all_picked">建议删的都已勾选</string>
     <plurals name="cleanup_group_head_similar">
         <item quantity="other">%1$,d 张相似</item>
     </plurals>
@@ -313,4 +314,5 @@
     <string name="cleanup_leave_discard">放弃勾选</string>
     <string name="cleanup_wheel_tip">左滑留着，右滑待删，也可以点下面的按钮。</string>
     <string name="cleanup_mark_button">待删</string>
+    <string name="cleanup_unmark_button">取消待删</string>
 </resources>
