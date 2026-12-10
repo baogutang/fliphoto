@@ -59,9 +59,18 @@ internal fun similarSelection(items: List<Photo>, groups: List<SimilarGroup>): S
     return SimilarSelection(CleanupSelection(photos, photos.sumOf { if (it.id in best) 0L else it.sizeBytes }), groups)
 }
 
-/** Near-identical shots shown together on a group page: in capture order, [bestId] the best shot. */
+/**
+ * Near-identical shots shown together on a group page: in capture order, [bestId] the best shot,
+ * [sharpness] its score per photo where known. [bestIsSharpest]: the best was picked with every
+ * photo's sharpness at hand (otherwise the page does not call it the sharpest).
+ */
 @Immutable
-internal data class PhotoGroup(val photos: List<Photo>, val bestId: Long, val sharpness: Map<Long, Float> = emptyMap())
+internal data class PhotoGroup(
+    val photos: List<Photo>,
+    val bestId: Long,
+    val sharpness: Map<Long, Float> = emptyMap(),
+    val bestIsSharpest: Boolean = true,
+)
 
 /** One group with what the page suggests keeping. */
 @Immutable
@@ -102,8 +111,9 @@ internal fun burstPhotoGroups(items: List<Photo>, scoreOf: (Long) -> Float?): Li
     return bursts.mapNotNull { ids ->
         val photos = ids.mapNotNull(byId::get).sortedWith(captureOrder)
         if (photos.size < 2) return@mapNotNull null
-        val best = pickBest(photos.map { it.id }) { id -> scoreOf(id) ?: byId[id]?.let { shotScore(0f, it.megapixels) } }
-        PhotoGroup(photos, best ?: photos.first().id)
+        val scores = photos.mapNotNull { p -> scoreOf(p.id)?.let { p.id to it } }.toMap()
+        val best = pickBest(photos.map { it.id }) { id -> scores[id] ?: byId[id]?.let { shotScore(0f, it.megapixels) } }
+        PhotoGroup(photos, best ?: photos.first().id, scores, bestIsSharpest = scores.size == photos.size)
     }.sortedByDescending { it.photos.last().dateMillis }
 }
 
@@ -113,7 +123,8 @@ internal fun suggestGroups(groups: List<PhotoGroup>, favorites: Set<Long>, cover
     val suggested = ArrayList<Photo>()
     var count = 0
     for (g in groups) {
-        val s = suggestGroup(g.photos.map { it.id }, g.bestId, favorites, covers)
+        val reason = if (g.bestIsSharpest) KeepReason.Best else KeepReason.Suggested
+        val s = suggestGroup(g.photos.map { it.id }, g.bestId, favorites, covers, reason)
         out += SuggestedGroup(g, s)
         count += g.photos.size
         val delete = s.delete.toHashSet()

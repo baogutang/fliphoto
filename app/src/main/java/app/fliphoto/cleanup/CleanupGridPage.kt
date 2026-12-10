@@ -138,12 +138,14 @@ internal fun CleanupGridPage(
                 if (photo.id in queue.pendingIds) queue.unmark(photo.id) else queue.mark(photo, source)
             }
             val currentPreview = rememberUpdatedState(onPreview)
+            val currentFavorites = rememberUpdatedState(favorites)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = state,
                 modifier = Modifier.fillMaxSize().dragPick(
                     state, scope, data.photos, indexById,
                     isPicked = { it in queue.pendingIds },
+                    skip = { it in currentFavorites.value },
                     onTap = toggle,
                     onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
                     onPreview = { currentPreview.value(it) },
@@ -218,7 +220,8 @@ internal fun CleanupGridPage(
  * The grid's own touch handling: tap = [onTap]; touch and hold = [onPreview] on release, unless
  * the finger then moved to other photos, in which case everything between the first and the
  * current photo takes the opposite of the first photo's state ([apply]) and photos the finger
- * left again go back to how they were. Near the top or bottom edge the grid scrolls on its own.
+ * left again go back to how they were; photos [skip] says no to (favourites) are never picked
+ * this way. Near the top or bottom edge the grid scrolls on its own.
  */
 private fun Modifier.dragPick(
     state: LazyGridState,
@@ -226,6 +229,7 @@ private fun Modifier.dragPick(
     photos: List<Photo>,
     indexById: Map<Long, Int>,
     isPicked: (Long) -> Boolean,
+    skip: (Long) -> Boolean,
     onTap: (Photo) -> Unit,
     onLongPress: () -> Unit,
     onPreview: (Photo) -> Unit,
@@ -285,6 +289,8 @@ private fun Modifier.dragPick(
             for ((i, want) in targets) {
                 val photo = photos[i]
                 original.getOrPut(i) { isPicked(photo.id) }
+                // Dragging never picks a favourite (a tap still can); it can take one out.
+                if (want && skip(photo.id)) continue
                 if (want != isPicked(photo.id)) (if (want) pick else unpick) += photo
             }
             apply(pick, unpick)

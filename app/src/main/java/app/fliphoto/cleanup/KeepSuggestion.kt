@@ -10,6 +10,9 @@ enum class KeepReason(@StringRes val badge: Int) {
     Favorite(R.string.cleanup_keep_favorite),
     Cover(R.string.cleanup_keep_cover),
     Best(R.string.cleanup_keep_best),
+
+    /** The keeper chosen without sharpness data (a burst not analysed yet): no claim to be sharpest. */
+    Suggested(R.string.cleanup_keep_suggested),
 }
 
 /** What a group page suggests for one group: [keep] stays, [delete] may go. Nothing is marked by it. */
@@ -20,7 +23,8 @@ internal data class GroupSuggestion(val keep: Map<Long, KeepReason>, val delete:
  * The keep rule of the group pages (similar photos and bursts):
  *  1. every favourite of the group stays;
  *  2. every photo used as a day cover or a book cover stays;
- *  3. when neither applies, the group's best shot stays ([bestId], else its first photo);
+ *  3. when neither applies, the group's best shot stays ([bestId], marked [bestReason]; else its
+ *     first photo, marked [KeepReason.Suggested]);
  *  4. so at least one photo always stays; everything else is suggested for deletion.
  */
 internal fun suggestGroup(
@@ -28,6 +32,7 @@ internal fun suggestGroup(
     bestId: Long?,
     favorites: Set<Long>,
     covers: Set<Long>,
+    bestReason: KeepReason = KeepReason.Best,
 ): GroupSuggestion {
     if (ids.isEmpty()) return GroupSuggestion(emptyMap(), emptyList())
     val keep = LinkedHashMap<Long, KeepReason>()
@@ -37,7 +42,10 @@ internal fun suggestGroup(
             in covers -> keep[id] = KeepReason.Cover
         }
     }
-    if (keep.isEmpty()) keep[bestId?.takeIf { it in ids } ?: ids.first()] = KeepReason.Best
+    if (keep.isEmpty()) {
+        val best = bestId?.takeIf { it in ids }
+        if (best != null) keep[best] = bestReason else keep[ids.first()] = KeepReason.Suggested
+    }
     return GroupSuggestion(keep, ids.filter { it !in keep })
 }
 
@@ -58,6 +66,38 @@ internal fun pickBest(ids: List<Long>, score: (Long) -> Float?): Long? {
 /** Score of a shot as the similar index ranks a group: sharpness plus up to 18 for resolution (24 MP and up). */
 internal fun shotScore(sharpness: Float, megapixels: Float): Float =
     sharpness + (megapixels.coerceIn(0f, 24f) / 24f) * 18f
+
+/**
+ * What "select suggested" picks in one group right now: its photos suggested for deletion that are
+ * not picked yet, minus any that is a favourite or a cover at this moment (the suggestion may have
+ * been worked out before that changed), and never all that is left: when the picks would leave the
+ * group with nothing kept, the one [preference] rates highest (else the first) is spared.
+ */
+internal fun pickSuggested(
+    groupIds: List<Long>,
+    suggestedDelete: List<Long>,
+    pending: Set<Long>,
+    favorites: Set<Long>,
+    covers: Set<Long>,
+    preference: (Long) -> Float? = { null },
+): List<Long> {
+    val picks = suggestedDelete.filterTo(ArrayList()) { it !in pending && it !in favorites && it !in covers }
+    if (picks.isEmpty()) return picks
+    val chosen = picks.toHashSet()
+    if (groupIds.all { it in pending || it in chosen }) {
+        var spare = picks.first()
+        var best = preference(spare) ?: Float.NEGATIVE_INFINITY
+        for (id in picks) {
+            val p = preference(id) ?: continue
+            if (p > best) {
+                spare = id
+                best = p
+            }
+        }
+        picks.remove(spare)
+    }
+    return picks
+}
 
 /**
  * The picks "select suggested" made on one page, minus every photo the user has touched by hand
