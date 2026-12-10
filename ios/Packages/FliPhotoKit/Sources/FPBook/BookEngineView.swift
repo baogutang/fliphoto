@@ -1012,7 +1012,11 @@ extension BookEngineView {
         let grid = CalendarGrid(geometry: g)
         let raster = cache.photoSpread(for: page)
         let rasterScale: CGFloat = raster.map { CGFloat($0.left.width) / CGFloat(g.h) } ?? config.displayScale
-        let line = max(1 / max(rasterScale, 1), 0.0021 * g.unit)
+        // Spelled out step by step: Swift 6.1 calls the one-line form ambiguous.
+        let pixelsPerPoint: CGFloat = max(rasterScale, 1)
+        let onePixel: CGFloat = 1 / pixelsPerPoint
+        let thinnestLine: CGFloat = CGFloat(0.0021 * g.unit)
+        let line: CGFloat = max(onePixel, thinnestLine)
         let sideways = abs(sin(pose.angle)) > 0.5
         var cells: [BookBurstCell] = []
         for cover in config.content.covers(for: month) {
