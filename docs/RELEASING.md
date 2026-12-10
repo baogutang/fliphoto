@@ -67,7 +67,7 @@ gh secret set ANDROID_KEY_PASSWORD
 
 1. 从 `main` 拉出分支（比如 `fix/bump-1.0.0`），修改 `app/build.gradle.kts`：
    - `versionName`：例如 `"1.0.0"`。预发布用 `"1.0.0-rc.1"`、`"1.0.0-beta.1"`。
-   - `versionCode`：必须比上一版大（当前 0.9.0 对应 900，建议按 主×10000+次×100+修订 递增，1.0.0 即 10000）。
+   - `versionCode`：必须比上一版大（当前 0.9.2 对应 902，建议按 主×10000+次×100+修订 递增，1.0.0 即 10000）。
 2. iOS 的版本也一起改（`ios/FliPhoto.xcodeproj` 里的 `MARKETING_VERSION` 和 `CURRENT_PROJECT_VERSION`）。发版校验只对 Android 的 `versionName` 严格检查，iOS 不一致只会给出警告。
 3. 提交、开 PR、等 CI 通过后合入 `main`。
 4. 在 `main` 的最新提交上打 tag 并推送，tag 必须是 `v` 加上 `versionName`：

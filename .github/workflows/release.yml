@@ -127,6 +127,8 @@ jobs:
               --out "dist/FliPhoto-${VERSION}-android.apk" \
               "$aligned"
             "$build_tools/apksigner" verify --verbose "dist/FliPhoto-${VERSION}-android.apk"
+            # apksigner may leave a v4 signature file next to the APK; it is not a release asset.
+            rm -f dist/*.idsig
 
             cp "$aab_in" "dist/FliPhoto-${VERSION}-android.aab"
             jarsigner \
