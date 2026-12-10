@@ -48,7 +48,7 @@ public struct CleanupCategoryScreen: View {
         self.onReview = onReview
     }
 
-    public static func title(for category: CleanupCategory) -> String {
+    nonisolated public static func title(for category: CleanupCategory) -> String {
         switch category {
         case .all: String(localized: "全部", bundle: .module)
         case .similar: String(localized: "相似照片", bundle: .module)

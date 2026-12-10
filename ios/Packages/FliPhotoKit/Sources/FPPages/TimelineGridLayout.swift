@@ -3,7 +3,7 @@ import UIKit
 
 /// A grid cell's place, plus whether its badges show.
 final class TimelineCellAttributes: UICollectionViewLayoutAttributes {
-    var badgeAlpha: CGFloat = 1
+    nonisolated(unsafe) var badgeAlpha: CGFloat = 1
 
     override func copy(with zone: NSZone? = nil) -> Any {
         let copy = super.copy(with: zone)
@@ -19,7 +19,7 @@ final class TimelineCellAttributes: UICollectionViewLayoutAttributes {
 
 /// A month header's place, plus how far it has folded into its one-line form (0 … 1).
 final class TimelineHeaderAttributes: UICollectionViewLayoutAttributes {
-    var compact: CGFloat = 0
+    nonisolated(unsafe) var compact: CGFloat = 0
 
     override func copy(with zone: NSZone? = nil) -> Any {
         let copy = super.copy(with: zone)
