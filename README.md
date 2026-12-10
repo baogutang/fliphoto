@@ -90,14 +90,18 @@ One tap on the grid button and the month bursts open: every photo flies out of i
   <img src="docs/media/burst.gif" alt="A month book bursting into the photo grid and gathering back in FliPhoto" width="300">
 </p>
 
-### The photo wheel and cleanup
+### Viewing and cleanup
 
-Tap a day, a month, or your whole library to enter a pure-black photo wheel built for fast browsing and calm decluttering:
+**Viewing.** Tap a day in the book and that day opens in a pure-black photo wheel made for looking: photos run in date order, swipes never mark anything, and the detail view offers Favorite, Share and Delete (one photo at a time, through the system's own confirmation).
 
-- **Drag right to remove.** Pull any photo to the right to queue it for removal, undo mistakes on the spot, and watch the live tally of how much storage you will reclaim before anything is touched.
-- **Sort with intent.** Switch between recommended order, date, and file size.
-- **Compare similar shots.** Near-duplicate photos are grouped on-device so you can inspect them side by side and keep the sharpest one in a single tap.
-- **Focused cleanup buckets.** Jump straight into similar photos, screenshots, long videos, large files, or bursts, and review your progress on a year-by-month cleanup heatmap with total space freed.
+**Cleanup, one month at a time.** Start from **Clean up November** on a book page, **Clean up 2026** on a year book's cover, **Clean up "Travel"** for your own books, or any month in the cleanup history. Everything below then covers just that month, year or book.
+
+- **Clear by kind first.** Similar photos, screenshots, long videos (60 s or longer), large files (20 MB or larger) and bursts, each with its count and the space it would free.
+- **Similar photos and bursts in groups.** Every group comes with a suggested photo to keep (the sharpest, a favorite or the book's cover). Select all suggestions at once, compare shots side by side or up close, and change the pick with a tap.
+- **Grid multi-select.** Tap to select, touch and hold to view, hold and drag to select a run of photos (click and drag with a trackpad on iPad). One tap selects a month's screenshots and skips your favorites.
+- **Then go through the rest one by one.** **Go through this month** opens the wheel in cleanup mode: drag a photo right to pick it, left to keep it, sorted by date, size or a recommended order. FliPhoto remembers what you have already looked at in each book and month and picks up at the first photo you have not seen.
+- **Nothing is deleted until you review.** Picks collect on a Review page with an estimate of the space they free. Take any photo out with a tap, then move the whole batch to Recently Deleted at once. Leaving a page never deletes anything.
+- **Cleanup history.** A year-by-month heatmap of the space you have freed; tap a month to continue where you stopped.
 
 ### Detail, timeline, keepsakes, and widgets
 
@@ -114,7 +118,7 @@ FliPhoto treats your library as strictly private property.
 - **Zero network permissions on Android.** The Android package declares neither `INTERNET` nor `ACCESS_NETWORK_STATE`—even transitive network permissions from libraries are stripped in [`app/src/main/AndroidManifest.xml`](app/src/main/AndroidManifest.xml).
 - **Offline by design on iOS and iPadOS.** FliPhoto writes no networking code of its own. Thumbnails and browsing never touch the network; if you store photos in iCloud, full-resolution originals are fetched on demand by the system only when you zoom into a photo in Detail view, and you can turn that off in Settings.
 - **Nothing leaves your phone.** No accounts, no ads, no analytics, no paywalls. Similar-photo grouping runs locally on your device, and partial photo access (Android 14+ selected photos and iOS Limited Library) is supported.
-- **No permanent deletion inside the app.** Queued items stay undoable until you confirm. When you commit a cleanup, FliPhoto hands the request to the operating system's own confirmation dialog and moves photos to system **Trash / Recently Deleted**, where they remain recoverable for 30 days.
+- **No permanent deletion inside the app.** Picks stay undoable until you confirm them on the Review page, and leaving a page never deletes anything. Each batch then goes through the operating system's own confirmation dialog and moves to system **Trash / Recently Deleted**, where photos remain recoverable for 30 days.
 
 To report a security issue privately, see [`SECURITY.md`](SECURITY.md).
 
