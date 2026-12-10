@@ -141,36 +141,15 @@ final class FliPhotoUITests: FliPhotoUITestCase {
 
     func testBookToWheelDeleteUndoAndStats() {
         launchDemo()
-        _ = waitForElement("home.wheel")
-        homeFocusedBookCoordinate().tap()
+        openBookOnFullMonth()
 
-        let bookPage = waitForElement("book.page")
-        // Wait for the book's first-open auto-flip to land on a month spread (page >= 1).
-        waitForCondition(description: "book to auto-open to a month spread") {
-            guard let status = self.parseBookPage(bookPage) else { return false }
-            return status.page >= 1
-        }
+        // A day of the calendar only shows photos: cleaning goes through the month's cleanup page
+        // and its one-by-one wheel.
+        let clean = waitForElement("book.clean")
+        attachScreenshot(named: "book_month_ready")
+        clean.tap()
+        waitForElement("cleanup.onebyone").tap()
 
-        // If we landed past January, flip one page back to a full calendar month so there are plenty of photos.
-        if let status = parseBookPage(bookPage), status.page > 1 {
-            let targetPage = status.page - 1
-            drag(
-                from: windowCoordinate(dx: 0.24, dy: 0.50),
-                to: windowCoordinate(dx: 0.76, dy: 0.50),
-                pressDuration: 0.02,
-                velocity: .default
-            )
-            waitForCondition(description: "book flips back to full month page \(targetPage)") {
-                self.parseBookPage(bookPage)?.page == targetPage
-            }
-        }
-
-        let photoDay = elements(identifierPrefix: "book.day.photo.").firstMatch
-        XCTAssertTrue(photoDay.waitForExistence(timeout: Self.defaultTimeout), "Expected a day cell with photos")
-        attachScreenshot(named: "book_day_ready")
-        photoDay.tap()
-
-        // Wait for the curtain transition into the photo wheel.
         let card = waitForElement("wheel.card", timeout: 12)
         var initialStatus: WheelStatus?
         waitForCondition(description: "photo wheel to populate items") {
@@ -257,6 +236,7 @@ final class FliPhotoUITests: FliPhotoUITestCase {
 
         // Navigate back to Home -> Settings -> Cleanup History and verify cumulative stats increased.
         waitForElement("wheel.back").tap()
+        waitForElement("cleanup.back").tap()
         _ = waitForElement("book.page")
         waitForElement("book.back").tap()
         _ = waitForElement("home.wheel")
@@ -481,10 +461,12 @@ final class FliPhotoUITests: FliPhotoUITestCase {
         XCTAssertTrue(monthCell.isEnabled, "Heatmap month cell should be enabled")
         attachScreenshot(named: "cleanup_stats")
 
+        // A month of the record opens that month's cleanup page.
         monthCell.tap()
-        _ = waitForElement("wheel.card")
-        attachScreenshot(named: "cleanup_stats_month_wheel")
-        waitForElement("wheel.back").tap()
+        _ = waitForElement("cleanup.onebyone")
+        XCTAssertFalse(element("cleanup.row.all").exists, "A month lists its five kinds, not 全部")
+        attachScreenshot(named: "cleanup_stats_month_page")
+        waitForElement("cleanup.back").tap()
         _ = waitForElement("stats.count")
         assertRunningForeground()
     }

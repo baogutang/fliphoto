@@ -131,6 +131,109 @@ final class CleanupUITests: FliPhotoUITestCase {
         assertRunningForeground()
     }
 
+    // MARK: - A month of the book: its cleanup page, a kind within it, the one-by-one progress
+
+    func testBookMonthCleanupPageGroupsAndProgress() {
+        launchDemo(extraArguments: chinese)
+        // This month: the demo's newest photos start with a burst.
+        openBookOnFullMonth(false)
+        let clean = waitForElement("book.clean")
+        XCTAssertTrue(clean.label.hasPrefix("清理") && clean.label.hasSuffix("月"), "Got '\(clean.label)'")
+        let month = String(clean.label.dropFirst(2))
+        clean.tap()
+
+        // 清理十二月 · 2026 年 12 月 · 共 N 项 · 已看 0 / N; five kinds, no 全部, then 逐张翻看本月.
+        let title = waitForElement("cleanup.title")
+        XCTAssertEqual(title.label, "清理\(month)")
+        let subtitle = waitForElement("cleanup.subtitle")
+        waitForCondition(description: "the month is counted") { subtitle.label.contains(" 月 · 共 ") }
+        for kind in ["similar", "bursts", "screenshots", "longvideos", "largefiles"] {
+            _ = waitForElement("cleanup.row.\(kind)")
+        }
+        XCTAssertFalse(element("cleanup.row.all").exists, "A month lists its five kinds, not 全部")
+        let progress = waitForElement("cleanup.progress")
+        XCTAssertTrue(progress.label.hasPrefix("已看 0 / "), "Got '\(progress.label)'")
+        XCTAssertFalse(element("cleanup.restart").exists)
+        attachScreenshot(named: "month_page")
+
+        // A kind within the month: its own title, groups of this month only.
+        let bursts = element("cleanup.row.bursts")
+        waitForCondition(timeout: 20, description: "this month's bursts are counted") { bursts.isEnabled }
+        bursts.tap()
+        let groupsTitle = waitForElement("groups.title")
+        XCTAssertEqual(groupsTitle.label, "\(month) · 连拍")
+        let firstGroupPhoto = picks(in: "groups.grid").firstMatch
+        XCTAssertTrue(firstGroupPhoto.waitForExistence(timeout: Self.defaultTimeout))
+        _ = waitForElement("groups.adopt")
+        attachScreenshot(named: "month_groups")
+        waitForElement("groups.back").tap()
+
+        // 逐张翻看本月: the cleaning wheel; a 留着 counts as looked at.
+        waitForElement("cleanup.onebyone").tap()
+        let card = waitForElement("wheel.card", timeout: 12)
+        waitForCondition(description: "the month's wheel starts on its newest photo") {
+            self.parseWheelStatus(card)?.index == 1
+        }
+        waitForElement("wheel.keep").tap()
+        waitForCondition(description: "留着 moves on") { self.parseWheelStatus(card)?.index == 2 }
+        waitForElement("wheel.back").tap()
+        waitForCondition(description: "one looked at") { progress.label.hasPrefix("已看 1 / ") }
+        let restart = waitForElement("cleanup.restart")
+        attachScreenshot(named: "month_page_progress")
+
+        // Again: on the first photo not looked at; 从头再看一遍: from the top, the record kept.
+        waitForElement("cleanup.onebyone").tap()
+        waitForCondition(description: "resumes after the one looked at") { self.parseWheelStatus(card)?.index == 2 }
+        waitForElement("wheel.back").tap()
+        restart.tap()
+        waitForCondition(description: "starts over from the top") { self.parseWheelStatus(card)?.index == 1 }
+        waitForElement("wheel.back").tap()
+        waitForCondition(description: "starting over keeps the record") { progress.label.hasPrefix("已看 1 / ") }
+        assertRunningForeground()
+    }
+
+    // MARK: - A day of the calendar opens the wheel for looking only
+
+    func testCalendarDayOpensTheWheelForViewing() {
+        launchDemo(extraArguments: chinese)
+        openBookOnFullMonth()
+        let photoDay = elements(identifierPrefix: "book.day.photo.").firstMatch
+        XCTAssertTrue(photoDay.waitForExistence(timeout: Self.defaultTimeout), "Expected a day cell with photos")
+        photoDay.tap()
+
+        let card = waitForElement("wheel.card", timeout: 12)
+        waitForCondition(description: "the wheel is filled") { (self.parseWheelStatus(card)?.total ?? 0) >= 1 }
+        XCTAssertFalse(element("wheel.keep").exists, "No 留着 when only looking")
+        XCTAssertFalse(element("wheel.mark").exists, "No 待删 when only looking")
+
+        // By date or by size; no 推荐.
+        waitForElement("wheel.sort").tap()
+        _ = waitForElement("wheel.sort.newestfirst")
+        XCTAssertTrue(element("wheel.sort.largestfirst").exists)
+        XCTAssertFalse(element("wheel.sort.recommended").exists, "No 推荐 when only looking")
+        attachScreenshot(named: "view_wheel_sort")
+        waitForElement("wheel.sort.newestfirst").tap()
+        waitForDisappearance(element("wheel.sort.largestfirst"), description: "the menu closes")
+
+        // A sideways drag into the trash corner picks nothing.
+        dragSelectedPhotoToTrash(card: card)
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: 1.2)
+        XCTAssertEqual(parseWheelStatus(card)?.pending, 0, "A swipe must not pick when only looking")
+        XCTAssertFalse(element("cleanup.review").exists)
+        attachScreenshot(named: "view_wheel")
+
+        // The photo opened from here: 收藏, 分享, 删除, no 留着.
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        _ = waitForElement("detail.media")
+        _ = waitForElement("detail.delete")
+        XCTAssertFalse(element("detail.keep").exists, "No 留着 on a photo opened only to look at")
+        waitForElement("detail.back").tap()
+        waitForElement("wheel.back").tap()
+        _ = waitForElement("book.page")
+        XCTAssertFalse(element("leave.title").exists)
+        assertRunningForeground()
+    }
+
     // MARK: - Helpers
 
     private func picks(in grid: String) -> XCUIElementQuery {

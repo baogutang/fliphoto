@@ -99,6 +99,12 @@ final class PointerKeyboardUITests: FliPhotoUITestCase {
             waitForCondition(description: "trackpad swipe spins the photo wheel") { self.parseWheelStatus(card)?.index != stepped }
         }
         attachScreenshot(named: "pointer_wheel_scrolled")
+
+        // A day of the calendar is for looking: a sideways trackpad swipe picks nothing.
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).scroll(byDeltaX: 320, deltaY: 0)
+        pause(1.2)
+        XCTAssertEqual(parseWheelStatus(card)?.pending, 0, "A sideways swipe must not pick in view mode")
+        XCTAssertFalse(element("cleanup.review").exists)
         assertRunningForeground()
     }
 
