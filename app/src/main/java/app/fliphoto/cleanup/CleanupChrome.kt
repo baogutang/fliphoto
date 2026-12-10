@@ -1,6 +1,18 @@
 package app.fliphoto.cleanup
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -67,7 +79,9 @@ import app.fliphoto.stage.Stage
 import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.rememberLocalizedFormats
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** As a pill's minimum width: as wide as its slot allows. */
 internal val FullWidth = 2000.dp
@@ -93,7 +107,7 @@ internal fun CleanupPaperPage(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().countTouches()) {
         PaperBackdrop()
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 16.dp)) {
             StageIconButton(
@@ -118,8 +132,9 @@ internal fun PageHint(text: String, modifier: Modifier = Modifier) {
 
 /**
  * "待删 N 项 · 约 X · 去复核" at the bottom of every cleanup page while anything is pending; a tap
- * opens the review page. On the first pick ever, a one-time tip above it says that nothing has been
- * deleted yet. Only the screen on top ([active]) shows the tip.
+ * opens the review page. On the first pick ever, a passing tip above it says that nothing has been
+ * deleted yet ([PassingTip]: once, only on the screen on top ([active])); [showTip] false leaves
+ * that tip to the caller.
  */
 @Composable
 internal fun ReviewBar(
@@ -129,36 +144,15 @@ internal fun ReviewBar(
     onReview: () -> Unit,
     modifier: Modifier = Modifier,
     atmosphere: Stage.Atmosphere = Stage.Paper,
+    showTip: Boolean = true,
     leading: @Composable () -> Unit = {},
 ) {
     val count = queue.pending.size
     val formats = rememberLocalizedFormats()
-    var tip by remember { mutableStateOf(false) }
-    LaunchedEffect(count > 0, active) {
-        if (count > 0 && active && !store.markTipSeen) {
-            store.setMarkTipSeen()
-            tip = true
-            delay(6000)
-            tip = false
-        }
-    }
     // Keeps the last numbers while it slides away.
     val last = remember { arrayOf("") }
     if (count > 0) last[0] = pluralStringResource(R.plurals.cleanup_review_bar, count, count, formats.size(queue.pendingBytes))
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AnimatedVisibility(tip && count > 0, enter = fadeIn(tween(180)), exit = fadeOut(tween(160))) {
-            Text(
-                stringResource(R.string.cleanup_mark_tip),
-                style = Stage.body(13.sp, if (atmosphere.isDark) Stage.Night.bg else Color.White),
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .widthIn(max = 320.dp)
-                    .background(if (atmosphere.isDark) Color.White else Stage.Keep, RoundedCornerShape(14.dp))
-                    .clickable(interactionSource = null, indication = null) { tip = false }
-                    .padding(horizontal = 14.dp, vertical = 9.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
+    Box(modifier) {
         AnimatedVisibility(
             count > 0,
             enter = slideInVertically(spring(0.8f, 500f)) { it / 2 } + fadeIn(tween(160)) + scaleIn(initialScale = 0.9f),
@@ -177,7 +171,111 @@ internal fun ReviewBar(
                 )
             }
         }
+        if (showTip) PassingTip(
+            show = count > 0 && active && !store.markTipSeen,
+            onShown = store::setMarkTipSeen,
+            text = stringResource(R.string.cleanup_mark_tip),
+            ink = if (atmosphere.isDark) Stage.Night.bg else Color.White,
+            fill = if (atmosphere.isDark) Color.White else Stage.Keep,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
+}
+
+/** Touches on the cleanup screens, counted so a passing tip can step aside at the next one. */
+internal object CleanupTouches {
+    var count by mutableIntStateOf(0)
+        private set
+
+    fun touched() {
+        count++
+    }
+}
+
+/** Counts every touch that starts here ([CleanupTouches]); the touch itself goes on untouched. */
+internal fun Modifier.countTouches(): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        CleanupTouches.touched()
+    }
+}
+
+/** How long a passing tip stays when nothing is touched. */
+internal const val PassingTipMillis = 4000L
+
+/**
+ * A one-time tip. The first time [show] is true it appears and [onShown] records it as seen, so it
+ * never comes back; it fades out after [PassingTipMillis] or at the next touch on a cleanup screen,
+ * whichever comes first. It takes no room: it floats [gap] above where it is placed (centred), so
+ * nothing moves when it comes or goes ([turn] turns the tip itself upright in landscape). The fade
+ * follows the system animation scale (none when animations are off).
+ */
+@Composable
+internal fun PassingTip(
+    show: Boolean,
+    onShown: () -> Unit,
+    text: String,
+    ink: Color,
+    fill: Color,
+    modifier: Modifier = Modifier,
+    gap: Dp = 10.dp,
+    turn: Modifier = Modifier,
+) {
+    var visible by remember { mutableStateOf(false) }
+    val currentShow by rememberUpdatedState(show)
+    val currentOnShown by rememberUpdatedState(onShown)
+    LaunchedEffect(Unit) {
+        passTip(
+            show = snapshotFlow { currentShow },
+            touches = snapshotFlow { CleanupTouches.count },
+            onShown = { currentOnShown() },
+            setVisible = { visible = it },
+        )
+    }
+    val alpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(if (visible) 180 else 320),
+        label = "passingTip",
+    )
+    if (!visible && alpha == 0f) return
+    Text(
+        text,
+        style = Stage.body(13.sp, ink),
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .floatAbove(gap)
+            .then(turn)
+            .graphicsLayer { this.alpha = alpha }
+            .widthIn(max = 320.dp)
+            .background(fill, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/**
+ * One life of a passing tip: waits until [show] says yes, records it as seen ([onShown]), shows it,
+ * and hides it after [millis] or as soon as [touches] counts another touch.
+ */
+internal suspend fun passTip(
+    show: Flow<Boolean>,
+    touches: Flow<Int>,
+    onShown: () -> Unit,
+    setVisible: (Boolean) -> Unit,
+    millis: Long = PassingTipMillis,
+) {
+    show.first { it }
+    val start = touches.first()
+    onShown()
+    setVisible(true)
+    withTimeoutOrNull(millis) { touches.first { it != start } }
+    setVisible(false)
+}
+
+/** Lays the content out with no size of its own, centred on its spot and [gap] above it. */
+private fun Modifier.floatAbove(gap: Dp): Modifier = layout { measurable, constraints ->
+    val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = Constraints.Infinity))
+    layout(0, 0) { p.place(-p.width / 2, -p.height - gap.roundToPx()) }
 }
 
 /** What the corner of a thumbnail says. */

@@ -168,9 +168,6 @@ internal class CardStage(
     /** Nothing lifted, no transition: list edits may run. */
     val isIdle: Boolean get() = lifted == null
 
-    /** Called on every keep or delete decision (swipe, button or detail), e.g. to retire a tip. */
-    var onDecision: () -> Unit = {}
-
     /** Photos this wheel marked, oldest first: "undo last" only ever takes back this wheel's own. */
     private var ownMarks by mutableStateOf<List<Long>>(emptyList())
 
@@ -279,12 +276,8 @@ internal class CardStage(
         val delete = (x > DeleteAt * w && vx > FlingBack) || (vx > FlingDelete && x > 0.04f * w)
         val keep = !delete && ((x < -KeepAt * w && vx < -FlingBack) || (vx < -FlingDelete && x < -0.03f * w))
         when {
-            delete -> {
-                onDecision()
-                deleteLifted(vx)
-            }
+            delete -> deleteLifted(vx)
             keep -> {
-                onDecision()
                 val next = liftedIndex + 1
                 springBack(vx)
                 scope.launch { wheel.animateToIndex(next) }
@@ -298,7 +291,6 @@ internal class CardStage(
         if (lifted != null || wheel.isMoving) return
         val next = wheel.nearestIndex + 1
         if (model.entries.getOrNull(next - 1) == null) return
-        onDecision()
         haptics.wheelDetent(0.7f)
         scope.launch { wheel.animateToIndex(next) }
     }
@@ -308,7 +300,6 @@ internal class CardStage(
         if (lifted != null || wheel.isMoving) return
         val i = wheel.nearestIndex
         val e = model.entries.getOrNull(i) ?: return
-        onDecision()
         lift(e, i)
         glow = 0.7f
         deleteLifted(0f)
@@ -599,7 +590,6 @@ internal class CardStage(
     /** Detail 留着: close, then turn to the next photo. */
     fun keepFromDetail() {
         if (phase != DetailPhase.Open) return
-        onDecision()
         closeDetail(After.Next)
     }
 
@@ -607,7 +597,6 @@ internal class CardStage(
     fun deleteFromDetail() {
         if (phase != DetailPhase.Open) return
         val e = lifted ?: return
-        onDecision()
         val i = liftedIndex
         frozen = wheel.itemPose(i)
         feedbackDelete()
