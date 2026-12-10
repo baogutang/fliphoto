@@ -43,8 +43,10 @@ final class RouteEntry {
         self.route = route
         if case .photoWheel = route { wheelNavigation = PhotoWheelNavigation() }
         else { wheelNavigation = nil }
-        if case .detail = route { detailNavigation = PhotoDetailNavigation() }
-        else { detailNavigation = nil }
+        switch route {
+        case .detail, .cleanupPhoto, .cleanupCompare: detailNavigation = PhotoDetailNavigation()
+        default: detailNavigation = nil
+        }
         if case .bookGrid = route { timelineNavigation = TimelineNavigation() }
         else { timelineNavigation = nil }
         if case .book = route {
@@ -86,6 +88,8 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     private var burstStyle: BurstStyle {
         BurstStyle(rawValue: (model.options.string("burststyle") ?? "R").uppercased()) ?? .radial
     }
+    /// "还有 N 项待删" over the page being left (see ``pop(from:force:)``).
+    private var leaveQuestion: UIHostingController<AnyView>?
 
     init(model: AppModel, reduceMotion: Bool, orientation: StageOrientation, initialRoute: Route?) {
         self.model = model
@@ -113,9 +117,10 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         stack = [home]
         insert(home)
         mount(home)
+        model.topRoute = ObjectIdentifier(home)
         if let initialRoute {
-            model.enterDeleteSession(for: initialRoute)
             let entry = RouteEntry(initialRoute)
+            model.topRoute = ObjectIdentifier(entry)
             stack.append(entry)
             home.surface.isHidden = true
             insert(entry)
@@ -148,6 +153,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         super.viewDidLayoutSubviews()
         for entry in stack { layout(entry) }
         placeBackButton()
+        leaveQuestion?.view.frame = view.bounds
         if lastSize != .zero, lastSize != view.bounds.size { settleForGeometryChange() }
         lastSize = view.bounds.size
     }
@@ -254,6 +260,10 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func requestBack() {
+        if leaveQuestion != nil {
+            dismissLeaveQuestion()
+            return
+        }
         if let motion {
             guard motion.opening else { return }
             if !driver.isRunning, motion.style == .book {
@@ -270,7 +280,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
 
     func push(_ route: Route, from entry: RouteEntry, position: WheelItemPose?) {
         guard motion == nil, stack.last === entry else { return }
-        model.enterDeleteSession(for: route)
+        dismissLeaveQuestion()
         cancelAutoOpen()
         if let id = entry.route.bookID { model.bookState(for: id).prepareForNavigation() }
         if case .home = entry.route, position == nil { model.home.stopScrolling() }
@@ -285,8 +295,16 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         begin(under: entry, over: over, opening: true, position: position)
     }
 
-    func pop(from entry: RouteEntry) {
+    /// Goes back one page. Leaving the cleanup pages (to a page that is not one of them) with picks
+    /// still pending asks first, unless [force]: review them, or discard them and leave.
+    func pop(from entry: RouteEntry, force: Bool = false) {
         guard motion == nil, stack.last === entry, stack.count > 1 else { return }
+        let below = stack[stack.count - 2]
+        if !force, entry.route.asksBeforeLeaving, !below.route.isCleanupWork, !model.media.deleteQueue.isEmpty {
+            askBeforeLeaving(entry)
+            return
+        }
+        dismissLeaveQuestion()
         cancelAutoOpen()
         if let id = entry.route.bookID { model.bookState(for: id).prepareForNavigation() }
         begin(under: stack[stack.count - 2], over: entry, opening: false, position: nil)
@@ -295,7 +313,57 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
     func screenDataDisappeared(_ entry: RouteEntry) {
         guard stack.last === entry else { return }
         if motion != nil { requestBack() }
-        else { pop(from: entry) }
+        else { pop(from: entry, force: true) }
+    }
+
+    /// The review page, on top of wherever the user is (once); the last commit's report starts over.
+    func openReview(from entry: RouteEntry) {
+        dismissLeaveQuestion()
+        guard !(stack.last?.route.isCleanupBasket ?? false) else { return }
+        model.media.deleter.clearReport()
+        push(.cleanupBasket, from: entry, position: nil)
+    }
+
+    // MARK: Leaving cleanup with picks
+
+    private func askBeforeLeaving(_ entry: RouteEntry) {
+        guard leaveQuestion == nil else { return }
+        let question = CleanupLeaveQuestion(
+            count: model.media.deleteQueue.count,
+            onReview: { [weak self, weak entry] in
+                guard let self, let entry else { return }
+                self.openReview(from: entry)
+            },
+            onDiscard: { [weak self, weak entry] in
+                guard let self, let entry else { return }
+                self.dismissLeaveQuestion()
+                self.model.media.deleteQueue.clear()
+                self.pop(from: entry, force: true)
+            },
+            onStay: { [weak self] in self?.dismissLeaveQuestion() }
+        )
+        let host = UIHostingController(rootView: AnyView(question.stageOrientation(model.orientation)))
+        host.view.backgroundColor = .clear
+        host.view.frame = view.bounds
+        host.view.accessibilityViewIsModal = true
+        addChild(host)
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        leaveQuestion = host
+        entry.surface.accessibilityElementsHidden = true
+        if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .screenChanged, argument: host.view) }
+    }
+
+    private func dismissLeaveQuestion() {
+        guard let host = leaveQuestion else { return }
+        leaveQuestion = nil
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+        if motion == nil, let top = stack.last {
+            top.surface.accessibilityElementsHidden = false
+            if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+        }
     }
 
     // MARK: Widget Deep Link Navigation
@@ -541,6 +609,7 @@ final class RouteHostController: UIViewController, UIGestureRecognizerDelegate {
         CATransaction.commit()
         motion = nil
         if transition.style == .burst { placeBackButton() }
+        model.topRoute = ObjectIdentifier(visible)
         claimKeyboard()
         if case .home = visible.route { model.home.refreshWindowInsets() }
         model.nightStage = visible.route.isNight

@@ -13,7 +13,9 @@ import app.fliphoto.cleanup.CleanupCatalog
 import app.fliphoto.cleanup.CleanupCategory
 import app.fliphoto.cleanup.CleanupPage
 import app.fliphoto.cleanup.SimilarSelection
+import app.fliphoto.cleanup.similarPhotoGroups
 import app.fliphoto.cleanup.similarSelection
+import app.fliphoto.cleanup.suggestGroups
 import app.fliphoto.compare.Comparison
 import app.fliphoto.compare.PhotoCompareScreen
 import app.fliphoto.media.DeleteQueue
@@ -74,7 +76,7 @@ internal fun LabCleanup(env: LabEnv, page: String, onBack: () -> Unit) {
     val request = wheel
     if (request != null) {
         PhotoWheelScreen(request, env.store, env.haptics, env.sounds, queue, similar,
-            onBack = { wheel = null }, onCommitDeletes = { finished -> finished() })
+            onBack = { wheel = null }, onReview = {})
     } else if (page == "cleanupRecord") {
         val months = catalog?.months.orEmpty()
         val remaining = remember(months) { months.mapValues { it.value.size } }
@@ -90,12 +92,15 @@ internal fun LabCleanup(env: LabEnv, page: String, onBack: () -> Unit) {
                 app.fliphoto.stage.LocalizedFormats(context).monthYear(month.year, month.monthValue))
         }
     } else {
-        CleanupPage(catalog, selection, onBack) { category ->
+        val grouped = remember(selection) {
+            selection?.let { suggestGroups(similarPhotoGroups(env.photos, it.groups), emptySet(), emptySet()) }
+        }
+        CleanupPage(catalog, grouped, null, queue, env.store, active = true, onBack, onOpen = { category ->
             val data = if (category == CleanupCategory.Similar) selection?.selection else catalog?.selections?.get(category)
             if (data != null) {
                 val groups = selection?.groups?.takeIf { category == CleanupCategory.Similar || category == CleanupCategory.All }
                 wheel = PhotoWheelRequest(data.items, null, context.getString(category.title), groups)
             }
-        }
+        }, onReview = {})
     }
 }

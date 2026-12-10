@@ -169,6 +169,33 @@ class FliPhotoUITestCase: XCTestCase {
         return windowCoordinate(dx: dx, dy: 0.5)
     }
 
+    /// From home, opens the focused book and waits for its first-open flip to a month spread (this
+    /// month); with [fullMonth], past January it flips one page back so the month is a full one
+    /// with plenty of photo days.
+    @discardableResult
+    func openBookOnFullMonth(_ fullMonth: Bool = true) -> XCUIElement {
+        _ = waitForElement("home.wheel")
+        homeFocusedBookCoordinate().tap()
+        let bookPage = waitForElement("book.page")
+        waitForCondition(description: "book to auto-open to a month spread") {
+            guard let status = self.parseBookPage(bookPage) else { return false }
+            return status.page >= 1
+        }
+        if fullMonth, let status = parseBookPage(bookPage), status.page > 1 {
+            let targetPage = status.page - 1
+            drag(
+                from: windowCoordinate(dx: 0.24, dy: 0.50),
+                to: windowCoordinate(dx: 0.76, dy: 0.50),
+                pressDuration: 0.02,
+                velocity: .default
+            )
+            waitForCondition(description: "book flips back to full month page \(targetPage)") {
+                self.parseBookPage(bookPage)?.page == targetPage
+            }
+        }
+        return bookPage
+    }
+
     /// Swipes the photo wheel card into the right-edge trash zone.
     /// Starts near the leading quarter of `wheel.card` so horizontal travel reliably exceeds
     /// the 0.22 * unit armed threshold on both iPhone and iPad.

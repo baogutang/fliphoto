@@ -1,19 +1,6 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
-    "上次取消删除的 %lld 张已放回": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": { "stringUnit": { "state": "translated", "value": "Put back %lld item you didn’t delete last time" } },
-              "other": { "stringUnit": { "state": "translated", "value": "Put back %lld items you didn’t delete last time" } }
-            }
-          }
-        },
-        "zh-Hans": { "stringUnit": { "state": "translated", "value": "上次取消删除的 %lld 张已放回" } }
-      }
-    },
     "对比相似照片" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -38,12 +25,6 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "OK" } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "好" } }
-      }
-    },
-    "待删照片仍在队列中，你可以重试或撤销。" : {
-      "localizations" : {
-        "en" : { "stringUnit" : { "state" : "translated", "value" : "The photos are still queued. You can try again or undo." } },
-        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "待删照片仍在队列中，你可以重试或撤销。" } }
       }
     },
     "无法移到最近删除" : {
@@ -75,6 +56,18 @@
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Back" } },
         "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "返回" } }
+      }
+    },
+    "对比连拍照片" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Compare Burst Shots" } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "对比连拍照片" } }
+      }
+    },
+    "照片没有被删除，可以再试一次。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Nothing was deleted. You can try again." } },
+        "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "照片没有被删除，可以再试一次。" } }
       }
     }
   },

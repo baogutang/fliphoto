@@ -211,9 +211,12 @@ private struct BookChrome: View {
         else { Text("自动翻页", bundle: .module) }
     }
 
+    /// "清理八月" on a month; on the cover the whole book: "清理 2026 年" or "清理《旅行》".
     private func cleanLabel(_ month: MonthSpread?) -> Text {
-        if let month { Text("清理\(month.title)", bundle: .module) }
-        else { Text("清理相册", bundle: .module) }
+        let book = content.book
+        if let month { return Text("清理\(month.title)", bundle: .module) }
+        if book.kind == .year, let year = book.year { return Text("清理 \(String(year)) 年", bundle: .module) }
+        return Text("清理《\(book.title)》", bundle: .module)
     }
 }
 

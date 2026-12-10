@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.fliphoto.cleanup.isCleanupScreenshot
 import app.fliphoto.cleanup.recommendationScore
+import app.fliphoto.cleanup.recommendedOrder
 import app.fliphoto.data.Photo
 import app.fliphoto.media.SimilarGroup
 import app.fliphoto.stage.LocalizedFormats
@@ -34,6 +35,25 @@ data class PhotoWheelRequest(
 
 /** Order of the cards along the wheel (top to bottom). */
 enum class PhotoWheelOrder { Date, Size, Recommended }
+
+/**
+ * What a wheel is for. [View]: looking at photos (a day of the calendar): no 留着 / 待删, no swipe
+ * to pick, no cleanup tips, no "推荐" order. [Clean]: the one-by-one cleanup with all of those.
+ * Both start by date.
+ */
+enum class WheelMode {
+    View,
+    Clean;
+
+    /** Swipes, the 留着 / 待删 buttons, the comparison and the tips. */
+    val decides: Boolean get() = this == Clean
+
+    /** The orders the sort menu offers. */
+    val orders: List<PhotoWheelOrder>
+        get() = if (decides) PhotoWheelOrder.entries else PhotoWheelOrder.entries - PhotoWheelOrder.Recommended
+
+    val defaultOrder: PhotoWheelOrder get() = PhotoWheelOrder.Date
+}
 
 /**
  * One card on the wheel and everything its card and label show, worked out once per list change
@@ -194,6 +214,18 @@ internal class PhotoWheelModel private constructor(
         entries = buildVisible()
     }
 
+    /** Puts photos back (marks taken back elsewhere, e.g. on the review page). */
+    fun unhideAll(ids: Set<Long>) {
+        val back = ids.filterTo(HashSet()) { it in hidden }
+        if (back.isEmpty()) return
+        if (back.size <= 4) {
+            for (id in back) unhide(id)
+            return
+        }
+        hidden = hidden - back
+        entries = buildVisible()
+    }
+
     /** Puts one photo back at its place in the order. */
     fun unhide(id: Long) {
         if (id !in hidden) return
@@ -254,18 +286,26 @@ internal class PhotoWheelModel private constructor(
         val comparator = when (order) {
             PhotoWheelOrder.Date -> date
             PhotoWheelOrder.Size -> compareByDescending<Photo> { it.sizeBytes }.then(date)
-            PhotoWheelOrder.Recommended -> {
-                val scores = source.associate { p ->
+            PhotoWheelOrder.Recommended -> null
+        }
+        val all = if (comparator != null) {
+            source.sortedWith(comparator)
+        } else {
+            // Similar photos stay together, best shot first (recommendedOrder).
+            recommendedOrder(
+                source,
+                idOf = { it.id },
+                groupOf = groupById::get,
+                score = { p ->
                     val group = groupById[p.id]
-                    p.id to recommendationScore(
+                    recommendationScore(
                         group != null && group.bestId != p.id,
                         p.isCleanupScreenshot, p.isVideo, p.durationMs, p.sizeBytes,
                     )
-                }
-                compareByDescending<Photo> { scores.getValue(it.id) }.then(date)
-            }
+                },
+                newerFirst = date,
+            )
         }
-        val all = source.sortedWith(comparator)
         val r = HashMap<Long, Int>(all.size * 2)
         all.forEachIndexed { i, p -> r[p.id] = i }
         ordered = all

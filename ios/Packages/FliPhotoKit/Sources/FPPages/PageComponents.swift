@@ -196,8 +196,10 @@ final class PhotoTileView: UIView {
     private var requestGeneration = 0
     private let thumbnail = CALayer()
     private let videoDuration = UILabel()
+    private let showsDuration: Bool
 
-    init() {
+    init(showsDuration: Bool = true) {
+        self.showsDuration = showsDuration
         super.init(frame: .zero)
         backgroundColor = Stage.paper.inkFaint.withAlpha(0.25).uiColor
         isUserInteractionEnabled = false
@@ -222,7 +224,7 @@ final class PhotoTileView: UIView {
         self.photo = photo
         self.thumbnails = thumbnails
         videoDuration.text = photo.isVideo ? StageFormat.duration(photo.duration) : nil
-        videoDuration.isHidden = !photo.isVideo
+        videoDuration.isHidden = !photo.isVideo || !showsDuration
         setNeedsLayout()
     }
 

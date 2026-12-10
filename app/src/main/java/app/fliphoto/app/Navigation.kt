@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.fliphoto.cleanup.CleanupCategory
+import app.fliphoto.cleanup.CleanupScope
+import app.fliphoto.photowheel.WheelMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -14,9 +16,11 @@ import kotlinx.coroutines.launch
 /**
  * The screens of the app. No navigation library: a back stack of these, saved as strings.
  *
- *   首页 → 书 → 照片转盘（详情在转盘里）
+ *   首页 → 书 → 照片转盘（点日历的某一天：看图，详情在转盘里）
  *   首页 → 时间轴（详情在时间轴里）
- *   首页 / 书 → 照片转盘（清理：全部、一本书或一个月）
+ *   首页 → 清理（全部）/ 书 → 清理某月、清理整本 / 清理记录 → 清理某月（同一个分类页，带范围）
+ *   分类页 → 分组页（相似、连拍）/ 网格页（截图、长视频、大文件）/ 照片转盘（清理：全部或逐张翻看本范围）
+ *   任一清理页 → 复核待删
  *   首页长按书 → 封面选择
  *   首页 → 设置 → 年度影集（先选书）
  */
@@ -44,8 +48,24 @@ sealed interface Route {
         override val key: String get() = "settings"
     }
 
-    data object Cleanup : Route {
-        override val key: String get() = "cleanup"
+    /** The kinds of cleanup in [scope]: the whole library, a year, a month or a book. */
+    data class Cleanup(val scope: CleanupScope = CleanupScope.All) : Route {
+        override val key: String get() = if (scope.isAll) "cleanup" else "cleanup|${scope.encode()}"
+    }
+
+    /** Similar photos or bursts in [scope], one group per block (page A). */
+    data class CleanupGroups(val category: CleanupCategory, val scope: CleanupScope = CleanupScope.All) : Route {
+        override val key: String get() = "cleanupGroups|${category.name}" + if (scope.isAll) "" else "|${scope.encode()}"
+    }
+
+    /** Screenshots, long videos or large files in [scope] as a multi-select grid (page B). */
+    data class CleanupGrid(val category: CleanupCategory, val scope: CleanupScope = CleanupScope.All) : Route {
+        override val key: String get() = "cleanupGrid|${category.name}" + if (scope.isAll) "" else "|${scope.encode()}"
+    }
+
+    /** Everything marked for deletion, before it goes to the system (page C). */
+    data object CleanupBasket : Route {
+        override val key: String get() = "cleanupBasket"
     }
 
     data object CleanupRecord : Route {
@@ -78,7 +98,14 @@ sealed interface Route {
                 "wheel" -> WheelScope.decode(rest)?.let { Wheel(it) }
                 "timeline" -> Timeline
                 "settings" -> Settings
-                "cleanup" -> Cleanup
+                "cleanup" -> if (rest.isEmpty()) Cleanup() else CleanupScope.decode(rest)?.let { Cleanup(it) }
+                "cleanupGroups", "cleanupGrid" -> {
+                    val category = CleanupCategory.entries.firstOrNull { it.name == rest.substringBefore('|') } ?: return null
+                    val scopeKey = rest.substringAfter('|', "")
+                    val scope = if (scopeKey.isEmpty()) CleanupScope.All else CleanupScope.decode(scopeKey) ?: return null
+                    if (head == "cleanupGroups") CleanupGroups(category, scope) else CleanupGrid(category, scope)
+                }
+                "cleanupBasket" -> CleanupBasket
                 "cleanupRecord" -> CleanupRecord
                 "trashInfo" -> TrashInfo
                 "picker" -> Picker(rest)
@@ -93,27 +120,54 @@ sealed interface Route {
 /**
  * What the photo wheel shows. [bookId] null: the whole library. [month] null: the whole book.
  * [day] set: opened from that day of the calendar, starting on its first photo.
+ *
+ * [category] set: a cleanup wheel ([mode]). [CleanupCategory.All] with [bookId] / [year] / [month]
+ * is the one-by-one look at that scope ([cleanupScope]), starting on the first photo not decided
+ * yet, or on the first photo with [fromStart].
  */
 data class WheelScope(
     val bookId: String?, val year: Int?, val month: Int?, val day: Int?, val category: CleanupCategory? = null,
+    val fromStart: Boolean = false,
 ) {
-    fun encode(): String = listOf(bookId ?: "-", year ?: "-", month ?: "-", day ?: "-", category?.name ?: "-")
+    /** Viewing (from the calendar) or cleaning (from the cleanup pages). */
+    val mode: WheelMode get() = if (category != null) WheelMode.Clean else WheelMode.View
+
+    /** The cleanup scope a one-by-one wheel looks at; null for the other wheels. */
+    val cleanupScope: CleanupScope?
+        get() = if (category == CleanupCategory.All && day == null) CleanupScope(bookId, year, month) else null
+
+    fun encode(): String = listOf(bookId ?: "-", year ?: "-", month ?: "-", day ?: "-", category?.name ?: "-", if (fromStart) "1" else "-")
         .joinToString("~")
 
     companion object {
         fun decode(s: String): WheelScope? {
             val p = s.split('~')
-            if (p.size !in 4..5) return null
+            if (p.size !in 4..6) return null
             fun str(i: Int) = p.getOrNull(i)?.takeIf { it != "-" }
             return WheelScope(
                 str(0), str(1)?.toIntOrNull(), str(2)?.toIntOrNull(), str(3)?.toIntOrNull(),
                 CleanupCategory.entries.firstOrNull { it.name == str(4) },
+                fromStart = str(5) == "1",
             )
         }
 
         val All = WheelScope(null, null, null, null)
+
+        /** The one-by-one look at [scope] (the home page's "全部" is the library scope). */
+        fun cleanup(scope: CleanupScope, fromStart: Boolean = false) =
+            WheelScope(scope.bookId, scope.year, scope.month, null, CleanupCategory.All, fromStart)
     }
 }
+
+/**
+ * The screens where photos are picked for deletion. Leaving them for any other screen with picks
+ * still pending asks first (review or discard); moving between them keeps the picks. A viewing
+ * wheel picks nothing, so leaving it never asks, but it counts here so that coming back to it from
+ * the review page does not ask either.
+ */
+val Route.isCleanupWork: Boolean
+    get() = this is Route.Wheel || this is Route.Cleanup || this is Route.CleanupGroups ||
+        this is Route.CleanupGrid || this == Route.CleanupBasket
 
 /** How a screen comes in and goes out. */
 enum class Motion {

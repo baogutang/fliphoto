@@ -219,6 +219,7 @@ private fun AppContent(store: AtelierStore, haptics: HapticEngine, sounds: BookS
     BackHandler(enabled = nav.transit != null || nav.stack.size > 1) { nav.pop() }
 
     RouteHost(app)
+    LeaveCleanupQuestion(app)
 }
 
 // ---------------------------------------------------------------------- transitions
@@ -450,7 +451,7 @@ private fun SystemBarsFollow(app: AppState) {
         derivedStateOf {
             val t = app.nav.transit
             when {
-                app.detailNight -> true
+                app.detailNight || app.overlayNight -> true
                 t != null && t.motion == Motion.Curtain -> app.curtain.cover.value > 0.5f
                 else -> app.nav.stack.last() is Route.Wheel
             }
