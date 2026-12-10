@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -25,6 +26,10 @@ import app.fliphoto.R
 import app.fliphoto.book.BookScreen
 import app.fliphoto.book.rememberBookState
 import app.fliphoto.cleanup.CleanupCategory
+import app.fliphoto.cleanup.CleanupScope
+import app.fliphoto.cleanup.LibraryProgressKey
+import app.fliphoto.cleanup.firstUnseen
+import app.fliphoto.cleanup.photosInScope
 import app.fliphoto.data.BookCollection
 import app.fliphoto.data.BookKind
 import app.fliphoto.data.Photo
@@ -55,7 +60,7 @@ internal fun RouteContent(route: Route, app: AppState) {
         is Route.Wheel -> WheelRoute(route, app)
         Route.Timeline -> TimelineRoute(app)
         Route.Settings -> SettingsRoute(app)
-        Route.Cleanup -> CleanupRoute(app)
+        is Route.Cleanup -> CleanupRoute(route, app)
         is Route.CleanupGroups -> CleanupGroupsRoute(route, app)
         is Route.CleanupGrid -> CleanupGridRoute(route, app)
         Route.CleanupBasket -> CleanupBasketRoute(app)
@@ -97,7 +102,7 @@ private fun HomeRoute(app: AppState) {
         onPickCover = { book -> nav.push(Route.Picker(book.id)) },
         onOpenTimeline = { nav.push(Route.Timeline) },
         onOpenSettings = { nav.push(Route.Settings) },
-        onOpenCleanup = { nav.push(Route.Cleanup) },
+        onOpenCleanup = { nav.push(Route.Cleanup()) },
     )
 }
 
@@ -156,8 +161,9 @@ private fun BookRoute(route: Route.Book, app: AppState) {
                 nav.push(Route.Wheel(WheelScope(book.id, month.year, month.month, day)))
             },
             onOpenAllPhotos = { nav.push(Route.Timeline) },
+            // A month of the book, or the whole book: the kinds of cleanup in it.
             onCleanMonth = { month ->
-                nav.push(Route.Wheel(WheelScope(book.id, month?.year, month?.month, null)))
+                nav.push(Route.Cleanup(CleanupScope.forBook(book.id, book.kind, book.year, month?.year, month?.month)))
             },
             entrance = app.flight.entrance,
         )
@@ -180,6 +186,7 @@ private val SoftWhite = Color(0xB3FFFFFF)
 internal fun wheelData(app: AppState, scope: WheelScope, formats: LocalizedFormats): WheelData? {
     val context = app.context
     val res = context.resources
+    scope.cleanupScope?.takeUnless { it.isAll }?.let { return scopedWheelData(app, scope, it, formats) }
     val category = scope.category
     if (category != null) {
         val similar = app.similarCleanup
@@ -208,12 +215,9 @@ internal fun wheelData(app: AppState, scope: WheelScope, formats: LocalizedForma
     }
     val book: BookCollection = app.book(scope.bookId) ?: return null
     // The shelf rebuilds in the background. Use live membership for books the user can edit.
-    val customIds = if (book.kind == BookKind.CUSTOM) {
-        app.store.customBooks.firstOrNull { it.id == book.id }?.photoIds.orEmpty().toHashSet()
-    } else emptySet()
+    val members = app.bookMembers(book.id).orEmpty()
     fun currentMembers(photos: List<Photo>): List<Photo> = when (book.kind) {
-        BookKind.FAVORITES -> photos.filter { app.store.isFavorite(it.id) }
-        BookKind.CUSTOM -> photos.filter { it.id in customIds }
+        BookKind.FAVORITES, BookKind.CUSTOM -> photos.filter { it.id in members }
         else -> photos
     }
     if (scope.month != null) {
@@ -241,6 +245,38 @@ internal fun wheelData(app: AppState, scope: WheelScope, formats: LocalizedForma
             CurtainText(book.title, false, res.getQuantityString(R.plurals.cleanup_item_count, book.photos.size, book.photos.size), SoftWhite)
         },
     )
+}
+
+/**
+ * The one-by-one wheel of a month, a year or a book: its photos (picked ones stay off the wheel),
+ * starting on the newest one not decided yet ([firstUnseen]) unless asked to start from the top.
+ */
+private fun scopedWheelData(app: AppState, wheel: WheelScope, scope: CleanupScope, formats: LocalizedFormats): WheelData? {
+    val res = app.context.resources
+    val members = scope.bookId?.let { app.bookMembers(it) ?: return null }
+    val items = photosInScope(app.library.items, scope, members, { it.id }, { it.dateMillis })
+    // Read once, not followed: the progress moves with every decision on the wheel.
+    val start = if (wheel.fromStart) null else Snapshot.withoutReadObservation {
+        firstUnseen(items, app.progress.ledger.seen(scope.progressKey), app.deleteQueue.pendingIds, { it.id }, { it.dateMillis })?.id
+    }
+    val year = scope.year
+    val month = scope.month
+    val book = scope.bookId?.let(app::book)
+    return when {
+        year != null && month != null -> WheelData(
+            items, start, formats.month(month),
+            CurtainText(formats.digits(year), true, formats.month(month), Stage.monthColor(month)),
+        )
+        year != null -> WheelData(
+            items, start, formats.digits(year),
+            CurtainText(formats.digits(year), true, app.context.getString(R.string.all_year), SoftWhite),
+        )
+        book != null -> WheelData(
+            items, start, book.title,
+            CurtainText(book.title, false, res.getQuantityString(R.plurals.cleanup_item_count, items.size, items.size), SoftWhite),
+        )
+        else -> null
+    }
 }
 
 @Composable
@@ -281,6 +317,9 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
             val request = remember(data.items, data.startId, data.title, data.groups) {
                 PhotoWheelRequest(data.items, data.startId, data.title, data.groups)
             }
+            val mode = route.scope.mode
+            // Decisions on a cleanup wheel count toward its book's (or the library's) progress.
+            val progressKey = if (mode.decides) route.scope.cleanupScope?.progressKey ?: LibraryProgressKey else null
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = curtain.wheelAlpha() }) {
                 PhotoWheelScreen(
                     request = request,
@@ -289,10 +328,15 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
                     sounds = app.sounds,
                     deleteQueue = app.deleteQueue,
                     similar = app.similar,
-                    onBack = { if (nav.top == route) app.backFromCleanup() },
+                    // Viewing picks nothing, so leaving it never asks about picks.
+                    onBack = { if (nav.top == route) if (mode.decides) app.backFromCleanup() else nav.pop() },
                     onReview = app::openReview,
                     accessibleIds = accessibleIds,
                     active = nav.top == route,
+                    mode = mode,
+                    onDecided = { photo -> progressKey?.let { app.progress.record(it, photo) } },
+                    onUndone = { photo -> progressKey?.let { app.progress.forget(it, photo) } },
+                    onDeleteNow = { photo -> app.deleteFromTimeline(photo) {} },
                 )
             }
         }
@@ -351,7 +395,8 @@ private fun DetailOverlay(photo: Photo, app: AppState, onClosed: () -> Unit) {
             haptics = app.haptics,
             isMarkedForDelete = false,
             onDismiss = onClosed,
-            onKeep = { sink() },
+            // Only looking: no "留着", 删除 deletes this one photo through the system dialog.
+            onKeep = null,
             onDelete = {
                 app.deleteFromTimeline(photo, ::sink)
             },

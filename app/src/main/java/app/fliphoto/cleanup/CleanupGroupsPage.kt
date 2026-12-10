@@ -53,6 +53,7 @@ import app.fliphoto.stage.rememberLocalizedFormats
 internal fun CleanupGroupsPage(
     category: CleanupCategory,
     data: GroupedCleanup?,
+    title: String = stringResource(category.title),
     queue: DeleteQueue,
     store: AtelierStore,
     active: Boolean,
@@ -79,7 +80,7 @@ internal fun CleanupGroupsPage(
     // The suggestion counts as taken while the button's picks stand, or once all of it is picked.
     val adopted = undoable || (suggested.isNotEmpty() && open.isEmpty())
     CleanupPaperPage(
-        title = stringResource(category.title),
+        title = title,
         onBack = onBack,
         overlay = {
             ReviewBar(

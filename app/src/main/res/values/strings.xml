@@ -80,8 +80,38 @@
     <string name="month_year">%2$s %1$d</string>
     <string name="my_year">My %1$s</string>
     <string name="all_year">Full year</string>
-    <string name="clean_library">Clean up library</string>
     <string name="clean_month">Clean up %1$s</string>
+    <string name="clean_year">Clean up %1$s</string>
+    <string name="clean_book">Clean up “%1$s”</string>
+    <string name="cleanup_scope_year">%1$s</string>
+    <string name="cleanup_scope_book">“%1$s”</string>
+    <string name="cleanup_scope_title">%1$s · %2$s</string>
+    <plurals name="cleanup_scope_count">
+        <item quantity="one">%1$s · %2$,d item</item>
+        <item quantity="other">%1$s · %2$,d items</item>
+    </plurals>
+    <plurals name="cleanup_scope_total">
+        <item quantity="one">%1$,d item</item>
+        <item quantity="other">%1$,d items</item>
+    </plurals>
+    <string name="cleanup_scope_hint">Clear by kind first, then go through the rest one by one.</string>
+    <string name="cleanup_scope_seen">Looked at %1$s of %2$s</string>
+    <plurals name="cleanup_scope_trashed">
+        <item quantity="one">%1$,d moved to Recently Deleted</item>
+        <item quantity="other">%1$,d moved to Recently Deleted</item>
+    </plurals>
+    <string name="cleanup_one_by_one_month">Go through this month</string>
+    <string name="cleanup_one_by_one_year">Go through this year</string>
+    <string name="cleanup_one_by_one_book">Go through this book</string>
+    <plurals name="cleanup_one_by_one_open">
+        <item quantity="one">%1$,d not looked at yet · By date</item>
+        <item quantity="other">%1$,d not looked at yet · By date</item>
+    </plurals>
+    <string name="cleanup_one_by_one_done">All looked at · By date</string>
+    <string name="cleanup_restart">Start over</string>
+    <string name="cleanup_select_month_screenshots">Select this month’s screenshots (skips favorites)</string>
+    <string name="cleanup_unselect_month_screenshots">Unselect this month’s screenshots</string>
+    <string name="cleanup_no_month_screenshots">This month’s screenshots are all favorites</string>
     <string name="book_all_memories">All Memories</string>
     <string name="library">Photo library</string>
     <string name="resolution_unknown">Unknown resolution</string>

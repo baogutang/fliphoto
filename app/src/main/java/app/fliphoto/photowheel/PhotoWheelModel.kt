@@ -37,6 +37,25 @@ data class PhotoWheelRequest(
 enum class PhotoWheelOrder { Date, Size, Recommended }
 
 /**
+ * What a wheel is for. [View]: looking at photos (a day of the calendar): no 留着 / 待删, no swipe
+ * to pick, no cleanup tips, no "推荐" order. [Clean]: the one-by-one cleanup with all of those.
+ * Both start by date.
+ */
+enum class WheelMode {
+    View,
+    Clean;
+
+    /** Swipes, the 留着 / 待删 buttons, the comparison and the tips. */
+    val decides: Boolean get() = this == Clean
+
+    /** The orders the sort menu offers. */
+    val orders: List<PhotoWheelOrder>
+        get() = if (decides) PhotoWheelOrder.entries else PhotoWheelOrder.entries - PhotoWheelOrder.Recommended
+
+    val defaultOrder: PhotoWheelOrder get() = PhotoWheelOrder.Date
+}
+
+/**
  * One card on the wheel and everything its card and label show, worked out once per list change
  * (never while the wheel turns).
  */

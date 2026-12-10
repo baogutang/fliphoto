@@ -59,13 +59,15 @@ import androidx.compose.runtime.withFrameNanos
 /**
  * Page B: screenshots (by month), long videos and large files (largest first) as a grid where
  * nothing is picked on entry. A tap picks or unpicks; touch and hold shows the photo; hold, then
- * drag, picks (or unpicks) everything between. Screenshots also offer "older than 30 days" and a
- * whole month at a time; neither picks favourites.
+ * drag, picks (or unpicks) everything between. Screenshots also offer "older than 30 days" (within
+ * one month [scope]: the whole month) and a whole month at a time; neither picks favourites.
  */
 @Composable
 internal fun CleanupGridPage(
     category: CleanupCategory,
     data: GridSections?,
+    scope: CleanupScope = CleanupScope.All,
+    title: String = stringResource(category.title),
     favorites: Set<Long>,
     queue: DeleteQueue,
     store: AtelierStore,
@@ -80,7 +82,7 @@ internal fun CleanupGridPage(
     val pending = queue.pendingIds
     val now = remember { System.currentTimeMillis() }
     CleanupPaperPage(
-        title = stringResource(category.title),
+        title = title,
         onBack = onBack,
         overlay = {
             ReviewBar(
@@ -100,23 +102,26 @@ internal fun CleanupGridPage(
         val tip = stringResource(R.string.cleanup_grid_tip)
         PageHint(if (screenshots) tip else stringResource(R.string.cleanup_grid_largest_first, tip))
         if (screenshots) {
-            val old = remember(data, favorites) {
-                oldScreenshots(data.photos, now, favorites, { it.id }, { it.dateMillis })
+            // Within one month: the whole month; elsewhere: older than 30 days.
+            val month = scope.isMonth
+            val old = remember(data, favorites, scope) {
+                screenshotQuickPicks(data.photos, scope, now, favorites, { it.id }, { it.dateMillis })
             }
             val allPicked = old.isNotEmpty() && old.all { it.id in pending }
             Box(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
                 when {
                     old.isEmpty() -> StagePill(
-                        stringResource(R.string.cleanup_no_old_screenshots), {},
+                        stringResource(if (month) R.string.cleanup_no_month_screenshots else R.string.cleanup_no_old_screenshots), {},
                         Modifier.alpha(0.45f), minWidth = FullWidth,
                     )
                     allPicked -> StagePill(
-                        stringResource(R.string.cleanup_unselect_old_screenshots),
+                        stringResource(if (month) R.string.cleanup_unselect_month_screenshots else R.string.cleanup_unselect_old_screenshots),
                         { queue.unmarkAll(old.mapTo(HashSet()) { it.id }) },
                         minWidth = FullWidth,
                     )
                     else -> StagePill(
-                        pluralStringResource(R.plurals.cleanup_select_old_screenshots, old.size, old.size),
+                        if (month) stringResource(R.string.cleanup_select_month_screenshots)
+                        else pluralStringResource(R.plurals.cleanup_select_old_screenshots, old.size, old.size),
                         { queue.markAll(old, source) },
                         fill = Stage.Keep, ink = Color.White, minWidth = FullWidth,
                     )

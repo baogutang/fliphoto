@@ -12,12 +12,16 @@ import android.view.Display
 import android.widget.Toast
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.fliphoto.R
 import app.fliphoto.book.BookState
 import app.fliphoto.cleanup.CleanupCatalog
+import app.fliphoto.cleanup.CleanupProgress
+import app.fliphoto.cleanup.CleanupScope
+import app.fliphoto.cleanup.ScopedCleanup
 import app.fliphoto.cleanup.GroupedCleanup
 import app.fliphoto.cleanup.PhotoGroup
 import app.fliphoto.cleanup.SimilarSelection
@@ -86,6 +90,12 @@ class AppState(
     internal var groupedSimilar by mutableStateOf<GroupedCleanup?>(null)
     internal var groupedBursts by mutableStateOf<GroupedCleanup?>(null)
 
+    /** The pages of each month, year or book on the stack (see PrepareCleanup). */
+    internal val scoped = mutableStateMapOf<CleanupScope, ScopedCleanup>()
+
+    /** How far the one-by-one wheel has got in each book and month. */
+    internal val progress = CleanupProgress(context)
+
     /**
      * Open while leaving the cleanup screens with picks pending: what leaving does once the user
      * discards them. Null: no question open.
@@ -116,6 +126,20 @@ class AppState(
     private var autoOpenTouched = false
 
     fun book(id: String): BookCollection? = shelf?.firstOrNull { it.id == id }
+
+    /**
+     * The photos book [id] holds right now: its own list for a book the user edits (the shelf is
+     * rebuilt in the background), the current favourites for the favourites book. Null while the
+     * shelf is not there, or when the book is gone.
+     */
+    internal fun bookMembers(id: String): Set<Long>? {
+        val book = book(id) ?: return null
+        return when (book.kind) {
+            BookKind.CUSTOM -> store.customBooks.firstOrNull { it.id == id }?.photoIds?.toHashSet()
+            BookKind.FAVORITES -> store.favoriteIds.keys.toHashSet()
+            else -> book.photos.mapTo(HashSet()) { it.id }
+        }
+    }
 
     /** Where the book left the home wheel, for flying it back to the same place. */
     private var homePoseMemo: HomePoseMemo? = null
@@ -196,7 +220,10 @@ class AppState(
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
-    /** Delete from the timeline detail: this one photo, straight to the system confirmation. */
+    /**
+     * Delete from a detail outside cleanup (the timeline, a viewing wheel): this one photo,
+     * straight to the system confirmation.
+     */
     fun deleteFromTimeline(photo: Photo, onFinished: () -> Unit) {
         timelineQueue.clear()
         timelineQueue.mark(photo)
