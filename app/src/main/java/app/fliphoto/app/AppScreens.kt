@@ -1,6 +1,5 @@
 package app.fliphoto.app
 
-import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -46,7 +45,6 @@ import app.fliphoto.stats.TrashInfoPage
 import app.fliphoto.studio.YearbookStudioScreen
 import app.fliphoto.timeline.TimelineScreen
 import java.time.YearMonth
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -58,6 +56,9 @@ internal fun RouteContent(route: Route, app: AppState) {
         Route.Timeline -> TimelineRoute(app)
         Route.Settings -> SettingsRoute(app)
         Route.Cleanup -> CleanupRoute(app)
+        is Route.CleanupGroups -> CleanupGroupsRoute(route, app)
+        is Route.CleanupGrid -> CleanupGridRoute(route, app)
+        Route.CleanupBasket -> CleanupBasketRoute(app)
         Route.CleanupRecord -> CleanupRecordRoute(app)
         Route.TrashInfo -> TrashInfoPage { app.nav.pop() }
         is Route.Picker -> PickerRoute(route, app)
@@ -270,23 +271,9 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
             curtain.gateOpen = true
         }
     }
-    var sessionReady by remember(route.scope) { mutableStateOf(false) }
-    LaunchedEffect(route.scope) {
-        val restored = app.deleteQueue.enterSession(route.scope.encode())
-        val outOfScope = try {
-            app.restoreOutOfScopeMarks(route.scope, formats)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w("WheelRoute", "Could not check pending media access on entry", e)
-            0
-        }
-        app.showRestoredMarks(restored + outOfScope)
-        sessionReady = true
-    }
     Box(Modifier.fillMaxSize()) {
         CurtainLayer(curtain, rotation)
-        if (curtain.gateOpen && sessionReady) {
+        if (curtain.gateOpen) {
             if (data == null) {
                 if (shelf != null && route.scope.bookId != null) LaunchedEffect(Unit) { nav.pop() }
                 return@Box
@@ -302,9 +289,10 @@ private fun WheelRoute(route: Route.Wheel, app: AppState) {
                     sounds = app.sounds,
                     deleteQueue = app.deleteQueue,
                     similar = app.similar,
-                    onBack = { if (nav.top == route) nav.pop() },
-                    onCommitDeletes = { finished -> app.commitDeletes(route.scope, formats, finished) },
+                    onBack = { if (nav.top == route) app.backFromCleanup() },
+                    onReview = app::openReview,
                     accessibleIds = accessibleIds,
+                    active = nav.top == route,
                 )
             }
         }

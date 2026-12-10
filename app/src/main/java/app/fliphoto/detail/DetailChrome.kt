@@ -146,6 +146,7 @@ internal fun overlayTextShadow(): Shadow {
  * Bottom row: favourite (round, filled when favourite), share (round), "留着" (dark pill) and
  * "删除" (red pill; "撤销删除" when [markedForDelete]). Everything is at least 48dp high.
  * [rotation] turns each button's content upright in landscape; the buttons stay where they are.
+ * With [pickWording] (cleanup, where the red pill only picks) it reads "待删" / "取消待删".
  */
 @Composable
 fun DetailActionBar(
@@ -157,6 +158,7 @@ fun DetailActionBar(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     rotation: () -> Float = { 0f },
+    pickWording: Boolean = false,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -189,7 +191,14 @@ fun DetailActionBar(
             modifier = Modifier.weight(1f),
         )
         BarPill(
-            text = if (markedForDelete) stringResource(R.string.undo_delete) else stringResource(R.string.delete),
+            text = stringResource(
+                when {
+                    pickWording && markedForDelete -> R.string.cleanup_unmark_button
+                    pickWording -> R.string.cleanup_mark_button
+                    markedForDelete -> R.string.undo_delete
+                    else -> R.string.delete
+                },
+            ),
             icon = if (markedForDelete) Icons.AutoMirrored.Outlined.Undo else Icons.Outlined.Delete,
             fill = if (markedForDelete) Night.chromeFill else Stage.Delete,
             onClick = onDelete,

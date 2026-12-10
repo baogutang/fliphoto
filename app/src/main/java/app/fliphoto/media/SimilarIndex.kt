@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
+import app.fliphoto.cleanup.shotScore
 import app.fliphoto.data.Photo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -171,6 +172,23 @@ class SimilarIndex(context: Context) {
     /** The group that [photoId] belongs to, from results already computed; null if none. */
     fun groupOf(photoId: Long): SimilarGroup? = groupById[photoId]
 
+    /**
+     * The best-shot score ([shotScore]: sharpness + resolution) of each of [photos] whose sharpness
+     * is cached; photos never indexed (or changed since) are left out.
+     */
+    suspend fun shotScores(photos: List<Photo>): Map<Long, Float> = withContext(Dispatchers.Default) {
+        computeMutex.withLock {
+            if (closed) return@withLock emptyMap()
+            ensureCacheLoaded()
+            val out = HashMap<Long, Float>(photos.size * 2)
+            for (p in photos) {
+                val e = cache[p.id] ?: continue
+                if (e.modified == p.modifiedMillis) out[p.id] = shotScore(e.sharp, p.megapixels)
+            }
+            out
+        }
+    }
+
     // ---------------------------------------------------------------- clustering
 
     private fun cluster(stills: List<Photo>, vectors: Array<Entry?>): List<SimilarGroup> {
@@ -196,7 +214,7 @@ class SimilarIndex(context: Context) {
                 var bestScore = -1f
                 for (m in members) {
                     val p = stills[m]
-                    val score = vectors[m]!!.sharp + (p.megapixels.coerceAtMost(24f) / 24f) * 18f
+                    val score = shotScore(vectors[m]!!.sharp, p.megapixels)
                     if (score > bestScore) { bestScore = score; best = m }
                 }
                 out += SimilarGroup(members.map { stills[it].id }, stills[best].id, members.associate { stills[it].id to vectors[it]!!.sharp })

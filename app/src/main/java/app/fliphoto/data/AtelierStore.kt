@@ -68,6 +68,33 @@ class AtelierStore(context: Context) {
         File(context.applicationContext.filesDir, "stickers").let { if (it.exists()) it.deleteRecursively() }
     }
 
+    /** The photo wheel's "swipe left / right" tip has done its job (the user acted once). */
+    var wheelTipSeen by mutableStateOf(prefs.getBoolean("cleanup_wheel_tip_seen", false))
+        private set
+
+    /** The "marking is not deleting yet" tip has been shown (on the first mark). */
+    var markTipSeen by mutableStateOf(prefs.getBoolean("cleanup_mark_tip_seen", false))
+        private set
+
+    fun setWheelTipSeen() {
+        if (wheelTipSeen) return
+        wheelTipSeen = true
+        prefs.edit().putBoolean("cleanup_wheel_tip_seen", true).apply()
+    }
+
+    fun setMarkTipSeen() {
+        if (markTipSeen) return
+        markTipSeen = true
+        prefs.edit().putBoolean("cleanup_mark_tip_seen", true).apply()
+    }
+
+    /** Photos the user picked as a day cover or as a book cover. */
+    fun chosenCoverIds(): Set<Long> {
+        val out = HashSet<Long>(dayCovers.values)
+        for (config in coverConfigs.values) config.customPhotoId?.let(out::add)
+        return out
+    }
+
     fun toggleSound() {
         soundEnabled = !soundEnabled
         prefs.edit().putBoolean("sound_enabled", soundEnabled).apply()

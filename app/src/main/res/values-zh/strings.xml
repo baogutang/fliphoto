@@ -44,9 +44,6 @@
     <string name="cleanup_trash_request_failed">无法创建移到最近删除的请求，已保留待删标记。</string>
     <string name="cleanup_trash_access_failed">无法访问选中的照片，已保留待删标记。</string>
     <string name="cleanup_trash_launch_failed">无法打开系统确认框，已保留待删标记。</string>
-    <plurals name="cleanup_marks_restored">
-        <item quantity="other">上次取消删除的 %d 张已放回</item>
-    </plurals>
     <string name="cleanup_trash_title">回收站</string>
     <string name="cleanup_trash_link">了解如何恢复照片</string>
     <string name="cleanup_trash_move">移到系统相册的最近删除</string>
@@ -131,7 +128,6 @@
     <string name="cleanup_done">这里已经清理完了</string>
     <string name="photos_empty">这里没有照片</string>
     <string name="cleanup_undo_last">撤销上一项</string>
-    <string name="cleanup_move">移到最近删除</string>
     <string name="yearbook_choose">选一本书</string>
     <string name="yearbook_choose_hint">做成海报或视频，存进相册</string>
     <string name="settings_feel">手感</string>
@@ -182,9 +178,6 @@
     </plurals>
     <plurals name="cleanup_total_count">
         <item quantity="other">已清理 %1$,d 项</item>
-    </plurals>
-    <plurals name="cleanup_pending">
-        <item quantity="other">待删 %1$,d 项 · 将腾出 %2$s</item>
     </plurals>
     <plurals name="photo_count">
         <item quantity="other">%1$,d 张照片</item>
@@ -241,4 +234,85 @@
     <plurals name="widget_memories_years_month">
         <item quantity="other">%1$d 年前的这个月</item>
     </plurals>
+    <string name="cleanup_source_one_by_one">逐张</string>
+    <plurals name="cleanup_group_total">
+        <item quantity="other">共 %1$,d 组</item>
+    </plurals>
+    <plurals name="cleanup_group_suggest">
+        <item quantity="other">建议清 %1$,d 张（约 %2$s）</item>
+    </plurals>
+    <string name="cleanup_groups_tip">已为每组挑出建议保留的一张，点照片可以改。</string>
+    <plurals name="cleanup_select_suggested">
+        <item quantity="other">按建议勾选（%1$,d 张 · 约 %2$s）</item>
+    </plurals>
+    <string name="cleanup_unselect_page">撤销按建议勾选</string>
+    <string name="cleanup_suggested_all_picked">建议删的都已勾选</string>
+    <plurals name="cleanup_group_head_similar">
+        <item quantity="other">%1$,d 张相似</item>
+    </plurals>
+    <plurals name="cleanup_group_head_burst">
+        <item quantity="other">%1$,d 张连拍</item>
+    </plurals>
+    <string name="cleanup_group_split">留 %1$s 删 %2$s</string>
+    <string name="cleanup_group_none_kept">这组一张都不留</string>
+    <string name="cleanup_compare_zoom">放大对比</string>
+    <string name="cleanup_compare_burst">对比连拍照片</string>
+    <string name="cleanup_compare_previous">上一张</string>
+    <string name="cleanup_compare_next">下一张</string>
+    <string name="cleanup_compare_best">最清晰</string>
+    <string name="cleanup_keep_best">留 · 最清晰</string>
+    <string name="cleanup_keep_favorite">留 · 已收藏</string>
+    <string name="cleanup_keep_cover">留 · 封面</string>
+    <string name="cleanup_badge_pending">待删</string>
+    <string name="cleanup_badge_suggested">建议删</string>
+    <string name="cleanup_badge_favorite">已收藏</string>
+    <string name="cleanup_grid_tip">点一下勾选，按住看大图，按住后拖动可以连续勾选。</string>
+    <string name="cleanup_grid_largest_first">从大到小排列。%1$s</string>
+    <plurals name="cleanup_select_old_screenshots">
+        <item quantity="other">选中 30 天前的截图（%1$,d 张）</item>
+    </plurals>
+    <string name="cleanup_unselect_old_screenshots">取消选中 30 天前的截图</string>
+    <string name="cleanup_no_old_screenshots">没有 30 天前的截图</string>
+    <string name="cleanup_month_select">全选本月</string>
+    <string name="cleanup_month_unselect">取消本月</string>
+    <plurals name="cleanup_review_bar">
+        <item quantity="other">待删 %1$,d 项 · 约 %2$s · 去复核</item>
+    </plurals>
+    <string name="cleanup_mark_tip">只是先记下，到「去复核」里统一移到最近删除。</string>
+    <string name="cleanup_review_title">复核待删</string>
+    <string name="cleanup_review_explain">确认后会移到系统相册的最近删除，30 天内可以恢复。FliPhoto 没有永久删除。</string>
+    <string name="cleanup_review_tap_hint">点一张可以移出待删，再点一下放回。</string>
+    <plurals name="cleanup_review_move">
+        <item quantity="other">移到最近删除（%1$,d 项 · 约 %2$s）</item>
+    </plurals>
+    <string name="cleanup_review_clear">清空待删</string>
+    <plurals name="cleanup_review_clear_title">
+        <item quantity="other">清空全部 %1$,d 项待删？</item>
+    </plurals>
+    <string name="cleanup_review_clear_message">照片不会被删除，只是不再勾选。</string>
+    <string name="cleanup_review_clear_confirm">清空</string>
+    <string name="cleanup_cancel">取消</string>
+    <string name="cleanup_review_taken_out">已移出</string>
+    <string name="cleanup_review_waiting">等待系统确认</string>
+    <string name="cleanup_review_batch">正在移到最近删除：第 %1$d / %2$d 批</string>
+    <plurals name="cleanup_review_done">
+        <item quantity="other">已把 %1$,d 项移到最近删除，腾出约 %2$s。30 天内可以在系统相册里恢复。</item>
+    </plurals>
+    <plurals name="cleanup_review_left">
+        <item quantity="other">还有 %1$,d 项没有移走，仍在待删里。</item>
+    </plurals>
+    <string name="cleanup_review_empty">没有待删的照片</string>
+    <string name="cleanup_review_empty_hint">在各个清理页面点照片就能勾选。</string>
+    <plurals name="cleanup_review_dropped">
+        <item quantity="other">%1$,d 项已不在相册里，已从待删里拿掉</item>
+    </plurals>
+    <plurals name="cleanup_leave_title">
+        <item quantity="other">还有 %1$,d 项待删</item>
+    </plurals>
+    <string name="cleanup_leave_message">这些照片还没有删除。放弃勾选只是清空待删，不会删除照片。</string>
+    <string name="cleanup_leave_review">去复核</string>
+    <string name="cleanup_leave_discard">放弃勾选</string>
+    <string name="cleanup_wheel_tip">左滑留着，右滑待删，也可以点下面的按钮。</string>
+    <string name="cleanup_mark_button">待删</string>
+    <string name="cleanup_unmark_button">取消待删</string>
 </resources>

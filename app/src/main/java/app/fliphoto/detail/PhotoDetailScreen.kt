@@ -42,7 +42,8 @@ import kotlin.math.roundToInt
  *
  * Favourite and day-cover are written straight to [store]. [onDelete] is a toggle: the caller puts the
  * photo into its delete queue (or takes it out again); [isMarkedForDelete] makes the button read
- * "撤销删除". [onDismiss] is called after the closing motion has finished.
+ * "撤销删除". [onDismiss] is called after the closing motion has finished. With [pickWording]
+ * (opened from cleanup, where it only picks) that button reads "待删" / "取消待删".
  */
 @Composable
 fun PhotoDetailScreen(
@@ -54,6 +55,7 @@ fun PhotoDetailScreen(
     onKeep: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    pickWording: Boolean = false,
 ) {
     SideEffect { DetailDebug.screenComposes++ }
     val context = LocalContext.current
@@ -165,6 +167,7 @@ fun PhotoDetailScreen(
                         onDelete()
                     },
                     rotation = rotation,
+                    pickWording = pickWording,
                     modifier = Modifier
                         .centeredAt(DetailLayout.ActionBarCenterY, widthFraction = 1f - 2f * DetailLayout.SideInset)
                         .chromeFade(zoom),

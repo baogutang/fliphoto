@@ -3,7 +3,6 @@ package app.fliphoto.photowheel
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,16 +10,12 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Delete
@@ -52,28 +48,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.fliphoto.R
+import app.fliphoto.cleanup.ReviewBar
 import app.fliphoto.compare.Comparison
 import app.fliphoto.compare.PhotoCompareScreen
 import app.fliphoto.data.AtelierStore
@@ -98,6 +89,7 @@ import app.fliphoto.sensory.BookSoundEngine
 import app.fliphoto.sensory.HapticEngine
 import app.fliphoto.stage.LocalStageOrientation
 import app.fliphoto.stage.Stage
+import app.fliphoto.stage.StageIconButton
 import app.fliphoto.stage.StagePill
 import app.fliphoto.stage.animateStageRotation
 import app.fliphoto.stage.rememberLocalizedFormats
@@ -107,7 +99,6 @@ import app.fliphoto.wheel.WheelItemBox
 import app.fliphoto.wheel.WheelState
 import app.fliphoto.wheel.rememberWheelState
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
@@ -154,12 +145,12 @@ private val LandscapeGeometry = WheelGeometry()
  *
  * Cards on the item ring, dates on the label ring, ▶ at the focus. On the selected card a right
  * drag deletes (marks it in [deleteQueue]; the photo leaves the wheel), a left drag means "keep,
- * next", a tap opens the detail view. The queue shows as a pill at the bottom (undo / move to
- * recently deleted). Three controls: back, sort, the queue pill.
+ * next", a tap opens the detail view. 留着 / 待删 buttons at the bottom do what the two swipes do;
+ * below them the review bar (with "undo last" for this wheel's own marks) leads to the review page.
+ * Nothing is ever sent to the system from here.
  *
- * @param onCommitDeletes the integrator shows the system "move to recently deleted" confirmation
- *   for everything in [deleteQueue]. Called from the queue pill, and on the way out (back, or the
- *   range has been emptied) when the queue is not empty. Calls back when confirmation finishes.
+ * @param onReview opens the review page (the only place that moves anything to Recently Deleted).
+ * @param active this is the screen on top (one-time tips show only then).
  */
 @Composable
 fun PhotoWheelScreen(
@@ -170,9 +161,10 @@ fun PhotoWheelScreen(
     deleteQueue: DeleteQueue,
     similar: SimilarIndex,
     onBack: () -> Unit,
-    onCommitDeletes: (onFinished: () -> Unit) -> Unit,
+    onReview: () -> Unit,
     modifier: Modifier = Modifier,
     accessibleIds: Set<Long>? = null,
+    active: Boolean = true,
 ) {
     if (PhotoWheelDebug.trace) SideEffect { PhotoWheelDebug.screenComposes++ }
     val context = LocalContext.current
@@ -194,10 +186,11 @@ fun PhotoWheelScreen(
     SideEffect {
         stage.rotation = { rotation.value }
         stage.quarterTurn = orientation.isLandscape
+        stage.onDecision = { store.setWheelTipSeen() }
     }
 
     val currentOnBack by rememberUpdatedState(onBack)
-    val currentOnCommit by rememberUpdatedState(onCommitDeletes)
+    val currentOnReview by rememberUpdatedState(onReview)
     var comparison by remember { mutableStateOf<Comparison?>(null) }
     fun isAccessible(id: Long): Boolean = accessibleIds?.contains(id) != false
 
@@ -207,17 +200,8 @@ fun PhotoWheelScreen(
             comparison = null
         }
     }
-    var left by remember { mutableStateOf(false) }
-    fun navigateBack() {
-        if (left) return
-        left = true
-        currentOnBack()
-    }
-
-    fun leave() {
-        if (left) return
-        if (deleteQueue.isEmpty) navigateBack() else currentOnCommit(::navigateBack)
-    }
+    // Leaving with picks asks first (review or discard): that is the integrator's [onBack].
+    fun leave() = currentOnBack()
 
     // ------------------------------------------------------------ list upkeep
 
@@ -255,14 +239,25 @@ fun PhotoWheelScreen(
         snapshotFlow { !wheel.isMoving && stage.isIdle && comparison == null }.first { it }
     }
 
-    // Photos marked elsewhere (or before) stay off the wheel. Unmarking elsewhere does not bring
-    // them back while this screen is open; the wheel's own undo does.
+    // Photos marked elsewhere (or before) stay off the wheel; photos taken back elsewhere (the
+    // review page) come back. Photos moved to Recently Deleted stay off.
     LaunchedEffect(model) {
+        fun back(ids: Set<Long>): Set<Long> {
+            val gone = deleteQueue.settledIds
+            return model.hidden.filterTo(HashSet()) { it !in ids && it !in gone }
+        }
         snapshotFlow { deleteQueue.pendingIds }.collect { ids ->
-            if ((ids - model.hidden).isEmpty()) return@collect
+            if ((ids - model.hidden).isEmpty() && back(ids).isEmpty()) return@collect
             awaitIdle()
-            val add = deleteQueue.pendingIds - model.hidden
-            if (add.isNotEmpty()) editKeepingSelection { model.hideAll(add) }
+            val now = deleteQueue.pendingIds
+            val add = now - model.hidden
+            val restore = back(now)
+            if (add.isNotEmpty() || restore.isNotEmpty()) {
+                editKeepingSelection {
+                    model.hideAll(add)
+                    model.unhideAll(restore)
+                }
+            }
         }
     }
 
@@ -306,12 +301,6 @@ fun PhotoWheelScreen(
 
     // ------------------------------------------------------------ chrome state
 
-    var pillExpanded by remember { mutableStateOf(false) }
-    LaunchedEffect(deleteQueue) {
-        snapshotFlow { deleteQueue.isEmpty }.collect { if (it) pillExpanded = false }
-    }
-    val pillRect = remember { arrayOf(Rect.Zero) }
-    val rootOrigin = remember { arrayOf(Offset.Zero) }
 
     // Back from the open detail, peeled from the top: the details card, then the zoom, then the
     // detail itself. Shared by the back key / gesture and the back pill. False: no detail is open.
@@ -331,38 +320,22 @@ fun PhotoWheelScreen(
         when {
             detailBack() -> Unit
             stage.infoShown -> stage.infoShown = false
-            pillExpanded -> pillExpanded = false
             else -> leave()
         }
     }
 
     val empty by remember(model) { derivedStateOf { model.entries.isEmpty() } }
-    // Auto-submit after the user clears the wheel. Re-entry with an entirely marked range
-    // keeps the queue available for undo.
+    // Everything here has been marked: the wheel says so and waits (nothing is sent anywhere).
     val cleared by remember(model) { derivedStateOf { model.entries.isEmpty() && model.source.isNotEmpty() } }
     var hadVisiblePhotos by remember(model) { mutableStateOf(false) }
     SideEffect { if (!empty) hadVisiblePhotos = true }
-    if (cleared && hadVisiblePhotos && model.hidden.isNotEmpty()) {
-        LaunchedEffect(Unit) {
-            delay(1000)
-            leave()
-        }
-    }
 
     val quarter = orientation.isLandscape
     Box(
         modifier
             .fillMaxSize()
             .drawBehind { drawRect(Stage.Night.bg) }
-            .onSizeChanged { stage.container = Size(it.width.toFloat(), it.height.toFloat()) }
-            .onGloballyPositioned { rootOrigin[0] = it.positionInRoot() }
-            .pointerInput(Unit) {
-                // A touch anywhere but on the open queue pill folds it back.
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    if (pillExpanded && !pillRect[0].contains(down.position + rootOrigin[0])) pillExpanded = false
-                }
-            },
+            .onSizeChanged { stage.container = Size(it.width.toFloat(), it.height.toFloat()) },
     ) {
         // Everything that belongs to the wheel: blurred and faded behind the detail view.
         WheelStageLayer(stage) {
@@ -412,7 +385,8 @@ fun PhotoWheelScreen(
                 }
             }
 
-            // Compare and queue pills at the bottom: clear of the wheel's centre label ("N 张相似").
+            // Compare, the first-time tip, 留着 / 待删 and the review bar at the bottom: clear of
+            // the wheel's centre label ("N 张相似").
             BottomWheelControls(
                 quarter = quarter,
                 modifier = Modifier
@@ -428,29 +402,40 @@ fun PhotoWheelScreen(
                     rotation = { rotation.value },
                     modifier = Modifier,
                     onCompare = {
-                        pillExpanded = false
                         haptics.tapClick()
                         comparison = it
                     },
                 )
-                PendingPill(
+                if (!empty && !initialLoad && !store.wheelTipSeen) {
+                    WheelTip(quarter, rotation = { rotation.value })
+                }
+                if (!empty && !initialLoad) {
+                    DecisionButtons(stage, quarter, rotation = { rotation.value })
+                }
+                ReviewBar(
                     queue = deleteQueue,
-                    expanded = { pillExpanded },
-                    onToggle = {
+                    store = store,
+                    active = active,
+                    onReview = {
                         haptics.tapClick()
-                        pillExpanded = !pillExpanded
+                        currentOnReview()
                     },
-                    onUndo = {
-                        haptics.tapClick()
-                        stage.undoLast()
+                    modifier = Modifier.turnInPlace(quarter) { rotation.value },
+                    atmosphere = Stage.Night,
+                    leading = {
+                        if (stage.undoable != null) {
+                            StageIconButton(
+                                Icons.AutoMirrored.Outlined.Undo,
+                                stringResource(R.string.cleanup_undo_last),
+                                onClick = {
+                                    haptics.tapClick()
+                                    stage.undoLast()
+                                },
+                                atmosphere = Stage.Night,
+                                size = 48.dp,
+                            )
+                        }
                     },
-                    onCommit = {
-                        pillExpanded = false
-                        currentOnCommit {}
-                    },
-                    quarter = quarter,
-                    rotation = { rotation.value },
-                    modifier = Modifier.onGloballyPositioned { pillRect[0] = it.boundsInRoot() },
                 )
             }
         }
@@ -753,105 +738,47 @@ internal fun Modifier.turnInPlace(quarter: Boolean, angle: () -> Float): Modifie
 
 // ---------------------------------------------------------------------------- chrome
 
-/**
- * "待删 3 项 · 将腾出 12 MB" while the queue is not empty; a tap opens it into 撤销上一项 and the red
- * 移到最近删除. The count gives a small bump whenever it grows.
- */
+/** "左滑留着，右滑待删，也可以点下面的按钮。" until the first keep or delete. */
 @Composable
-private fun PendingPill(
-    queue: DeleteQueue,
-    expanded: () -> Boolean,
-    onToggle: () -> Unit,
-    onUndo: () -> Unit,
-    onCommit: () -> Unit,
-    quarter: Boolean,
-    rotation: () -> Float,
-    modifier: Modifier,
-) {
-    val count = queue.pending.size
-    val shown = count > 0
-    // While it fades out it keeps showing the last numbers.
-    val formats = rememberLocalizedFormats()
-    val lastShown = remember(formats) { arrayOf("") }
-    if (shown) lastShown[0] = pluralStringResource(
-        R.plurals.cleanup_pending, count, count, formats.size(queue.pendingBytes),
-    )
-    val text = lastShown[0]
-    val bump = remember { Animatable(1f) }
-    val lastCount = remember { intArrayOf(count) }
-    LaunchedEffect(count) {
-        val grew = count > lastCount[0]
-        lastCount[0] = count
-        if (grew && count > 1) {
-            bump.animateTo(1.12f, spring(0.6f, 1400f))
-            bump.animateTo(1f, spring(0.45f, 600f))
-        }
-    }
-    // Always composed (the first delete must not pay for composing it); off screen and out of
-    // reach of touches while the queue is empty.
-    val vis = remember { Animatable(if (shown) 1f else 0f) }
-    LaunchedEffect(shown) {
-        if (shown) vis.animateTo(1f, spring(0.7f, 500f)) else vis.animateTo(0f, tween(160))
-    }
-    val guard: (() -> Unit) -> () -> Unit = { action -> { if (!queue.isEmpty) action() } }
-    Box(
-        modifier
-            .layout { m, c ->
-                val p = m.measure(c)
-                if (shown || vis.value > 0.01f) {
-                    layout(p.width, p.height) { p.place(0, 0) }
-                } else {
-                    layout(0, 0) {}
-                }
-            }
+private fun WheelTip(quarter: Boolean, rotation: () -> Float) {
+    Text(
+        text = stringResource(R.string.cleanup_wheel_tip),
+        style = Stage.body(13.sp, Stage.Night.ink),
+        textAlign = TextAlign.Center,
+        modifier = Modifier
             .turnInPlace(quarter, rotation)
-            .graphicsLayer {
-                val v = vis.value
-                alpha = v.coerceIn(0f, 1f)
-                val s = (0.8f + 0.2f * v) * bump.value
-                scaleX = s
-                scaleY = s
-            },
+            .widthIn(max = 300.dp)
+            .background(Stage.Night.chromeFill, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+    )
+}
+
+/** 留着 and 待删: the left and the right swipe as buttons. */
+@Composable
+private fun DecisionButtons(stage: CardStage, quarter: Boolean, rotation: () -> Float) {
+    Row(
+        modifier = Modifier.turnInPlace(quarter, rotation),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        AnimatedContent(
-            targetState = expanded(),
-            transitionSpec = {
-                (fadeIn(tween(160)) + scaleIn(spring(0.8f, 600f), initialScale = 0.92f))
-                    .togetherWith(fadeOut(tween(110)))
-            },
-            label = "pendingPill",
-        ) { open ->
-            if (!open) {
-                StagePill(
-                    text = text,
-                    onClick = guard(onToggle),
-                    atmosphere = Stage.Night,
-                    icon = Icons.Outlined.Delete,
-                )
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(text = text, style = Stage.body(13.sp, Stage.Night.ink), textAlign = TextAlign.Center)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StagePill(
-                            text = stringResource(R.string.cleanup_undo_last),
-                            modifier = Modifier.weight(1f, fill = false),
-                            onClick = guard(onUndo),
-                            atmosphere = Stage.Night,
-                            icon = Icons.AutoMirrored.Outlined.Undo,
-                        )
-                        StagePill(
-                            text = stringResource(R.string.cleanup_move),
-                            modifier = Modifier.weight(2f, fill = false),
-                            onClick = guard(onCommit),
-                            atmosphere = Stage.Night,
-                            icon = Icons.Outlined.Delete,
-                            fill = Stage.Delete,
-                            ink = Color.White,
-                        )
-                    }
-                }
-            }
-        }
+        StagePill(
+            text = stringResource(R.string.keep),
+            onClick = { stage.keepSelected() },
+            atmosphere = Stage.Night,
+            icon = Icons.Rounded.Check,
+            minWidth = 128.dp,
+            height = 48.dp,
+        )
+        StagePill(
+            text = stringResource(R.string.cleanup_mark_button),
+            onClick = { stage.deleteSelected() },
+            atmosphere = Stage.Night,
+            icon = Icons.Outlined.Delete,
+            fill = Stage.Delete,
+            ink = Color.White,
+            minWidth = 128.dp,
+            height = 48.dp,
+        )
     }
 }
 
@@ -966,6 +893,7 @@ private fun DetailLayer(
                 },
                 onDelete = { stage.deleteFromDetail() },
                 rotation = rotation,
+                pickWording = true,
                 modifier = Modifier
                     .centeredAt(DetailLayout.ActionBarCenterY, 1f - 2f * DetailLayout.SideInset)
                     .then(chromeAlpha),

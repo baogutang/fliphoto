@@ -18,6 +18,8 @@ import androidx.core.content.ContextCompat
 import app.fliphoto.R
 import app.fliphoto.book.BookState
 import app.fliphoto.cleanup.CleanupCatalog
+import app.fliphoto.cleanup.GroupedCleanup
+import app.fliphoto.cleanup.PhotoGroup
 import app.fliphoto.cleanup.SimilarSelection
 import app.fliphoto.data.Photo
 import app.fliphoto.data.AtelierStore
@@ -31,7 +33,6 @@ import app.fliphoto.home.HomeWheelState
 import app.fliphoto.sensory.BookSoundEngine
 import app.fliphoto.sensory.HapticEngine
 import app.fliphoto.stage.StageOrientation
-import app.fliphoto.stage.LocalizedFormats
 import app.fliphoto.wheel.WheelItemPose
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -41,7 +42,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import kotlin.math.abs
@@ -73,9 +73,24 @@ class AppState(
     /** True while the photo detail opened from the timeline is up (night stage). */
     var detailNight: Boolean by mutableStateOf(false)
 
+    /** True while a night page (comparison, photo preview) covers the cleanup page on top. */
+    internal var overlayNight: Boolean by mutableStateOf(false)
+
     internal var cleanup by mutableStateOf<CleanupCatalog?>(null)
     internal var similarCleanup by mutableStateOf<SimilarSelection?>(null)
     internal var similarSource: List<Photo>? = null
+
+    /** Similar photos and bursts as groups (page A), and the keep suggestion for each. */
+    internal var similarGroups by mutableStateOf<List<PhotoGroup>?>(null)
+    internal var burstGroups by mutableStateOf<List<PhotoGroup>?>(null)
+    internal var groupedSimilar by mutableStateOf<GroupedCleanup?>(null)
+    internal var groupedBursts by mutableStateOf<GroupedCleanup?>(null)
+
+    /**
+     * Open while leaving the cleanup screens with picks pending: what leaving does once the user
+     * discards them. Null: no question open.
+     */
+    internal var leaveQuestion by mutableStateOf<(() -> Unit)?>(null)
 
     var orientation: StageOrientation = StageOrientation.Portrait
         internal set
@@ -133,29 +148,51 @@ class AppState(
     }
     fun bookIndex(id: String): Int = shelf?.indexOfFirst { it.id == id } ?: -1
 
-    /** The wheel's queue goes to the system confirmation (it raises its own dialog). */
-    internal fun commitDeletes(scope: WheelScope, formats: LocalizedFormats, onFinished: () -> Unit) {
-        committer?.commit(scope.encode(), beforeBatch = {
-            showRestoredMarks(restoreOutOfScopeMarks(scope, formats))
-        }, onFinished = onFinished)
+    /**
+     * Back from a cleanup screen. Going back to a screen outside cleanup with picks pending asks
+     * first (review them, or discard them); within cleanup the picks simply stay.
+     */
+    internal fun backFromCleanup() {
+        val stack = nav.stack
+        val below = stack.getOrNull(stack.lastIndex - 1)
+        if (!deleteQueue.isEmpty && (below == null || !below.isCleanupWork)) {
+            leaveQuestion = { nav.pop() }
+        } else {
+            nav.pop()
+        }
     }
 
-    internal suspend fun restoreOutOfScopeMarks(scope: WheelScope, formats: LocalizedFormats): Int {
-        val key = scope.encode()
-        val marked = deleteQueue.pendingFor(key)
+    /** The review page, on top of wherever the user is (once). */
+    internal fun openReview() {
+        leaveQuestion = null
+        if (nav.top != Route.CleanupBasket) {
+            committer?.clearReport()
+            nav.push(Route.CleanupBasket)
+        }
+    }
+
+    /**
+     * The review page's main button: everything pending goes to the system confirmation, in
+     * batches. Before each batch, picks that are no longer in the library are dropped (and said so).
+     */
+    internal fun commitPicks() {
+        committer?.commit(beforeBatch = { showDropped(dropUnavailablePicks()) })
+    }
+
+    private suspend fun dropUnavailablePicks(): Int {
+        val marked = deleteQueue.pending
         if (marked.isEmpty()) return 0
         val checked = marked.mapTo(HashSet(), Photo::id)
         val currentlyAccessible = if (hasMediaAccess(context)) library.readAccessibleIds(marked) else emptySet()
-        val ids = wheelData(this, scope, formats)?.items.orEmpty().mapTo(HashSet(), Photo::id)
-        val accessible = deleteQueue.pendingFor(key).mapNotNullTo(HashSet()) { photo ->
+        val keep = deleteQueue.pending.mapNotNullTo(HashSet()) { photo ->
             photo.id.takeIf { it in library.accessibleIds && (it !in checked || it in currentlyAccessible) }
         }
-        return deleteQueue.retainInScope(key, ids, accessible)
+        return deleteQueue.retainAccessible(keep)
     }
 
-    internal fun showRestoredMarks(count: Int) {
+    private fun showDropped(count: Int) {
         if (count == 0) return
-        val message = context.resources.getQuantityString(R.plurals.cleanup_marks_restored, count, count)
+        val message = context.resources.getQuantityString(R.plurals.cleanup_review_dropped, count, count)
         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
     }
 
