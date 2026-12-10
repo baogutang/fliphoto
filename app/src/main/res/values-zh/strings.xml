@@ -79,8 +79,34 @@
     <string name="month_year">%1$d 年 %2$s 月</string>
     <string name="my_year">我的 %1$s</string>
     <string name="all_year">全年</string>
-    <string name="clean_library">清理相册</string>
     <string name="clean_month">清理%1$s</string>
+    <string name="clean_year">清理 %1$s 年</string>
+    <string name="clean_book">清理《%1$s》</string>
+    <string name="cleanup_scope_year">%1$s 年</string>
+    <string name="cleanup_scope_book">《%1$s》</string>
+    <string name="cleanup_scope_title">%1$s · %2$s</string>
+    <plurals name="cleanup_scope_count">
+        <item quantity="other">%1$s · 共 %2$,d 项</item>
+    </plurals>
+    <plurals name="cleanup_scope_total">
+        <item quantity="other">共 %1$,d 项</item>
+    </plurals>
+    <string name="cleanup_scope_hint">先按类批量清，剩下的再一张张看。</string>
+    <string name="cleanup_scope_seen">已看 %1$s / %2$s</string>
+    <plurals name="cleanup_scope_trashed">
+        <item quantity="other">已移到最近删除 %1$,d 项</item>
+    </plurals>
+    <string name="cleanup_one_by_one_month">逐张翻看本月</string>
+    <string name="cleanup_one_by_one_year">逐张翻看全年</string>
+    <string name="cleanup_one_by_one_book">逐张翻看这本书</string>
+    <plurals name="cleanup_one_by_one_open">
+        <item quantity="other">未看 %1$,d 项 · 按日期</item>
+    </plurals>
+    <string name="cleanup_one_by_one_done">都看过了 · 按日期</string>
+    <string name="cleanup_restart">从头再看一遍</string>
+    <string name="cleanup_select_month_screenshots">选中本月截图（跳过收藏）</string>
+    <string name="cleanup_unselect_month_screenshots">取消选中本月截图</string>
+    <string name="cleanup_no_month_screenshots">本月的截图都已收藏</string>
     <string name="book_all_memories">全部回忆</string>
     <string name="library">相册</string>
     <string name="resolution_unknown">未知分辨率</string>

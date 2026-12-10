@@ -68,6 +68,7 @@ import app.fliphoto.cleanup.countTouches
 import app.fliphoto.compare.Comparison
 import app.fliphoto.compare.PhotoCompareScreen
 import app.fliphoto.data.AtelierStore
+import app.fliphoto.data.Photo
 import app.fliphoto.detail.DetailActionBar
 import app.fliphoto.detail.DetailBackStep
 import app.fliphoto.detail.DetailInfoCard
@@ -141,16 +142,21 @@ private val PortraitGeometry = WheelGeometry(focusedItemScale = 1.14f)
 private val LandscapeGeometry = WheelGeometry()
 
 /**
- * The photo wheel: browse a range of photos on the big wheel and clean it up in place.
+ * The photo wheel: browse a range of photos on the big wheel and, in [WheelMode.Clean], clean it
+ * up in place.
  *
- * Cards on the item ring, dates on the label ring, ▶ at the focus. On the selected card a right
- * drag deletes (marks it in [deleteQueue]; the photo leaves the wheel), a left drag means "keep,
- * next", a tap opens the detail view. 留着 / 待删 buttons at the bottom do what the two swipes do;
- * below them the review bar (with "undo last" for this wheel's own marks) leads to the review page.
- * Nothing is ever sent to the system from here.
+ * Cards on the item ring, dates on the label ring, ▶ at the focus; a tap on the selected card
+ * opens the detail view. Cleaning: on the selected card a right drag picks it for deletion (marks
+ * it in [deleteQueue]; the photo leaves the wheel), a left drag means "keep, next"; 留着 / 待删
+ * buttons at the bottom do what the two swipes do; below them the review bar (with "undo last" for
+ * this wheel's own marks) leads to the review page, and nothing is sent to the system from here.
+ * Viewing ([WheelMode.View], a day of the calendar): none of that, only the review bar while
+ * anything is picked; the detail's 删除 deletes that one photo through the system confirmation
+ * ([onDeleteNow]).
  *
- * @param onReview opens the review page (the only place that moves anything to Recently Deleted).
+ * @param onReview opens the review page (the only place that moves picks to Recently Deleted).
  * @param active this is the screen on top (one-time tips show only then).
+ * @param onDecided / [onUndone]: each 留着 / 待删 made here, and each one taken back.
  */
 @Composable
 fun PhotoWheelScreen(
@@ -165,6 +171,10 @@ fun PhotoWheelScreen(
     modifier: Modifier = Modifier,
     accessibleIds: Set<Long>? = null,
     active: Boolean = true,
+    mode: WheelMode = WheelMode.Clean,
+    onDecided: (Photo) -> Unit = {},
+    onUndone: (Photo) -> Unit = {},
+    onDeleteNow: (Photo) -> Unit = {},
 ) {
     if (PhotoWheelDebug.trace) SideEffect { PhotoWheelDebug.screenComposes++ }
     val context = LocalContext.current
@@ -175,7 +185,7 @@ fun PhotoWheelScreen(
     val formats = rememberLocalizedFormats()
     val model = remember(deleteQueue, formats) { PhotoWheelModel(formats) }
     var initialLoad by remember(model) { mutableStateOf(true) }
-    var requestedOrder by remember { mutableStateOf(PhotoWheelOrder.Recommended) }
+    var requestedOrder by remember { mutableStateOf(mode.defaultOrder) }
     // Not observed here: every list edit sets the wheel's count itself, and a delete must not
     // recompose the whole screen.
     val entryCount = Snapshot.withoutReadObservation { model.entries.size }
@@ -183,9 +193,14 @@ fun PhotoWheelScreen(
     val zoom = rememberZoomableState()
     val stage = remember(model, wheel) { CardStage(scope, wheel, model, deleteQueue, haptics, sounds, zoom) }
     val decor = rememberWheelDecor()
+    val currentOnDecided by rememberUpdatedState(onDecided)
+    val currentOnUndone by rememberUpdatedState(onUndone)
     SideEffect {
         stage.rotation = { rotation.value }
         stage.quarterTurn = orientation.isLandscape
+        stage.decisions = mode.decides
+        stage.onDecided = { currentOnDecided(it) }
+        stage.onUndone = { currentOnUndone(it) }
     }
 
     val currentOnBack by rememberUpdatedState(onBack)
@@ -378,7 +393,7 @@ fun PhotoWheelScreen(
                     .widthIn(max = (LocalConfiguration.current.screenWidthDp - 94).coerceAtLeast(48).dp)
                     .turnInPlace(quarter) { rotation.value },
             )
-            WheelSortControl(requestedOrder, quarter, rotation = { rotation.value }) { order ->
+            WheelSortControl(requestedOrder, mode.orders, quarter, rotation = { rotation.value }) { order ->
                 if (stage.isIdle && model.entries.isNotEmpty()) {
                     haptics.tapClick()
                     requestedOrder = order
@@ -394,19 +409,22 @@ fun PhotoWheelScreen(
                     .padding(start = 14.dp, end = 14.dp, bottom = 18.dp),
             ) {
                 BottomWheelControls(quarter = quarter) {
-                    CompareControl(
-                        wheel = wheel,
-                        model = model,
-                        stage = stage,
-                        quarter = quarter,
-                        rotation = { rotation.value },
-                        modifier = Modifier,
-                        onCompare = {
-                            haptics.tapClick()
-                            comparison = it
-                        },
-                    )
-                    if (!empty && !initialLoad) {
+                    // Comparing ends in picking one of two: a cleanup tool, like the buttons.
+                    if (mode.decides) {
+                        CompareControl(
+                            wheel = wheel,
+                            model = model,
+                            stage = stage,
+                            quarter = quarter,
+                            rotation = { rotation.value },
+                            modifier = Modifier,
+                            onCompare = {
+                                haptics.tapClick()
+                                comparison = it
+                            },
+                        )
+                    }
+                    if (!empty && !initialLoad && mode.decides) {
                         DecisionButtons(stage, quarter, rotation = { rotation.value })
                     }
                     ReviewBar(
@@ -437,8 +455,8 @@ fun PhotoWheelScreen(
                     )
                 }
                 // The two one-time tips float above the controls and take no room, so nothing moves
-                // when they come or go.
-                if (!empty && !initialLoad) {
+                // when they come or go. Cleaning only.
+                if (!empty && !initialLoad && mode.decides) {
                     val tipTurn = Modifier.turnInPlace(quarter) { rotation.value }
                     PassingTip(
                         show = active && !store.wheelTipSeen,
@@ -462,7 +480,11 @@ fun PhotoWheelScreen(
             }
         }
 
-        LiftedLayers(stage, store, decor, haptics, rotation = { rotation.value }, quarter = quarter, accessibleIds = accessibleIds)
+        val currentOnDeleteNow by rememberUpdatedState(onDeleteNow)
+        LiftedLayers(
+            stage, store, decor, haptics, rotation = { rotation.value }, quarter = quarter, accessibleIds = accessibleIds,
+            onDeleteNow = { currentOnDeleteNow(it) },
+        )
         val pair = comparison?.takeIf { isAccessible(it.first.id) && isAccessible(it.second.id) }
         var lastPair by remember { mutableStateOf<Comparison?>(null) }
         SideEffect {
@@ -522,6 +544,7 @@ private fun LiftedLayers(
     rotation: () -> Float,
     quarter: Boolean,
     accessibleIds: Set<Long>?,
+    onDeleteNow: (Photo) -> Unit,
 ) {
     val lifted = stage.lifted
     if (lifted != null && accessibleIds?.contains(lifted.id) == false) return
@@ -530,7 +553,7 @@ private fun LiftedLayers(
     SwipeMarks(stage, rotation)
 
     if (lifted != null && stage.phase != DetailPhase.None) {
-        DetailLayer(stage, lifted, store, haptics, stage.zoom, rotation = rotation, quarter = quarter)
+        DetailLayer(stage, lifted, store, haptics, stage.zoom, rotation = rotation, quarter = quarter, onDeleteNow = onDeleteNow)
     }
 }
 
@@ -804,6 +827,7 @@ private fun DetailLayer(
     zoom: ZoomableState,
     rotation: () -> Float,
     quarter: Boolean,
+    onDeleteNow: (Photo) -> Unit,
 ) {
     val context = LocalContext.current
     val phase = stage.phase
@@ -898,9 +922,18 @@ private fun DetailLayer(
                         stage.keepFromDetail()
                     }
                 },
-                onDelete = { stage.deleteFromDetail() },
+                // Cleaning: picks it, like a right swipe. Viewing: deletes this one photo now,
+                // through the system confirmation.
+                onDelete = {
+                    if (stage.decisions) {
+                        stage.deleteFromDetail()
+                    } else if (stage.phase == DetailPhase.Open) {
+                        haptics.tapClick()
+                        onDeleteNow(photo)
+                    }
+                },
                 rotation = rotation,
-                pickWording = true,
+                pickWording = stage.decisions,
                 modifier = Modifier
                     .centeredAt(DetailLayout.ActionBarCenterY, 1f - 2f * DetailLayout.SideInset)
                     .then(chromeAlpha),

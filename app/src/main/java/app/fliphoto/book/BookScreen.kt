@@ -472,7 +472,13 @@ fun BookScreen(
                 onClick = { playing = !playing },
                 iconRotation = { rotation.value },
             )
-            CleanPill(state, pages, rotation, xform) { month ->
+            // On the cover: the whole book, "清理 2026 年" or "清理《旅行》".
+            val wholeLabel = if (isYearBook) {
+                stringResource(R.string.clean_year, formats.digits(book.year ?: 0))
+            } else {
+                stringResource(R.string.clean_book, book.title)
+            }
+            CleanPill(state, pages, rotation, xform, wholeLabel) { month ->
                 playing = false
                 onCleanMonth(month)
             }
@@ -534,6 +540,7 @@ private fun CleanPill(
     pages: List<PageModel>,
     rotation: State<Float>,
     xform: BookTransform,
+    wholeLabel: String,
     onClick: (MonthSpread?) -> Unit,
 ) {
     // The label follows the page once the book is still: relaying it out mid-turn costs a frame.
@@ -546,7 +553,7 @@ private fun CleanPill(
     val page = settled.coerceIn(0, pages.size - 1)
     val month = (pages.getOrNull(page) as? MonthModel)?.spread
     val formats = rememberLocalizedFormats()
-    val label = if (month == null) stringResource(R.string.clean_library)
+    val label = if (month == null) wholeLabel
     else stringResource(R.string.clean_month, formats.month(month.month))
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(

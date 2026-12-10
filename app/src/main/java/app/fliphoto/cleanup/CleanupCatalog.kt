@@ -90,6 +90,20 @@ internal class GroupedCleanup(
     val suggestedBytes: Long,
 )
 
+/**
+ * What the pages of one scope (a month, a year, a book) show: its photos, the kinds found among
+ * them, and the similar groups and bursts cut down to them ([restrictGroups]); those two are null
+ * while the groups are still being worked out.
+ */
+@Immutable
+internal class ScopedCleanup(
+    val scope: CleanupScope,
+    val photos: List<Photo>,
+    val catalog: CleanupCatalog,
+    val similar: GroupedCleanup?,
+    val bursts: GroupedCleanup?,
+)
+
 /** Similar groups as photo groups, newest group first. */
 internal fun similarPhotoGroups(items: List<Photo>, groups: List<SimilarGroup>): List<PhotoGroup> {
     val byId = HashMap<Long, Photo>(items.size * 2)

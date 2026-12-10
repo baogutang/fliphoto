@@ -47,6 +47,7 @@ import app.fliphoto.stage.StageIconButton
 @Composable
 internal fun BoxScope.WheelSortControl(
     order: PhotoWheelOrder,
+    choices: List<PhotoWheelOrder>,
     quarter: Boolean,
     rotation: () -> Float,
     onSelect: (PhotoWheelOrder) -> Unit,
@@ -75,7 +76,7 @@ internal fun BoxScope.WheelSortControl(
                         .background(Stage.Night.chromeFill, RoundedCornerShape(18.dp))
                         .selectableGroup().padding(vertical = 4.dp),
                 ) {
-                    for (choice in PhotoWheelOrder.entries) {
+                    for (choice in choices) {
                         val selected = order == choice
                         val label = when (choice) {
                             PhotoWheelOrder.Date -> R.string.cleanup_sort_date
